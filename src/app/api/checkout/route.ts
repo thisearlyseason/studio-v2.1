@@ -155,6 +155,8 @@ export async function POST(req: NextRequest) {
       billingCycle,
       quantity: extraTeams as number,
       customerId: stripeCustomerId,
+      // Retries share a key until the customer starts a distinct subscription lifecycle.
+      subscriptionId: priorSubscriptions.data[0]?.id,
       now: Date.now(),
     });
     let lockClaim = await claimCheckoutLock(userRef, idempotencyKey);
