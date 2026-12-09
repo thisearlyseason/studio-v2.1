@@ -22,7 +22,7 @@
     "typescript": "^5.0.0"
   },
   "overrides": {
-    "websocket-driver": "0.7.5",
+    "websocket-driver": "0.8.3",
     "brace-expansion": "2.1.4",
     "retry-request": "8.0.4",
     "teeny-request": {
@@ -34,7 +34,13 @@
     },
     "google-gax": {
       "uuid": "11.1.1"
-    }
+    },
+    "@fastify/busboy": "3.2.7",
+    "@grpc/grpc-js": "1.14.7",
+    "fast-xml-parser": "5.12.1",
+    "proxy-addr": "2.0.8",
+    "qs": "6.17.1",
+    "body-parser@^2": "2.4.0"
   },
   "private": true
 }
