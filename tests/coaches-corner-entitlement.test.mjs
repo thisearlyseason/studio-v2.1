@@ -30,6 +30,6 @@ test('navigation and direct Coaches Corner pages use the same entitlement gate',
   for (const source of [shell, page, attendance, team]) {
     assert.match(source, /hasCoachesCornerEntitlement/);
   }
-  assert.match(page, /if \(!canAccessCoachesCorner\) return <AccessRestricted/);
+  assert.match(page, /if \(!canAccessCoachesCorner\) return <>\s*<CoachSafetyOverview[^>]*\/>\s*<AccessRestricted/);
   assert.match(attendance, /if \(!isStaff \|\| !canAccessCoachesCorner\)/);
 });

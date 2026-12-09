@@ -31,7 +31,7 @@ test('team-module controls require an active team', () => {
 test('branding UI exposes an authoritative delete and visible no-logo fallback', async () => {
   const source = await readFile(new URL('../src/app/(dashboard)/team/page.tsx', import.meta.url), 'utf8');
   assert.match(source, /handleLogoDelete/);
-  assert.match(source, /Remove Identity Asset/);
+  assert.match(source, /Remove logo/);
   assert.match(source, /deleteField\(\)/);
   assert.match(source, /data-testid="team-logo-fallback"/);
 });

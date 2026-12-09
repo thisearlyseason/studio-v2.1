@@ -25,7 +25,7 @@ function memoryDb(initial) {
   class Ref { constructor(path){this.path=path;this.id=path.split('/').at(-1);} collection(name){return new Collection(`${this.path}/${name}`);} async get(){return snap(this);} async set(value){records.set(this.path,structuredClone(value));} async update(value){const before=records.get(this.path)||{};const after={...before};for(const [key,item] of Object.entries(value)){after[key]=item?.arrayRemove?(before[key]||[]).filter(v=>v!==item.arrayRemove):item;}records.set(this.path,after);} }
   class Collection { constructor(path){this.path=path;} doc(id){return new Ref(`${this.path}/${id}`);} where(field,_op,value){return new Query(this.path,field,value);} }
   class Query { constructor(path,field,value){this.path=path;this.field=field;this.value=value;} async get(){const depth=this.path.split('/').length+1;const docs=[...records].filter(([path,data])=>path.startsWith(`${this.path}/`)&&path.split('/').length===depth&&data[this.field]===this.value).map(([path])=>snap(new Ref(path)));return {docs,empty:docs.length===0};} }
-  const db={collection:path=>new Collection(path),async recursiveDelete(ref){for(const key of [...records.keys()])if(key===ref.path||key.startsWith(`${ref.path}/`))records.delete(key);},batch(){const ops=[];return{delete:ref=>ops.push(()=>records.delete(ref.path)),update:(ref,value)=>ops.push(()=>ref.update(value)),async commit(){for(const op of ops)await op();}};}};
+  const db={collection:path=>new Collection(path),async runTransaction(fn){const batch=this.batch();const result=await fn({...batch,get:ref=>ref.get()});await batch.commit();return result;},async recursiveDelete(ref){for(const key of [...records.keys()])if(key===ref.path||key.startsWith(`${ref.path}/`))records.delete(key);},batch(){const ops=[];return{delete:ref=>ops.push(()=>records.delete(ref.path)),update:(ref,value)=>ops.push(()=>ref.update(value)),async commit(){for(const op of ops)await op();}};}};
   return {db,records};
 }
 
@@ -62,4 +62,21 @@ test('guardian cannot partially remove a child with an independently enabled log
   assert.equal(records.has('players/activated-child'),true);
   assert.equal(records.has('teams/team-a/members/youth-user'),true);
   assert.equal(records.has('users/youth-user/teamMemberships/team-a'),true);
+});
+
+test('unlinking a child only removes rows in the current season',async()=>{
+  const current='seasonWorkspaces/squad/seasons/next/seasonMembers/roster-id';
+  const old='teams/squad/members/athlete';
+  const child={parentId:'guardian',joinedTeamIds:['squad']};
+  const {db,records}=memoryDb({
+    'users/guardian':{role:'parent'},'teams/squad':{},
+    'players/athlete':child,'seasonWorkspaces/squad':{currentSeasonId:'next'},
+    [current]:{playerId:'athlete',parentId:'guardian'},[old]:{playerId:'athlete',parentId:'guardian'},
+  });
+  globalThis.__FAMILY_CHILD_DB=db;globalThis.__FAMILY_CHILD_AUTH={uid:'guardian'};
+  const route=await loadRoute();
+  const result=await route.PATCH(request('PATCH',{childId:'athlete',teamId:'squad'}));
+  assert.equal(result.status,200);
+  assert.equal(records.has(current),false);
+  assert.equal(records.has(old),true);
 });

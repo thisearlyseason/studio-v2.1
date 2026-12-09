@@ -170,7 +170,10 @@ test('Super Admin account controls fail closed and use the seven-day purge lifec
 test('removed members cannot use payment or poll member access checks', async () => {
   const items = await readSource('../src/app/api/stripe/payment-items/route.ts');
   const vote = await readSource('../src/app/api/teams/chat/vote/route.ts');
-  for (const source of [items, vote]) {
+  assert.match(items, /await getSeasonAuthority\(teamId,auth.uid/);
+  const authority = await readSource('../src/lib/server-season-access.ts');
+  assert.match(authority, /isActiveTeamMembership\(direct.data\(\)\)/);
+  for (const source of [vote]) {
     assert.match(source, /status !== 'removed'/);
     assert.match(source, /isDeleted !== true/);
   }
@@ -291,7 +294,7 @@ test('organization squad seats are explicit, capacity-bound, and organizer-contr
   assert.doesNotMatch(provider, /activeTeam\?\.type === 'school' \|\| activeTeam\?\.type === 'school_squad' \|\| activeTeam\?\.schoolId/);
 
   assert.match(hub, /if \(!allocatedMembershipIds\.has\(team\.id\)\) return false/);
-  assert.match(hub, /isBillableSquadSeat\(t\)/);
+  assert.match(hub, /isBillableSquadSeat\(team\) && squadBelongsToHub/);
   assert.match(hub, /if \(!firebaseAuth \|\| !organizationOwnerId\) return/);
   assert.doesNotMatch(hub, /if \([^)]*isHubDataLoading[^)]*\) return/);
   assert.match(hub, /setOrganizationTeams\(Array\.isArray\(payload\.teams\) \? payload\.teams : \[\]\)/);
@@ -321,7 +324,7 @@ test('chat unread state is recipient-specific, persisted by the server, and clea
   assert.match(chat, /team-chat-\$\{action\}/);
   assert.match(chat, /\[`unreadBy\.\$\{auth\.uid\}`\]: 0/);
   assert.match(chat, /transaction\.update\(chatRef, \{ \[`unreadBy\.\$\{auth\.uid\}`\]: 0/);
-  assert.match(chat, /collectionGroup\('groupChats'\)/);
+  assert.match(chat, /collectionGroup\(currentScope\.seasonId === 'original' \? 'groupChats' : 'seasonGroupChats'\)/);
   assert.match(chat, /'Cache-Control': 'private, no-store'/);
   assert.match(list, /setAuthorizedChats\(Array\.isArray\(payload\.channels\)/);
   assert.doesNotMatch(list, /collectionGroup\(db, 'groupChats'\)/);

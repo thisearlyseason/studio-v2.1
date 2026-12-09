@@ -19,8 +19,11 @@ test('default tournament waiver requires a signature and archives the same fallb
   const body={kind:'tournament',action:'register',teamId:'t',eventId:'e',protocolId:'team_config',requestId:'default-waiver-receipt-001',formVersion:1,formHash:config.config_hash,answers:{teamName:'Alpha',name:'QA Coach',email:'qa-coach@example.test'}};
   try{
     assert.equal((await app.route.POST(request(body))).status,400);
-    const signed=await app.route.POST(request({...body,signature:'QA Coach'}));assert.equal(signed.status,200);
+    assert.equal((await app.route.POST(request({...body,signature:'QA Coach'}))).status,400);
+    assert.equal((await app.route.POST(request({...body,consentVersion:'0.9',signature:'QA Coach'}))).status,400);
+    const signed=await app.route.POST(request({...body,consentVersion:'1.0',signature:'QA Coach'}));assert.equal(signed.status,200);
     const entry=[...records.entries()].find(([path])=>path.startsWith('teams/t/events/e/registrationEntries/'))?.[1];
+    assert.equal(entry.consentVersion,'1.0');
     assert.match(entry.waiver_signed_text,/participation in this tournament/);assert.match(entry.waiver_signed_text,/host facilities/);assert.notEqual(entry.waiver_signed_text,'QA Coach');
   }finally{app.dispose();}
 });
@@ -33,8 +36,11 @@ test('default league waiver enforces signature and preserves league-specific rec
   const body={kind:'league',action:'register',leagueId:'l',protocolId:'team_config',requestId:'league-default-waiver-001',formVersion:1,formHash:config.config_hash,answers:{teamName:'Alpha',name:'QA Coach',email:'qa-coach@example.test',phone:'5551234567'}};
   try{
     assert.equal((await app.route.POST(request(body))).status,400);
-    const signed=await app.route.POST(request({...body,signature:'QA Coach'}));assert.equal(signed.status,200,JSON.stringify(await signed.json()));
+    assert.equal((await app.route.POST(request({...body,signature:'QA Coach'}))).status,400);
+    assert.equal((await app.route.POST(request({...body,consentVersion:'0.9',signature:'QA Coach'}))).status,400);
+    const signed=await app.route.POST(request({...body,consentVersion:'1.0',signature:'QA Coach'}));assert.equal(signed.status,200,JSON.stringify(await signed.json()));
     const entry=[...records.entries()].find(([path])=>path.startsWith('leagues/l/registrationEntries/'))?.[1];
+    assert.equal(entry.consentVersion,'1.0');
     assert.match(entry.waiver_signed_text,/coaches, and facility providers/);assert.doesNotMatch(entry.waiver_signed_text,/host facilities/);
   }finally{app.dispose();}
 });
@@ -130,7 +136,7 @@ test('league fee snapshot is identical from public GET through transactional POS
 
 test('registration replay repairs a missing immutable waiver receipt from original entry time',async()=>{
   const config=teamConfig({title:'League waiver',require_default_waiver:true,default_waiver_text:'League terms'}),league={creatorId:'owner',registrationEntryCount:0};
-  const {db,records}=communicationDb({'users/owner':{plan_type:'league'},'leagues/l':league,'leagues/l/registration/team_config':config},{serializeTransactions:true}),app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{}),body={kind:'league',action:'register',leagueId:'l',protocolId:'team_config',requestId:'league-repair-request-01',formVersion:1,formHash:config.config_hash,signature:'Coach Name',answers:{teamName:'Alpha',name:'Coach',email:'coach@example.test',phone:'5551234567'}};
+  const {db,records}=communicationDb({'users/owner':{plan_type:'league'},'leagues/l':league,'leagues/l/registration/team_config':config},{serializeTransactions:true}),app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{}),body={kind:'league',action:'register',leagueId:'l',protocolId:'team_config',requestId:'league-repair-request-01',formVersion:1,formHash:config.config_hash,consentVersion:'1.0',signature:'Coach Name',answers:{teamName:'Alpha',name:'Coach',email:'coach@example.test',phone:'5551234567'}};
   try{
     assert.equal((await app.route.POST(request(body))).status,200);const entryPath=[...records.keys()].find(path=>path.startsWith('leagues/l/registrationEntries/')),entry=records.get(entryPath),archivePath=`leagues/l/archived_waivers/arch_waiver_${entryPath.split('/').at(-1)}`;
     assert.equal(records.get(archivePath).signedAt,entry.signature_date);records.delete(archivePath);
@@ -184,7 +190,7 @@ for (const scenario of [
   const config=teamConfig(scenario.overrides),code='VALIDCODE';
   const {db,records}=communicationDb({'teams/a':{ownerUserId:'owner',planId:'team'},'teams/a/events/e':{isTournament:true,isArchived:false,title:'Cup',tournamentTeamsData:[{id:'p_entry',name:'Alpha',sourceTeamId:'a'}],teamAgreements:{}},'teams/a/events/e/registration/team_config':config,[`tournamentRegistrationCodes/${code}`]:{teamId:'a',eventId:'e'}},{serializeTransactions:true});
   const app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{uid:'owner'});
-  const body={kind:'tournament',action:'waiver',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate:new Date().toISOString().slice(0,10),expectedVersion:1,expectedHash:config.config_hash};
+  const body={kind:'tournament',action:'waiver',consentVersion:'1.0',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate:new Date().toISOString().slice(0,10),expectedVersion:1,expectedHash:config.config_hash};
   try{
     const response=await app.route.POST(request(body));assert.equal(response.status,200,JSON.stringify(await response.json()));
     const archives=[...records.entries()].filter(([path])=>path.includes('/archived_waivers/arch_tournament_'));
@@ -197,7 +203,7 @@ for (const scenario of [
 
 test('tournament waiver exact replay preserves signedAt and tampering fails closed',async()=>{
   const config=teamConfig({require_default_waiver:true,default_waiver_text:'Exact terms'}),code='VALIDCODE',seed={'teams/a':{ownerUserId:'owner',planId:'team'},'teams/a/events/e':{isTournament:true,isArchived:false,title:'Cup',tournamentTeamsData:[{id:'p_entry',name:'Alpha',sourceTeamId:'a'}],teamAgreements:{}},'teams/a/events/e/registration/team_config':config,[`tournamentRegistrationCodes/${code}`]:{teamId:'a',eventId:'e'}};
-  const {db,records}=communicationDb(seed,{serializeTransactions:true}),app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{uid:'owner'}),body={kind:'tournament',action:'waiver',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate:new Date().toISOString().slice(0,10),expectedVersion:1,expectedHash:config.config_hash};
+  const {db,records}=communicationDb(seed,{serializeTransactions:true}),app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{uid:'owner'}),body={kind:'tournament',action:'waiver',consentVersion:'1.0',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate:new Date().toISOString().slice(0,10),expectedVersion:1,expectedHash:config.config_hash};
   try{
     assert.equal((await app.route.POST(request(body))).status,200);const archivePath=[...records.keys()].find(path=>path.includes('/archived_waivers/arch_tournament_')),signedAt=records.get(archivePath).signedAt;
     const replay=await app.route.POST(request(body));assert.equal(replay.status,200);assert.equal((await replay.json()).replay,true);assert.equal(records.get(archivePath).signedAt,signedAt);
@@ -213,7 +219,7 @@ test('dedicated tournament waiver accepts today in the signer timezone but rejec
   const config=teamConfig({require_default_waiver:true}),code='VALIDCODE';
   const {db}=communicationDb({'teams/a':{ownerUserId:'owner',planId:'team'},'teams/a/events/e':{isTournament:true,isArchived:false,title:'Cup',tournamentTeamsData:[{id:'p_entry',name:'Alpha',sourceTeamId:'a'}],teamAgreements:{}},'teams/a/events/e/registration/team_config':config,[`tournamentRegistrationCodes/${code}`]:{teamId:'a',eventId:'e'}},{serializeTransactions:true});
   const app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{uid:'owner'});
-  const body={kind:'tournament',action:'waiver',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate,signatureTimeZone,expectedVersion:1,expectedHash:config.config_hash};
+  const body={kind:'tournament',action:'waiver',consentVersion:'1.0',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate,signatureTimeZone,expectedVersion:1,expectedHash:config.config_hash};
   try{
     const valid=await app.route.POST(request(body));assert.equal(valid.status,200,JSON.stringify(await valid.json()));
     assert.equal((await app.route.POST(request({...body,signedDate:utcToday}))).status,400);
@@ -224,7 +230,7 @@ test('dedicated tournament waiver accepts today in the signer timezone but rejec
 
 test('tournament deletion migrates counters and validates archive pointer before deleting',async()=>{
   const config=teamConfig({require_default_waiver:true,default_waiver_text:'Exact terms'}),code='VALIDCODE',seed={'teams/a':{ownerUserId:'owner',planId:'team'},'teams/a/events/e':{isTournament:true,isArchived:false,title:'Cup',tournamentGames:[],tournamentTeams:['Alpha','Bravo'],tournamentTeamsData:[{id:'p_entry',name:'Alpha',sourceTeamId:'a'},{id:'p_other',name:'Bravo'}],teamAgreements:{}},'teams/a/events/e/registration/team_config':config,'teams/a/events/e/registrationEntries/entry':{answers:{teamName:'Alpha'},event_id:'e'},'teams/a/events/e/registrationEntries/other':{answers:{teamName:'Bravo'},event_id:'e'},[`tournamentRegistrationCodes/${code}`]:{teamId:'a',eventId:'e'}};
-  const {db,records}=communicationDb(seed,{serializeTransactions:true}),app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{uid:'owner'}),waiver={kind:'tournament',action:'waiver',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate:new Date().toISOString().slice(0,10),expectedVersion:1,expectedHash:config.config_hash};
+  const {db,records}=communicationDb(seed,{serializeTransactions:true}),app=await loadCommunicationRoute('../../src/app/api/public/portals/action/route.ts',db,{uid:'owner'}),waiver={kind:'tournament',action:'waiver',consentVersion:'1.0',teamId:'a',eventId:'e',teamName:'Alpha',signer:'Coach Owner',registrationCode:code,signedDate:new Date().toISOString().slice(0,10),expectedVersion:1,expectedHash:config.config_hash};
   try{
     assert.equal((await app.route.POST(request(waiver))).status,200);const event=records.get('teams/a/events/e'),agreement=event.teamAgreements.Alpha,archivePath=`teams/a/archived_waivers/${agreement.archiveId}`;
     records.set('teams/a/events/e',{...event,teamAgreements:{Alpha:{...agreement,receiptHash:'0'.repeat(64)}}});

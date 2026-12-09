@@ -370,9 +370,10 @@ test('durable notification claim selects current active recipients and concurren
   } finally { app.dispose(); }
 });
 
- test('Starter creates Single Elimination Pool through the existing lifecycle wizard contract', async () => {
+ test('Starter cannot create a managed Single Elimination tournament', async () => {
  const {db,records}=communicationDb({...seed,'teams/team-a':{ownerUserId:'owner',planId:'starter_squad',isPro:false}});
- const result=await call(db,create({tournamentType:'single_elimination'}));assert.equal(result.status,200,JSON.stringify(result.body));assert.equal(records.get(`teams/team-a/events/${result.body.eventId}`).tournamentType,'single_elimination');
+ const before=structuredClone([...records]);
+ const result=await call(db,create({tournamentType:'single_elimination'}));assert.equal(result.status,403,JSON.stringify(result.body));assert.deepEqual([...records],before);
  });
  test('Starter rejects every other legacy format including round robin', async()=>{
  for(const format of ['round_robin','double_elimination','pool_play_knockout','tiered_playoffs']){
@@ -394,3 +395,8 @@ test('new-format roster logos remain editable without changing authoritative tea
  assert.equal((await call(db,{...request,expectedVersion:2,requestId:'v2-roster-identity-rejected',payload:{tournamentTeamsData:teams.map((t,i)=>i===0?{...t,name:'Changed'}:t)}})).status,409);
  assert.equal(records.get('teams/team-a/events/cup').tournamentTeamsData[0].name,teams[0].name);
 });
+
+test('Starter receives the free bracket generator guidance from the managed wizard', async () => {
+ const {db,records}=communicationDb({...seed,'teams/team-a':{ownerUserId:'owner',planId:'starter_squad',isPro:false}});
+ const result=await call(db,create({tournamentType:'single_elimination'}));assert.equal(result.status,403);assert.match(result.body.error,/free bracket generator/i);assert.equal([...records.keys()].some(p=>p.includes('/events/')),false);
+ });

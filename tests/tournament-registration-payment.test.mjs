@@ -31,3 +31,25 @@ test('checkout validates receipt ownership, demo isolation and server-owned pric
  const built=await build({entryPoints:[fileURLToPath(new URL('../src/app/api/tournaments/registration-checkout/route.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'checkout-boundaries',setup(b){b.onResolve({filter:/.*/},args=>Object.hasOwn(stubs,args.path)?{path:args.path,namespace:'test'}:null);b.onLoad({filter:/.*/,namespace:'test'},args=>({contents:stubs[args.path],loader:'js'}));}}]});
  try{const route=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);const submit=async(overrides={})=>{const req=request({teamId:'t',eventId:'e',entryId:'p',requestId:'receipt-private',amount:1,...overrides});req.nextUrl=new URL(req.url);return route.POST(req);};assert.equal((await submit({requestId:'wrong'})).status,403);records.set('teams/t',{isDemo:true});assert.equal((await submit()).status,403);records.set('teams/t',{});assert.equal((await submit()).status,200);assert.equal(calls.length,1);assert.equal(calls[0].payload.line_items[0].price_data.unit_amount,2500);assert.equal(calls[0].options.stripeAccount,'acct_host');assert.equal((await submit()).status,200);assert.equal(calls.length,1,'reuses the existing checkout without charging again');}finally{delete globalThis[key];}
 });
+
+test('a late checkout updates the originating season receipt without enrolling another team', async () => {
+  const old = 'seasonWorkspaces/t/seasons/s1';
+  const tournament = old + '/seasonEvents/e';
+  const registration = tournament + '/seasonRegistrationEntries/p';
+  const { db, records } = communicationDb({
+    'seasonWorkspaces/t': { currentSeasonId: 's2' },
+    [tournament]: event(),
+    [registration]: entry(),
+  }, { serializeTransactions: true, enforceReadBeforeWrite: true });
+  const app = await paymentModule(db);
+  try {
+    const checkout = session();
+    checkout.metadata.firebase_season_id = 's1';
+    await app.module.fulfillTournamentRegistration(checkout, 'acct_host');
+    assert.equal(records.get(registration).enrollment_status, 'paid_after_registration_closed');
+    assert.equal(records.get(tournament).competition.topology.teams.length, 0);
+    assert.equal(records.get(old + '/seasonPayments/registration_cs_paid').status, 'paid');
+  } finally {
+    app.dispose();
+  }
+});

@@ -5,6 +5,7 @@ const SHELL_URLS = [
   SCHEDULE_SHELL_URL,
   '/offline.html',
   '/manifest.json',
+  '/schedule-manifest.json',
   '/app-icon-192-v5.png',
   '/app-icon-512-v5.png',
   '/app-icon-maskable-192-v5.png',
@@ -28,6 +29,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const requestedUrl = new URL(event.request.url);
+  // Development chunk URLs are reused between builds; cached copies hide local changes.
+  if (['localhost', '127.0.0.1', '[::1]'].includes(requestedUrl.hostname) && requestedUrl.pathname.startsWith('/_next/')) return;
   if (requestedUrl.origin === self.location.origin && requestedUrl.pathname.startsWith('/_next/static/')) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
@@ -59,18 +62,69 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+function notificationTarget(value) {
+  if (typeof value !== 'string' || !value) return '/dashboard';
+  try {
+    const url = new URL(value, self.location.origin);
+    // A normalized path beginning with // would become an external URL when
+    // passed to clients.navigate/openWindow without its already-checked origin.
+    return url.origin === self.location.origin && !url.pathname.startsWith('//')
+      ? `${url.pathname}${url.search}${url.hash}`
+      : '/dashboard';
+  } catch {
+    return '/dashboard';
+  }
+}
+
 function showSquadNotification({ title, body, imageUrl, url, tag }) {
   return self.registration.showNotification(title || 'The Squad', {
     body: body || '',
     icon: '/app-icon-192-v5.png',
     badge: '/notification-badge.png',
     image: imageUrl || undefined,
-    data: { url: typeof url === 'string' && url.startsWith('/') ? url : '/dashboard' },
+    data: { url: notificationTarget(url) },
     tag: tag || 'squad-notification',
     renotify: true,
     requireInteraction: false,
     silent: false,
   });
+}
+
+// App-icon badging is distinct from the notification's monochrome badge image.
+// Count outstanding OS notifications, not replacements of the same tagged card.
+let notificationPresentationQueue = Promise.resolve();
+function withNotificationPresentationLock(operation) {
+  const run = async () => {
+    if (!self.navigator?.locks?.request) return operation();
+    let started = false;
+    try {
+      return await self.navigator.locks.request('squad-notification-presentation', () => {
+        started = true;
+        return operation();
+      });
+    } catch (error) {
+      // Lock acquisition is an enhancement, never a prerequisite for delivery.
+      // Do not retry a failed notification operation that already held the lock.
+      if (started) throw error;
+      return operation();
+    }
+  };
+  // Web Locks also coordinate with window cleanup. Older browsers retain worker
+  // event ordering through this queue, even when they cannot display app badges.
+  const result = notificationPresentationQueue.then(run, run);
+  notificationPresentationQueue = result.catch(() => {});
+  return result;
+}
+
+async function syncAppBadge() {
+  try {
+    if (!self.navigator?.setAppBadge) return;
+    const notifications = await self.registration.getNotifications();
+    if (notifications.length) await self.navigator.setAppBadge(notifications.length);
+    else await self.navigator.clearAppBadge();
+  } catch {
+    // Unsupported/disabled badging must never prevent notification delivery.
+  }
 }
 
 // Browser-native Web Push is the only PWA transport. A single transport avoids
@@ -86,31 +140,42 @@ self.addEventListener('push', (event) => {
       }
       const webPush = payload?.webPush;
       if (!webPush || typeof webPush !== 'object') return;
-      await showSquadNotification({
-        title: typeof webPush.title === 'string' ? webPush.title : 'The Squad',
-        body: typeof webPush.body === 'string' ? webPush.body : '',
-        imageUrl: typeof webPush.imageUrl === 'string' ? webPush.imageUrl : undefined,
-        url: typeof webPush.url === 'string' ? webPush.url : '/dashboard',
-        tag: 'squad-web-push',
+      await withNotificationPresentationLock(async () => {
+        await showSquadNotification({
+          title: typeof webPush.title === 'string' ? webPush.title : 'The Squad',
+          body: typeof webPush.body === 'string' ? webPush.body : '',
+          imageUrl: typeof webPush.imageUrl === 'string' ? webPush.imageUrl : undefined,
+          url: typeof webPush.url === 'string' ? webPush.url : '/dashboard',
+          tag: 'squad-web-push',
+        });
+        await syncAppBadge();
       });
     })()
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const targetUrl = event.notification.data?.url || '/dashboard';
+  const targetUrl = notificationTarget(event.notification.data?.url);
 
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+    Promise.all([withNotificationPresentationLock(async () => {
+      event.notification.close();
+      await syncAppBadge();
+    }), clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windowClients) => {
       for (const client of windowClients) {
         if ('focus' in client) {
-          client.focus();
-          if ('navigate' in client) client.navigate(targetUrl);
-          return;
+          const destination = 'navigate' in client
+            ? await client.navigate(targetUrl)
+            : client;
+          if (destination && 'focus' in destination) return destination.focus();
+          return client.focus();
         }
       }
       if (clients.openWindow) return clients.openWindow(targetUrl);
-    })
+    })])
   );
+});
+
+self.addEventListener('notificationclose', (event) => {
+  event.waitUntil(withNotificationPresentationLock(syncAppBadge));
 });

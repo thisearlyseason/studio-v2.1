@@ -27,7 +27,7 @@ test('score broadcasts and tactical chat creation use authenticated server route
 
   assert.match(gamesPage, /fetch\('\/api\/teams\/games'/);
   assert.match(gamesRoute, /verifyFirebaseToken/);
-  assert.match(gamesRoute, /getTeamAuthority/);
+  assert.match(gamesRoute, /getSeasonAuthority\(teamId, auth.uid/);
   assert.match(chatProvider, /fetch\('\/api\/teams\/chat'/);
   assert.match(chatRoute, /parentChatEnabled/);
   assert.match(chatRoute, /One or more recipients are outside your approved chat scope/);

@@ -41,7 +41,7 @@ test('store post-verification destinations preserve joins and never return to pu
     [{ target: 'self', joinCode: 'demo_c', planChoice: 'starter' }, '/teams/join?code=DEMO_C'],
     [
       { target: 'child', joinCode: 'demo_c', planChoice: 'starter' },
-      '/family?addChild=1&returnTo=%2Fteams%2Fjoin%3Fcode%3DDEMO_C',
+      '/teams/join?code=DEMO_C',
     ],
     [{ target: 'child', joinCode: '', planChoice: 'starter' }, '/dashboard'],
     [{ target: 'coach', joinCode: '', planChoice: 'starter' }, '/dashboard'],

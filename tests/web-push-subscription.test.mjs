@@ -38,7 +38,9 @@ test('browser notification registration migrates legacy FCM to standards Web Pus
   );
 
   assert.doesNotMatch(client, /initFCM/);
-  assert.doesNotMatch(client, /localStorage/);
+  for (const line of client.split('\n').filter(line => line.includes('localStorage'))) {
+    assert.match(line, /localStorage\.(getItem|setItem|removeItem)\('squad-apple-push-device-' \+ userId/);
+  }
   assert.match(client, /clearLegacyFcmRegistrations/);
   assert.match(client, /applicationServerKeysMatch/);
   assert.match(client, /existingSubscription\.options\.applicationServerKey/);

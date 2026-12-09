@@ -656,6 +656,7 @@ test('audit mode blocks shared and direct notification provider entry paths', as
                       return {
                         id: userId,
                         exists: true,
+                        get(field) { return this.data()[field]; },
                         data() {
                           return { fcmTokens: ['synthetic_fcm_token_1234567890'], webPushSubscriptions: [] };
                         },

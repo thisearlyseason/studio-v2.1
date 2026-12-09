@@ -49,3 +49,45 @@ test('switching entity server state never returns prior forms or drafts, even fo
  assert.deepEqual((await m.editorState(s,team,owner)).context.forms,a.context.forms);
  await assert.rejects(m.editorState(s,{kind:'team',id:'demo-free-team'},owner),{status:403});
 });
+
+test('published team calendar and membership button follow the saved choices and current team data', async () => {
+  const data = records();
+  data['teams/demo-hawks'].teamCode = 'FIRST';
+  const game = {eventType:'game', date:'2026-10-18', title:'Home game', startTime:'6 PM', userRsvps:{private:'yes'}};
+  for (const [id, patch] of Object.entries({home:{}, practice:{eventType:'practice'}, staff:{visibility:'private'}, foreign:{teamId:'another'}, later:{date:'2028-01-01'}})) {
+    data['teams/demo-hawks/events/'+id] = {...game, ...patch};
+  }
+  const store = m.memoryStore(data);
+  const content = m.fictionalContent();
+  content.calendarTypes = ['game'];
+  content.teamRegistration = true;
+  content.extra = [{id:'values',heading:'Team values',text:'Play fair',visible:true}];
+  content.menu = [{id:'values-link',label:'Team values',target:'#extra-values',visible:true,automatic:true}];
+  const {record} = await m.mutatePage(store,owner,{entity:team,action:'save',expectedVersion:0,content},now);
+  await store.run(async scope=>scope.set('squadPagePolicies/club~demo-owner',{directTeamPublication:true}));
+  await m.mutatePage(store,owner,{entity:team,action:'publish',expectedVersion:record.version,revision:record.draft.revision},now);
+  const page = await m.publicPage(store,content.slug,now);
+  assert.equal(page.joinUrl,'/register/squad/demo-hawks?code=FIRST');
+  assert.deepEqual(page.entries,[{type:'game',date:game.date,title:game.title,time:game.startTime}]);
+  assert.equal(page.content.menu[0].target,'#extra-values');
+  await store.run(async scope=>scope.set('teams/demo-hawks',{...data['teams/demo-hawks'],rapidJoinEnabled:false}));
+  assert.equal((await m.publicPage(store,content.slug,now)).joinUrl,'');
+});
+
+test('hosted league aliases must agree and a newly selected competition must still be open on save',async()=>{
+  const data = records();
+  const league = data['leagues/demo-league'];
+  delete league.tenantId;
+  league.hostTeamId = team.id;
+  data['leagues/conflicting'] = {...league, tenantId:'another-team'};
+  data['leagues/conflicting/registration/player_config'] = data['leagues/demo-league/registration/player_config'];
+  const store = m.memoryStore(data);
+  const forms = (await ctx(store)).forms;
+  const form = forms.find(f=>f.url.startsWith('/register/league/demo-league?'));
+  assert.match(form.label,/River City League/);
+  assert(!forms.some(f=>f.url.includes('/conflicting?')));
+  const content = m.fictionalContent();
+  content.registrations=[{id:'chosen',formId:form.id,url:form.url,label:'Join league'}];
+  await store.run(async s=>s.set('leagues/demo-league',{...league,registrationOpen:false}));
+  await assert.rejects(m.mutatePage(store,owner,{entity:team,action:'save',expectedVersion:0,content},now),/Registration has closed/);
+});

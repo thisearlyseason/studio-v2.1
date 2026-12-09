@@ -429,13 +429,25 @@ test('legacy destructive schedule requests retain Tournament and Registration hi
   } finally { app.dispose(); }
 });
 
+test('superadmins can create team calendar events without a team membership document', async () => {
+  const { communicationDb, loadCommunicationRoute, communicationRequest } = await import('./helpers/communication-route-harness.mjs');
+  const { db } = communicationDb({ 'teams/team-a': { ownerUserId: 'owner', planId: 'elite_squad' } });
+  const app = await loadCommunicationRoute('../../src/app/api/teams/events/action/route.ts', db, {uid:'admin', role:'superadmin'});
+  try {
+    const response = await app.route.POST(communicationRequest({action:'create',teamId:'team-a',event:{title:'Game',eventType:'game',date:'2026-10-10',startTime:'18:00',endTime:'19:00'}}));
+    assert.equal(response.status, 200, JSON.stringify(await response.json()));
+  } finally { app.dispose(); }
+});
+
 test('superadmins can create tournament event shells without a team membership document', async () => {
   const eventAction = await readFile(
     new URL('../src/app/api/teams/events/action/route.ts', import.meta.url),
     'utf8',
   );
 
-  assert.match(eventAction, /if \(role === 'superadmin'\)/);
-  assert.match(eventAction, /isMember: true, isStaff: true/);
-  assert.match(eventAction, /teamAccess\(teamId, auth\.uid, auth\.role\)/);
+  const authority=await readFile(new URL('../src/lib/server-season-access.ts',import.meta.url),'utf8');
+  assert.match(authority,/const isSuperAdmin = role === 'superadmin'/);
+  assert.match(authority,/isStaff = isOwner \|\| isSuperAdmin/);
+  assert.match(eventAction,/getSeasonAuthority\(teamId, auth.uid, auth.role/);
+  assert.match(eventAction,/if \(!access.isStaff\)/);
 });

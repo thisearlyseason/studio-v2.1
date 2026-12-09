@@ -47,7 +47,7 @@ async function fixture(t) {
       "export async function verifyFirebaseToken(){return {uid:state.uid,email:state.email,emailVerified:true}}",
     "@/lib/server-team-access":
       ctx +
-      'export async function getTeamAuthority(){return {isStaff:state.staff,teamData:{name:"Test Team",code:"TEST1234"}}}',
+      'export async function getTeamAuthority(){return {isStaff:state.staff,teamData:{name:"Test Team",code:"TEST1234"},season:{seasonId:"original",original:true,isCurrent:async()=>true,collection:n=>db.collection("teams").doc("t").collection(n)}}}',
     "@/lib/server-request-guards":
       "export class RequestBodyError extends Error{}; export async function enforceUserRateLimit(){return null;} export async function readJsonBodyWithLimit(req){return req.json()}",
     "@/lib/server-resend-client":

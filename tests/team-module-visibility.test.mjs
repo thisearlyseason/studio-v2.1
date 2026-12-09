@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  visibleTeamModules,
   TEAM_MODULE_DEFINITIONS,
   isTeamModuleRouteDisabled,
-  visibleTeamModules,
   teamModuleFeaturePatch,
 } from '../src/lib/team-module-visibility.ts';
 

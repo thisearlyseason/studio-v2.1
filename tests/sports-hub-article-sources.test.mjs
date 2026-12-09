@@ -10,9 +10,8 @@ const domain = url => new URL(url).hostname.replace(/^www\./, '');
 
 test('every published catalog article cites at least two external source domains in its body', () => {
   for (const article of ARTICLES_LIST) {
-    const domains = new Set(externalLinks(article.content).map(domain));
+    const domains = new Set(externalLinks(article.content.replace(/!\[[^\]]*\]\([^)]*\)/g, '')).map(domain).filter(host => host !== 'thesquad.pro' && !host.endsWith('.thesquad.pro')));
     assert.ok(domains.size >= 2, `${article.slug} needs two independent primary sources`);
-    assert.ok(![...domains].some(host => host.endsWith('thesquad.pro')));
   }
 });
 

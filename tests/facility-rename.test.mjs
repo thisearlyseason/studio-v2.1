@@ -116,3 +116,25 @@ test('legacy schedule labels are renamed without a facility ID', () => {
   assert.equal(updates.location, 'North Training Centre - Main Arena');
   assert.equal(updates.tournamentGames[0].location, 'North Training Centre');
 });
+
+test('facility rename updates active schedules and retries when a squad changes season', async () => {
+  const {communicationDb,loadCommunicationRoute,communicationRequest} = await import('./helpers/communication-route-harness.mjs');
+  const initial = {
+    'facilities/hall':{clubId:'owner',name:'Old Hall'},
+    'teams/a':{ownerUserId:'owner'},
+    'teams/a/events/archived':{location:'Old Hall'},
+    'seasonWorkspaces/a':{currentSeasonId:'next'},
+    'seasonWorkspaces/a/seasons/next/seasonEvents/current':{location:'Old Hall'},
+  };
+  for(const rotate of [false,true]){
+    const {db,records}=communicationDb(initial,rotate?{beforeTransaction:({records})=>records.set('seasonWorkspaces/a',{currentSeasonId:'changed'})}:{});
+    const app=await loadCommunicationRoute('../../src/app/api/facilities/update/route.ts',db,{uid:'owner'});
+    try{
+      const result=await app.route.POST(communicationRequest({facilityId:'hall',facilityUpdates:{name:'New Hall'}}));
+      assert.equal(result.status,rotate?409:200);
+      assert.equal(records.get('teams/a/events/archived').location,'Old Hall');
+      assert.equal(records.get('seasonWorkspaces/a/seasons/next/seasonEvents/current').location,rotate?'Old Hall':'New Hall');
+      assert.equal(records.get('facilities/hall').name,rotate?'Old Hall':'New Hall');
+    }finally{app.dispose();}
+  }
+});

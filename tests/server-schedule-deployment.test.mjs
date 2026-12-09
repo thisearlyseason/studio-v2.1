@@ -620,3 +620,28 @@ test('authenticated deployment integrity accepts a complete balanced schedule', 
   const prepared = prepareLeagueScheduleForDeployment('league-1', configuredLeague, 'replace', generated);
   assert.doesNotThrow(() => validateLeagueDeploymentIntegrity(configuredLeague, prepared.games));
 });
+
+test('repairing a fixture preserves standings and scores, syncs squad events, and rejects stale edits', async () => {
+  const fixture = structuredClone(scheduleFixture);
+  const league = fixture['leagues/league-a'];
+  league.teams.alpha.points = 7;
+  league.schedule = [{ ...replacement.games[0], time: '', score1: 2, score2: 1, gameVersion: 3 }];
+  const { db, records } = communicationDb(fixture);
+  const app = await loadCommunicationRoute('../../src/app/api/leagues/schedule/route.ts', db, { uid: 'owner' });
+  try {
+    const action = { action: 'reschedule', leagueId: 'league-a', expectedVersion: 1, requestId: 'repair-fixture-0001',
+      game: { id: 'game-a', date: '2026-09-01', time: '11:00', location: 'field-a' } };
+    const response = await app.route.POST(scheduleRequest(action));
+    assert.equal(response.status, 200, await response.text());
+    const updated = records.get('leagues/league-a');
+    assert.deepEqual([updated.teams.alpha.points, updated.schedule[0].score1, updated.schedule[0].score2], [7, 2, 1]);
+    const projections = [...records.entries()].filter(([path]) => path.includes('/events/'));
+    assert.equal(projections.length, 2);
+    for (const [, event] of projections) {
+      assert.equal(event.startTime, '11:00 AM');
+      assert.deepEqual(event.lastScheduleChanges, [{ label: 'Start time', before: '', after: '11:00 AM' }]);
+    }
+    const stale = await app.route.POST(scheduleRequest({ ...action, requestId: 'repair-fixture-0002' }));
+    assert.equal(stale.status, 409);
+  } finally { app.dispose(); }
+});

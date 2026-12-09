@@ -19,7 +19,8 @@ test('rendered League spectator distinguishes disputed context from official com
   const components = ['Card', 'CardContent', 'Button', 'Badge', 'AnimatedScore', 'Input', 'Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Popover', 'PopoverContent', 'PopoverTrigger', 'Calendar', 'SquadIdentity'];
   const icons = ['Trophy', 'CalendarDays', 'MapPin', 'Clock', 'Loader2', 'AlertCircle', 'List', 'ChevronRight'];
   const stubs = {
-    react: `const React=globalThis[${JSON.stringify(key)}].React; export default React; export const {useMemo,useState,useEffect}=React;`,
+    react: `const React=globalThis[${JSON.stringify(key)}].React; export default React; export const {useMemo,useState,useEffect,useSyncExternalStore}=React;`,
+    '@/hooks/use-clock-format': 'export const useClockFormat=()=>"12";',
     'next/navigation': `export const useParams=()=>({leagueId:'league-a'});`,
     'next/link': `import React from 'react'; export default p=>React.createElement('a',{href:p.href},p.children);`,
     '@/hooks/use-public-portal': `export const usePublicPortal=()=>({data:globalThis[${JSON.stringify(key)}].league,isLoading:false,retry:()=>{}});`,
@@ -107,7 +108,7 @@ test('event safety is staff-only and provides audit, division, and date controls
   assert.match(panel, /dateFilter/);
   assert.match(panel, /supportingDocumentUrl/);
   assert.match(provider, /fetch\('\/api\/teams\/incidents\?teamId='/);
-  assert.match(rules, /match \/incidents\/\{incidentId\}[\s\S]{0,300}isTeamStaff\(teamId\)/);
+  assert.match(rules, /allow read: if originalSeasonCurrent\(teamId\) && \(isSuperAdmin\(\) \|\| \(isSignedIn\(\) && isTeamStaff\(teamId\)\)\)/);
 });
 
 test('shared modal scrolling exposes a disappearing more-settings affordance', () => {

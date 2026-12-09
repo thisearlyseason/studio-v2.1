@@ -39,8 +39,10 @@ test('Calendar filter popover uses Radix available height and internal scroll co
   assert.match(filterPopover, /overscroll-contain/);
 });
 
-test('Calendar scopes parent and staff schedules and athlete filters to the selected team', () => {
-  assert.doesNotMatch(source, /householdEvents|householdGames/);
+test('Calendar includes linked players’ teams in the family calendar and scopes team events to the selected team', () => {
+  assert.match(source, /const familyMaster = !isEventsPage && !!myChildren/);
+  assert.match(source, /familyMaster \? familySchedule.householdEvents : activeTeamEvents/);
+  assert.match(source, /familyMaster \? familySchedule.householdGames : recordedGames/);
   assert.match(source, /return activeTeam\?\.id \? \[activeTeam\.id\] : \[\]/);
   assert.match(source, /child\.joinedTeamIds\.filter\(.*teamId === activeTeam\?\.id/);
   assert.match(source, /setSelectedTeamIds\(discoveryTeamIds\)/);
@@ -49,4 +51,11 @@ test('Calendar scopes parent and staff schedules and athlete filters to the sele
 test('Calendar fixture child filter labels include the fixture surname marker', () => {
   assert.match(fixtureSource, /'qa-player-youth-a'.*'Youth A', visibleMarker\('FALCON-A'\)/);
   assert.match(fixtureSource, /'qa-player-youth-c'.*'Youth C', visibleMarker\('GOLDEN-C'\)/);
+});
+
+test('Calendar scopes parent and staff schedules and athlete filters to the selected team', () => {
+  assert.match(source, /const matchesTeam = selectedTeamIds\.includes\(event\.teamId\)/);
+  assert.match(source, /return activeTeam\?\.id \? \[activeTeam\.id\] : \[\]/);
+  assert.match(source, /child\.joinedTeamIds\.filter\(.*teamId === activeTeam\?\.id/);
+  assert.match(source, /setSelectedTeamIds\(discoveryTeamIds\)/);
 });

@@ -322,6 +322,15 @@ test('Chat directory returns only the selected team\'s authorized channels witho
     assert.equal(records.get('teams/team-b/groupChats/shared').memberAuthorities,undefined);
     assert.equal(records.get('teams/team-c/groupChats/shared').memberAuthorities,undefined);
     assert.equal(records.get('teams/team-c/groupChats/shared').isDeleted,undefined);
+    const selectedB = {nextUrl:new URL('http://127.0.0.1/api/teams/chat?teamId=team-b')};
+    const switched = await loaded.route.GET(selectedB);
+    assert.equal(switched.status,200);
+    assert.deepEqual((await switched.json()).channels.map(channel => channel.name), ['B marker']);
+    const legacyPath = 'teams/team-b/members/legacy-multi-member';
+    records.set(legacyPath, {...records.get(legacyPath), status:'removed'});
+    const revoked = await loaded.route.GET(selectedB);
+    assert.equal(revoked.status,403);
+
   } finally {loaded.dispose();}
 });
 
@@ -406,4 +415,31 @@ test('Chat list consumes the authenticated server directory and exposes director
   assert.match(source,/setAuthorizedChats\(\[\]\);[\s\S]*?getAuthToken\(auth\)/);
   assert.match(source,/role="alert"/);
   assert.match(source,/Unable to load approved chat channels\./);
+});
+
+test('chat rejects vulgar text, captions and poll fields before changing the channel', async () => {
+  const {db, records} = communicationDb(base);
+  const loaded = await loadCommunicationRoute('../../src/app/api/teams/chat/message/route.ts', db, {uid:'voter'});
+  try {
+    for (const message of [
+      {type:'text', content:'F.U.C.K.'},
+      {type:'image', content:'sh1t', imageUrl:'image'},
+      {type:'poll', poll:{question:'What the hell?', options:[{text:'A'}, {text:'B'}]}},
+      {type:'poll', poll:{question:'Choose', options:[{text:'asshole'}, {text:'B'}]}},
+    ]) {
+      const response = await loaded.route.POST(communicationRequest({teamId:'team-a', chatId:'channel', ...message}));
+      assert.equal(response.status, 400);
+      assert.match((await response.json()).error, /remove the swearing/);
+    }
+    assert.deepEqual(Object.fromEntries(records), base);
+  } finally { loaded.dispose(); }
+});
+
+test('a team owner outside the chat cannot send to it', async () => {
+  const {db} = communicationDb({...base, 'teams/team-a/groupChats/channel':{memberIds:['voter']}});
+  const loaded = await loadCommunicationRoute('../../src/app/api/teams/chat/message/route.ts', db, {uid:'owner-a'});
+  try {
+    const response = await loaded.route.POST(communicationRequest({teamId:'team-a', chatId:'channel', type:'text', content:'hello'}));
+    assert.equal(response.status, 403);
+  } finally { loaded.dispose(); }
 });

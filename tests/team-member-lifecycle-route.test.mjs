@@ -100,3 +100,36 @@ test('stale legacy projections fail closed when canonical team access is denied'
   assert.match(provider, /if \(isActiveTeamDocLoading \|\| !activeTeamDoc\) return null;/);
   assert.match(provider, /return activeTeamDoc\?\.isPro === true;/);
 });
+
+test('season roster removal preserves past discovery and rejects former staff', async () => {
+  const initial = {
+    'teams/team-a': {ownerUserId:'owner-a',name:'Falcons'},
+    'teams/team-a/members/old-coach': {userId:'old-coach',position:'Coach'},
+    'teams/team-a/members/athlete': {userId:'athlete',position:'Forward',status:'active'},
+    'seasonWorkspaces/team-a': {currentSeasonId:'new'},
+    'seasonWorkspaces/team-a/seasons/new/seasonMembers/athlete': {userId:'athlete',position:'Forward',status:'active'},
+    'users/athlete/teamMemberships/team-a':{teamId:'team-a',status:'active'},
+  };
+  const body={teamId:'team-a',memberId:'athlete',action:'remove',reason:'Left current roster'};
+  const denied=await invoke(initial,{uid:'old-coach'},body);
+  assert.equal(denied.response.status,403);
+  const {response,records}=await invoke(initial,{uid:'owner-a'},body);
+  assert.equal(response.status,200);
+  assert.equal(records.get('teams/team-a/members/athlete').status,'active');
+  assert.equal(records.get('seasonWorkspaces/team-a/seasons/new/seasonMembers/athlete').status,'removed');
+  assert.equal(records.get('users/athlete/teamMemberships/team-a').status,'active');
+});
+
+test('a guardian retains the other active child when the indexed child leaves', async () => {
+  const base='seasonWorkspaces/team-a/seasons/new';
+  const {response,records}=await invoke({
+    'teams/team-a':{ownerUserId:'owner'},
+    'seasonWorkspaces/team-a':{currentSeasonId:'new'},
+    [base+'/seasonMembers/first']:{playerId:'first',parentId:'guardian',status:'active'},
+    [base+'/seasonMembers/second']:{playerId:'second',parentId:'guardian',status:'active'},
+    [base+'/seasonAccess/guardian']:{memberId:'first'},
+  },{uid:'owner'},{teamId:'team-a',memberId:'first',action:'remove',reason:'Left roster'},
+    {enforceReadBeforeWrite:true});
+  assert.equal(response.status,200);
+  assert.equal(records.get(base+'/seasonAccess/guardian').memberId,'second');
+});

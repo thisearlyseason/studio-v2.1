@@ -358,3 +358,21 @@ test('an invited adult activates the selected roster profile without creating a 
   assert.equal(records.get('players/existing').userId,'athlete');
   assert.equal(records.has('players/p_athlete'),false);
 });
+
+test('current-season enrollment writes its scoped roster and ignores former staff membership', async () => {
+  const {db,records} = memoryDb({
+    'teams/falcons': {name:'Falcons',teamCode:'FALC123'},
+    'users/player': {role:'adult_player',name:'Player'},
+    'teams/falcons/members/player': {userId:'player',position:'Coach'},
+    'seasonWorkspaces/falcons': {currentSeasonId:'new'},
+    'seasonWorkspaces/falcons/seasons/new': {status:'current'},
+  });
+  globalThis.__TASK4_JOIN_DB = db;
+  globalThis.__TASK4_JOIN_AUTH = {uid:'player',email:'player@example.test',role:'adult_player'};
+  const route = await loadRoute();
+  const result = await route.POST(request('/api/teams/join',{code:'FALC123',enrollmentIntent:'player'}));
+  assert.equal(result.status,200);
+  assert.equal(records.get('teams/falcons/members/player').position,'Coach');
+  assert.equal(records.get('seasonWorkspaces/falcons/seasons/new/seasonMembers/player').enrollmentRole,'player');
+  assert.equal(records.get('seasonWorkspaces/falcons/seasons/new/seasonAccess/player').memberId,'player');
+});

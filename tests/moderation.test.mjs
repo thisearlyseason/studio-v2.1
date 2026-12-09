@@ -89,6 +89,7 @@ function harness() {
         state.allowed
           ? {
               teamRef: col("teams").doc("t"),
+              season: {seasonId:"original",collection:name=>col("teams").doc("t").collection(name)},
               teamData: {},
               member,
               isOwner: false,

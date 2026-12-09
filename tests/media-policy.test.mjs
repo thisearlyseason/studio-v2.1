@@ -24,7 +24,10 @@ test('media body meter rejects actual boundary plus one without passing overflow
 test('media body meter cancels a stalled reader at a finite deadline',async()=>{
   let cancelled=false;
   const body=new ReadableStream({cancel(){cancelled=true;}});
-  await assert.rejects(()=>consumeMediaBytes(body,{limit:4,onChunk:()=>{},signal:AbortSignal.timeout(20)}),/abort|deadline|timeout/i);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20);
+  try { await assert.rejects(()=>consumeMediaBytes(body,{limit:4,onChunk:()=>{},signal:controller.signal}),/abort|deadline|timeout/i); }
+  finally { clearTimeout(timer); }
   assert.equal(cancelled,true);
 });
 test('protected media byte ranges are bounded and reject malformed or multi-range inputs',()=>{

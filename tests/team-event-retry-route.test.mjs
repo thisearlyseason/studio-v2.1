@@ -63,8 +63,19 @@ test('a revoked member cannot replay a previously successful request',async()=>{
   });
 });
 test('failed batch leaves no receipt and a retry can persist the event',async()=>{
-  const state=communicationDb(seed);const batch=state.db.batch.bind(state.db);let fail=true;
-  state.db.batch=()=>{const original=batch();return {...original,async commit(){if(fail){fail=false;throw new Error('Synthetic interrupted commit');}return original.commit();}};};
+  const state=communicationDb(seed);
+  const transact=state.db.runTransaction.bind(state.db);
+  let fail=true;
+  state.db.runTransaction=work=>transact(async tx=>{
+    const result=await work({...tx,set:(ref,...args)=>{
+      if(fail && ref.path.startsWith('teamEventMutationReceipts/')){
+        fail=false;
+        throw new Error('Synthetic interrupted commit');
+      }
+      return tx.set(ref,...args);
+    }});
+    return result;
+  });
   await using(state,async call=>{
     const previousError=console.error;console.error=()=>{};
     try {assert.equal((await call(request)).status,500);} finally {console.error=previousError;}
@@ -75,12 +86,37 @@ test('failed batch leaves no receipt and a retry can persist the event',async()=
 });
 test('recurring event retry returns exactly the original occurrence IDs',async()=>{
   const state=communicationDb(seed);
-  const series={...request,action:'create-series',recurrence:{frequency:'weekly',count:3}};
+  const series={...request,event:{...request.event,jerseyInstructions:'Blue training top'},action:'create-series',recurrence:{frequency:'weekly',count:3}};
   await using(state,async call=>{
     const first=await call(series);assert.equal(first.status,200);const saved=await first.json();
     const retry=await call(series);assert.equal(retry.status,200);const repeated=await retry.json();
     assert.deepEqual(repeated.eventIds,saved.eventIds);assert.equal(repeated.replayed,true);
     assert.equal(events(state).length,3);assert.equal(state.notifications.length,0);
+    assert.ok(events(state).every(([,event]) => event.jerseyInstructions === 'Blue training top'));
+  });
+});
+
+test('a coach can publish and clear jersey instructions and assign equipment to a player', async () => {
+  const state = communicationDb(seed);
+  const equipment = { id: 'ball-bag', kind: 'equipment', title: 'Bring the ball bag', assigneeId: 'player', assigneeName: 'Sam', status: 'claimed' };
+  let eventId;
+  await using(state, async call => {
+    const response = await call({ ...request, event: { ...request.event, jerseyInstructions: 'White away jersey', assignments: [equipment] } });
+    assert.equal(response.status, 200);
+    ({ eventId } = await response.json());
+    const saved = state.records.get('teams/team-a/events/' + eventId);
+    assert.equal(saved.jerseyInstructions, 'White away jersey');
+    assert.deepEqual(saved.assignments, [equipment]);
+  });
+  await using(state, async call => {
+    const denied = await call({ action: 'update', teamId: 'team-a', eventId, event: { jerseyInstructions: 'Red jersey' } });
+    assert.equal(denied.status, 403);
+  }, { uid: 'player' });
+  await using(state, async call => {
+    const updated = await call({ action: 'update', teamId: 'team-a', eventId, event: { jerseyInstructions: '', assignments: [] } });
+    assert.equal(updated.status, 200);
+    assert.equal(state.records.get('teams/team-a/events/' + eventId).jerseyInstructions, '');
+    assert.deepEqual(state.records.get('teams/team-a/events/' + eventId).assignments, []);
   });
 });
 

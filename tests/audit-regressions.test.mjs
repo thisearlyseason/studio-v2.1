@@ -9,7 +9,7 @@ test('event deletion waits for an explicit confirmation action', async () => {
 
   assert.match(dialog, /const \[deleteConfirmationOpen, setDeleteConfirmationOpen\] = React\.useState\(false\)/);
   assert.match(dialog, /aria-label=\{`Delete \$\{event\.title\}`\}[\s\S]{0,360}onClick=\{\(\) => setDeleteConfirmationOpen\(true\)\}/);
-  assert.match(dialog, /<AlertDialog open=\{deleteConfirmationOpen\}[\s\S]{0,1200}<AlertDialogCancel[\s\S]{0,600}<AlertDialogAction[\s\S]{0,240}onClick=\{\(\) => onDelete\(event\.id\)\}/);
+  assert.match(dialog, /<AlertDialog open=\{deleteConfirmationOpen\}[\s\S]{0,1200}<AlertDialogCancel[\s\S]{0,600}<AlertDialogAction[\s\S]{0,240}onClick=\{\(\) => onDelete\?\.\(event\.id\)\}/);
 });
 
 test('Sports Hub uses its compact search affordance at tablet widths', async () => {

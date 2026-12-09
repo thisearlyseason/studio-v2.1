@@ -122,7 +122,7 @@ test('root route boundary preserves application PWA registration and isolates en
   })).code;
   const require = createRequire(import.meta.url);
   for (const flag of [undefined, 'false', 'true']) {
-    for (const pathname of ['/dashboard', '/schedule-app', '/login', '/p/fictional-page', '/squad-pages']) {
+    for (const pathname of ['/', '/dashboard', '/schedule-app', '/login', '/p/fictional-page', '/squad-pages']) {
       const marker = name => function BoundaryMarker({ children }) {
         return React.createElement('div', { 'data-boundary': name }, children);
       };
@@ -130,7 +130,7 @@ test('root route boundary preserves application PWA registration and isolates en
         'next/navigation': { usePathname: () => pathname },
         '@/components/providers/team-provider': { TeamProvider: marker('team') },
         '@/components/pwa/AppServiceWorkerRegistration': { AppServiceWorkerRegistration: marker('service-worker') },
-        '@/components/BugReporter': { __esModule: true, default: marker('bug-reporter') },
+        'next/dynamic': () => marker('bug-reporter'),
         './entity-context': { PageEntityProvider: marker('entity') },
         '@/components/ui/toaster': { Toaster: marker('toaster') },
       };
@@ -145,7 +145,7 @@ test('root route boundary preserves application PWA registration and isolates en
       assert.equal(html.includes('data-boundary="service-worker"'), !isolated, `${flag}:${pathname}`);
       assert.equal(html.includes('data-boundary="team"'), !isolated, `${flag}:${pathname}`);
       assert.equal(html.includes('data-boundary="entity"'), !isolated, `${flag}:${pathname}`);
-      assert.equal(html.includes('data-boundary="bug-reporter"'), !isolated, `${flag}:${pathname}`);
+      assert.equal(html.includes('data-boundary="bug-reporter"'), pathname === '/', `${flag}:${pathname}`);
       assert.equal((html.match(/data-boundary="toaster"/g) || []).length, 1);
       assert.match(html, /Owned child/);
     }

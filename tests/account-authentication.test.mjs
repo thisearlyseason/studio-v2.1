@@ -18,7 +18,7 @@ test('email-password signup requires verification before plan or tenant access',
   assert.match(signup, /router\.push\('\/verify-email'\)/);
   assert.match(signup, /password !== passwordConfirmation/);
   assert.match(signup, /Confirm Password/);
-  assert.match(signup, /sendBrandedVerificationEmail[\s\S]*writeBatch/);
+  assert.match(signup, /await profileBatch\.commit\(\)[\s\S]*await sendBrandedVerificationEmail\(user\)/);
   assert.match(signup, /await deleteUser\(createdUser\)/);
   assert.doesNotMatch(signup, /description: error\.message/);
   assert.match(clientAuth, /\/api\/email\/verify-email/);
@@ -56,7 +56,10 @@ test('existing unverified accounts are preserved but locked until verification',
 
   assert.match(login, /!user\.isAnonymous && !user\.emailVerified/);
   assert.match(login, /clearBrowserSession\(\)[\s\S]*router\.replace\('\/verify-email'\)/);
-  assert.match(verification, /Account access stays locked until/);
+  assert.match(verification, /Verify your email to finish joining the team/);
+  assert.match(verification, /Check your inbox to finish signing in/);
+  assert.match(verification, /teamInvitationPath\(sessionStorage.getItem\('squad_post_verify_path'\)\)/);
+  assert.match(verification, /teamInvitationPath\(sessionStorage.getItem\('squad_return_path'\)\)/);
   assert.match(verification, /Resend Verification/);
   assert.match(verification, /RESEND_COOLDOWN_MS = 60_000/);
   assert.match(verification, /sendBrandedVerificationEmail\(auth\.currentUser/);

@@ -87,6 +87,9 @@ export function filterUserMapDocuments<T extends UserMapDocument>(
  * business's financial-record retention policy.
  */
 export const USER_DOCUMENT_TARGETS: UserDocumentTarget[] = [
+  { scope: "collection", collection: "moderationReports", field: "reporterId" },
+  { scope: "collection", collection: "moderationReports", field: "authorId" },
+  { scope: "collectionGroup", collection: "blocks", field: "authorId" },
   { scope: "collection", collection: "calendarFeeds", field: "userId" },
   { scope: "collection", collection: "calendarSync", field: "userId" },
   { scope: "collection", collection: "alerts", field: "createdBy" },
@@ -106,6 +109,7 @@ export const USER_ARRAY_TARGETS: UserArrayTarget[] = [
   { scope: "collection", collection: "leagues", field: "memberUserIds" },
   { scope: "collection", collection: "tournaments", field: "memberUserIds" },
   { scope: "collectionGroup", collection: "groupChats", field: "memberIds" },
+  { scope: "collectionGroup", collection: "seasonGroupChats", field: "memberIds" },
 ];
 
 /** Remove embedded personal participation data stored under a UID map key. */

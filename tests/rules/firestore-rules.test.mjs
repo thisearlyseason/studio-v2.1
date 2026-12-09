@@ -1132,6 +1132,19 @@ test('team chat messages are server-authored and cannot be impersonated by clien
   )));
 });
 
+test('team ownership does not grant access to another group chat', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db, 'teams/team-a/groupChats/private-pair'), {
+      memberIds: ['staff', 'member'], isDeleted: false,
+    });
+    await setDoc(doc(db, 'teams/team-a/groupChats/private-pair/messages/private'), {content:'Private'});
+  });
+  const owner = authenticatedDb('owner');
+  await assertFails(getDoc(doc(owner, 'teams/team-a/groupChats/private-pair')));
+  await assertFails(getDoc(doc(owner, 'teams/team-a/groupChats/private-pair/messages/private')));
+});
+
 test('parents and players cannot read staff-only channels or their messages', async () => {
   for (const uid of ['member', 'youth']) {
     const db = authenticatedDb(uid);
@@ -1522,4 +1535,16 @@ test('versioned tournament documents cannot bypass the validated workspace',asyn
  await assertFails(setDoc(doc(owner,'teams/team-a/events/forged-workspace'),{title:'Forged',competition:{version:2,status:'published'}}));
  await assertFails(setDoc(doc(owner,'teams/team-a/events/versioned-cup'),{competition:{version:2,revision:2,status:'published'}},{merge:true}));
  await assertFails(setDoc(doc(owner,'teams/team-a/events/versioned-cup'),{location:'An overlapping field'},{merge:true}));
+});
+
+test('team invitation tracking, code reservations and verification returns are server-managed', async () => {
+  for (const uid of ['owner','member']) {
+    const db = authenticatedDb(uid);
+    for (const collectionName of ['team_invitations','team_invitation_recipients','team_join_code_claims','verification_invitation_returns']) {
+      const ref = doc(db,collectionName,'private');
+      await assertFails(getDoc(ref));
+      await assertFails(setDoc(ref,{teamId:'team-a'}));
+    }
+    await assertFails(setDoc(doc(db,'teams/team-a'),{inviteCode:'OTHERTEAM'},{merge:true}));
+  }
 });

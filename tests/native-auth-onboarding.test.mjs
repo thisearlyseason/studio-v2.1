@@ -31,7 +31,8 @@ test('every allowed role stays free and non-authoritative', () => {
     }
   }
   const parent = profileWrites(user, parseNativeOnboarding({ ...valid, role: 'parent' }), now);
-  assert.equal(parent.returnPath, '/family?addChild=1&returnTo=%2Fteams%2Fjoin%3Fcode%3DDEMO_C');
+  assert.equal(parent.returnPath, '/teams/join?code=DEMO_C');
+  assert.equal(parent.player, null, 'a guardian can join before choosing an existing athlete');
 });
 
 test('age/consent, name, and authority validation cannot be bypassed', () => {

@@ -85,7 +85,7 @@ test('account purge covers personal profiles, memberships, messages, invites, an
 test('account purge removes organization access caches and embedded participation maps', () => {
   assert.deepEqual(
     USER_ARRAY_TARGETS.map((target) => `${target.collection}:${target.field}`).sort(),
-    ['groupChats:memberIds', 'leagues:memberUserIds', 'tournaments:memberUserIds'],
+    ['groupChats:memberIds', 'leagues:memberUserIds', 'seasonGroupChats:memberIds', 'tournaments:memberUserIds'],
   );
 
   const mapTargets = new Set(

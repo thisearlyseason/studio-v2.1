@@ -1,3 +1,4 @@
+import { purgeScheduleTodos } from './schedule-todo-purge';
 import { onDocumentCreated, onDocumentUpdated, onDocumentDeleted } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -16,6 +17,7 @@ import {
   canClaimReminderDelivery,
   type WebPushSubscription,
 } from "./reminder-delivery";
+import { buildReminderDeepLink } from "./reminder-deep-link";
 import { buildCalendarFeed, CalendarFeedEvent, CalendarFeedTeam } from "./calendar-feed";
 import { publicCalendarFeedFailure, redactCalendarFeedPublicResponse } from "./calendar-feed-public-boundary";
 import { runUpcomingEventReminderCore } from "./event-reminder-runner";
@@ -40,6 +42,7 @@ async function sendReminderWebPush(
   subscriptions: WebPushSubscription[],
   title: string,
   body: string,
+  reminderUrl: string,
 ): Promise<{ successCount: number; failureCount: number }> {
   if (!subscriptions.length) return { successCount: 0, failureCount: 0 };
   if (process.env.AUDIT_OUTBOUND_PROVIDER_MODE === "block") {
@@ -48,7 +51,7 @@ async function sendReminderWebPush(
   const configuration = reminderWebPushConfiguration();
   if (!configuration) return { successCount: 0, failureCount: subscriptions.length };
   webpush.setVapidDetails(configuration.subject, configuration.publicKey, configuration.privateKey);
-  const payload = JSON.stringify({ webPush: { title, body, url: "/calendar" } });
+  const payload = JSON.stringify({ webPush: { title, body, url: reminderUrl } });
   const results = await Promise.allSettled(subscriptions.map(subscription =>
     webpush.sendNotification(subscription, payload, { TTL: 3_600, urgency: "high" })
   ));
@@ -600,6 +603,9 @@ export const purgeExpiredDeletionRequests = onSchedule({
         await batch.commit();
       }
 
+      // Block preferences are private account data outside the users tree.
+      await db.recursiveDelete(db.collection('userSafety').doc(uid));
+      await purgeScheduleTodos(uid, (path) => db.recursiveDelete(db.doc(path)));
       if (user.exists) await db.recursiveDelete(user.ref);
       try {
         await admin.auth().deleteUser(uid);
@@ -679,6 +685,7 @@ export const cleanupAnonymousUsers = onSchedule({
             for (const facility of facilitiesSnap.docs) {
               if (facility.data().isDemo === true) await db.recursiveDelete(facility.ref);
             }
+            await db.recursiveDelete(db.collection('userSafety').doc(uid));
             await db.recursiveDelete(db.collection('users').doc(uid));
 
             try {
@@ -713,6 +720,7 @@ export const sendUpcomingEventReminders = onSchedule({
   region: 'us-central1',
   timeoutSeconds: 540,
   memory: '512MiB',
+  secrets: ['WEB_PUSH_VAPID_SUBJECT', 'NEXT_PUBLIC_WEB_PUSH_VAPID_PUBLIC_KEY', 'WEB_PUSH_VAPID_PRIVATE_KEY'],
 }, async () => {
   const now = new Date();
   const teamCache = new Map<string, admin.firestore.DocumentSnapshot>();
@@ -766,13 +774,14 @@ export const sendUpcomingEventReminders = onSchedule({
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
     },
-    deliver: async ({ targets, title, body }) => {
+    deliver: async ({ entry, targets, title, body }) => {
+      const reminderUrl = buildReminderDeepLink(entry);
       const [fcm, webPush] = await Promise.all([
         targets.fcmTokens.length ? admin.messaging().sendEachForMulticast({
           tokens: targets.fcmTokens, notification: { title, body },
-          webpush: { notification: { icon: "/favicon-192.png", badge: "/favicon-192.png" }, fcmOptions: { link: "/calendar" } },
+          webpush: { notification: { icon: "/favicon-192.png", badge: "/favicon-192.png" }, fcmOptions: { link: reminderUrl } },
         }) : Promise.resolve({ successCount: 0, failureCount: 0 }),
-        sendReminderWebPush(targets.webPushSubscriptions, title, body),
+        sendReminderWebPush(targets.webPushSubscriptions, title, body, reminderUrl),
       ]);
       return { successCount: fcm.successCount + webPush.successCount, failureCount: fcm.failureCount + webPush.failureCount };
     },

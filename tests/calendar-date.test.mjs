@@ -47,3 +47,18 @@ test('Firestore schedule timestamps preserve the stored instant', () => {
   const instant = new Date('2026-11-25T19:00:00Z');
   assert.equal(calendarEventDate({ toDate: () => instant })?.getTime(), instant.getTime());
 });
+
+test('calendar completion follows the finish time, including overnight and multi-day activities', () => {
+  const complete = (event, localTime) => calendarDates.calendarEventIsComplete(
+    { date: '2026-12-04', ...event }, new Date(localTime),
+  );
+  const practice = { startTime: '2:00 PM', endTime: '4:00 PM' };
+  assert.equal(complete(practice, '2026-12-04T15:59'), false);
+  assert.equal(complete(practice, '2026-12-04T16:00'), true);
+  const overnight = { startTime: '23:30', durationMinutes: 90 };
+  assert.equal(complete(overnight, '2026-12-05T00:59'), false);
+  assert.equal(complete(overnight, '2026-12-05T01:00'), true);
+  assert.equal(complete({ endDate: '2026-12-06' }, '2026-12-06T23:59'), false);
+  assert.equal(complete({ endDate: '2026-12-06' }, '2026-12-07T00:00'), true);
+  assert.equal(complete({ isCompleted: true }, '2026-12-04T08:00'), true);
+});

@@ -45,7 +45,9 @@ for(const viewport of [{width:600,height:960},{width:744,height:1133},{width:768
    await p.getByRole('button',{name:'Preview page',exact:true}).click();
    await p.waitForFunction(()=>document.querySelector('aside').inert===true);
    const metrics=await p.evaluate(()=>{const f=document.querySelector('iframe'),root=document.getElementById('root');return{frame:f.getBoundingClientRect().width,workspace:f.closest('main').parentElement.clientWidth,doc:document.documentElement.scrollWidth,view:innerWidth,height:f.clientHeight,scroll:f.contentWindow.scrollY,asideHidden:getComputedStyle(document.querySelector('aside')).visibility}});
-   assert(Math.abs(metrics.frame-metrics.workspace)<=1,'preview fills entire workspace');assert(metrics.doc<=metrics.view+1,'no horizontal overflow');assert(metrics.height>75,'usable preview height');assert.equal(metrics.asideHidden,'hidden');assert.equal(metrics.scroll,scroll,'preview scroll retained');
+   const selectedDevice = await p.getByRole('button', {name: /^(Desktop|Tablet|Mobile) preview$/, pressed: true}).getAttribute('aria-label');
+   const deviceWidth = {'Desktop preview': 1440, 'Tablet preview': 768, 'Mobile preview': 390}[selectedDevice];
+   assert(Math.abs(metrics.frame - Math.min(metrics.workspace, deviceWidth)) <= 1, 'preview fits the workspace at the selected device width');assert(metrics.doc<=metrics.view+1,'no horizontal overflow');assert(metrics.height>75,'usable preview height');assert.equal(metrics.asideHidden,'hidden');assert.equal(metrics.scroll,scroll,'preview scroll retained');
    assert.equal(await savedFrame.evaluate(e=>e===document.querySelector('iframe')),true,'same iframe');
    for(const name of ['Edit page','Preview page']){const b=await p.getByRole('button',{name,exact:true}).boundingBox();assert(b.height>=44,'44px toggle touch target');}
    await p.screenshot({path:path.join(output,'preview-'+viewport.width+'x'+viewport.height+'.png')});

@@ -71,7 +71,9 @@ test('demo staff channels stay member-filtered and exclude family personas', asy
   assert.match(seeder, /includeCurrentUserInStaffChat/);
   assert.match(seeder, /GET_DEMO_DATA\([^\n]+false, resourcesCommitted\)/);
   assert.doesNotMatch(chats, /activeTeam\.id\.startsWith\('demo_'\)[\s\S]{0,180}orderBy\('createdAt'/);
-  assert.match(chats, /where\('memberIds', 'array-contains', user\.id\)/);
+  assert.match(chats, /api\/teams\/chat/);
+  const route = await source('../src/app/api/teams/chat/route.ts');
+  assert.match(route, /where\('memberIds', 'array-contains', uid\)/);
 });
 
 test('shared normalization covers staff, payment, sport, and document IDs', () => {
@@ -196,7 +198,7 @@ test('every visible logout unregisters push while the user is still authenticate
   ]);
 
   const settingsLogout = settings.match(/const performLogout = async [\s\S]*?\n  \};/)?.[0] || '';
-  assert.match(settings, /import \{ deletePushDevice/);
+  assert.match(settings, /import \{[^}]*\bdeletePushDevice\b[^}]*\} from '@\/lib\/client-push-registration'/);
   assert.match(settingsLogout, /const isDemoLogout = auth\.currentUser\?\.isAnonymous === true;/);
   assert.doesNotMatch(settingsLogout, /user\?\.isDemo/);
   assert.match(settingsLogout, /const authenticatedUserId = auth\.currentUser\?\.uid/);
@@ -352,7 +354,7 @@ test('shared navigation uses plain language and role-specific primary actions', 
 
   assert.match(await source('../src/components/team-home/use-team-navigation.ts'), /const roleNavigationOrder = isParent/);
   assert.match(shell, /const primaryCoordTabs = filteredCoordTabs\.filter/);
-  assert.match(shell, /\['\/leagues', '\/manage-tournaments'\]\.includes\(tab.href\)/);
+  assert.match(shell, /\['\/competition', '\/leagues', '\/manage-tournaments'\]\.includes\(tab.href\)/);
   assert.match(shell, /Your Main Tools/);
   assert.match(shell, /More Tools/);
   assert.match(shell, /Join & Invite/);

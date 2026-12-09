@@ -13,6 +13,7 @@ before(async () => {
     await setDoc(doc(db, 'nativeAuthAttempts/fixture'), { state: 'pending', uid: 'owner' });
     await setDoc(doc(db, 'nativeAuthAttempts/delete_fixture'), { purpose: 'apple-deletion', status: 'ready', uid: 'owner', appleSubject: 'owner-apple' });
     await setDoc(doc(db, 'users/owner'), { role: 'coach' });
+    await setDoc(doc(db, 'users/owner/nativeReview/state'), { completed: ['fixture'], lastRequestedAt: 1 });
   });
 });
 after(async () => { if (env) await env.cleanup(); });
@@ -29,5 +30,9 @@ for (const role of ['anonymous', 'owner', 'foreign', 'superadmin']) {
     await assertFails(getDoc(deletion));
     await assertFails(updateDoc(deletion, { status: 'completed' }));
     await assertFails(deleteDoc(deletion));
+    const review = doc(db, 'users/owner/nativeReview/state');
+    await assertFails(setDoc(review, { completed: ['forged'], lastRequestedAt: null }));
+    await assertFails(updateDoc(review, { lastRequestedAt: null }));
+    await assertFails(deleteDoc(review));
   });
 }

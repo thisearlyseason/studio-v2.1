@@ -10,7 +10,8 @@ test('Schedule includes finalized games from the scorekeeping ledger', async () 
   assert.match(schedule, /collection\(db, 'teams', activeTeam\.id, 'games'\)/);
   assert.match(schedule, /recorded_game_/);
   assert.match(schedule, /isCompleted: true/);
-  assert.match(schedule, /Final: \$\{activeTeam\?\.teamName/);
+  assert.match(schedule, /const teamId = familyMaster \? game\.teamId : activeTeam\?\.id/);
+  assert.match(schedule, /Final: \$\{teams\.find\(t => t\.id === teamId\)\?\.name \|\| 'Us'\} \$\{game\.myScore \?\? 0\}–\$\{game\.opponentScore \?\? 0\} \$\{game\.opponent/);
 });
 
 test('league enrollment moves from dashboard to Settings after joining', async () => {
@@ -71,7 +72,7 @@ test('competition queries avoid fragile OR filters and isolate tab failures', as
   assert.match(scoring, /where\('memberTeamIds', 'array-contains', teamId\)/);
   assert.match(scoring, /isActiveCompetitionTeam\(team\.data\(\)\)/);
   assert.match(competition, /CompetitionSectionErrorBoundary/);
-  assert.match(competition, /activeTab === 'leagues'/);
+  assert.match(competition, /<CompetitionSectionErrorBoundary>\s*<LeaguesHub embedded \/>\s*<\/CompetitionSectionErrorBoundary>/);
 });
 
 test('tournament logos accept and optimize common image formats with one close control', async () => {
@@ -105,12 +106,12 @@ test('fundraising uses connected Stripe and webhook idempotency instead of arbit
 });
 
 test('terms match the current USD checkout contract without stale hardcoded prices', async () => {
-  const terms = await readSource('../src/app/terms/page.tsx');
+  const { html: terms } = JSON.parse(await readSource('../src/components/legal/terms.json'));
 
-  assert.match(terms, /prices are presented and billed in <strong>US dollars \(USD\)<\/strong>/);
+  assert.match(terms, /prices are presented and billed in US dollars \(USD\)/);
   assert.match(terms, /Stripe checkout summary presented before purchase controls/);
-  assert.doesNotMatch(terms, /\$12\.99 USD/);
-  assert.doesNotMatch(terms, /\$23\.99 USD/);
+  assert.match(terms, /applicable store shows the price and currency before purchase/);
+  assert.doesNotMatch(terms, /(?:USD\s*|\$)\d+(?:\.\d+)?\s*(?:USD\s*)?(?:per|\/|a)\s*(?:month|year)/i);
 });
 
 test('staging deployment fails closed when App Hosting is linked to another repository', async () => {

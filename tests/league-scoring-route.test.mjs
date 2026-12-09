@@ -167,7 +167,7 @@ test('authenticated member discovery returns exact safe DTO and rejects stale or
     const league = records.get('leagues/league-a'); league.memberTeamIds = ['host']; league.teams.host = { teamName: 'Host', status: 'accepted' };
     const response = await get(); assert.equal(response.status, 200);
     const { data } = await response.json(); assert.equal(data.length, 1);
-    assert.deepEqual(Object.keys(data[0]).sort(), ['id', 'name', 'sport', 'divisions', 'divisionTitle', 'schedule', 'teams', 'isActive', 'requiresPin', 'scorekeeperConfigured', 'description', 'startDate', 'endDate', 'ages'].sort());
+    assert.deepEqual(Object.keys(data[0]).sort(), ['id', 'name', 'sport', 'divisions', 'divisionTitle', 'schedule', 'teams', 'isActive', 'requiresPin', 'scorekeeperConfigured', 'linkedActivities', 'description', 'startDate', 'endDate', 'ages'].sort());
     assert.deepEqual(Object.keys(data[0].teams.alpha).sort(), ['teamName', 'teamLogoUrl', 'division', 'status', 'wins', 'losses', 'ties', 'points'].sort());
     assert.equal(data[0].schedule[0].reportedBy, undefined);
     assert.equal((await get('foreign')).status, 403);

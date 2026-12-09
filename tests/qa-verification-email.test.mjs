@@ -23,7 +23,7 @@ async function fixture(t, changes = {}) {
     'next/server': 'export class NextResponse extends Response { static json(body, init) {return new NextResponse(JSON.stringify(body), init);} }',
     '@/lib/api-auth': `import {NextResponse} from 'next/server'; ${shared} export async function verifyFirebaseToken(){return s.authStatus !== 200 ? NextResponse.json({error:'denied'},{status:s.authStatus}) : {uid:'qa-user',email:'qa@example.test',signInProvider:'password'};} export function assertNonAnonymous(){return null;}`,
     '@/lib/firebase-admin': 'export function ensureAdminInit(){} export const adminDb = {};',
-    'firebase-admin': `${shared} export function auth(){return {getUser:async()=>({email:'qa@example.test',emailVerified:s.verified,displayName:'QA'}),generateEmailVerificationLink:async()=> 'https://example.test/verification'};}`,
+    'firebase-admin': `${shared} export function auth(){return {getUser:async()=>({email:'qa@example.test',emailVerified:s.verified,displayName:'QA'}),generateEmailVerificationLink:async()=> 'https://example.test/verification?mode=verifyEmail&oobCode=test-verification-code'};}`,
     '@/lib/server-request-guards': `import {NextResponse} from 'next/server'; ${shared} export class RequestBodyError extends Error {} export async function readJsonBodyWithLimit(req){return req.json();} export async function enforceUserRateLimit(){return s.limitStatus===200 ? null : NextResponse.json({error:'limited'},{status:s.limitStatus});}`,
     'resend': `${shared} export class Resend { emails={send:async(message)=>{s.mail.push(message);return {data:{id:'qa-mail'}};}}; }`,
   };

@@ -17,7 +17,7 @@ test('team-scoped free-account hubs stop loading and offer squad onboarding', as
   assert.match(emptyState, /Join With Code/);
   for (const page of [drills, files, games, roster]) {
     assert.match(page, /isTeamsLoading/);
-    assert.match(page, /if \(!activeTeam\) return <NoActiveTeamState/);
+    assert.match(page, /if \(!activeTeam\) return (?:<DismissibleGuide[^\n]*?>)?<NoActiveTeamState/);
   }
   assert.match(games, /Basic scorekeeping is included with your free account/);
 });

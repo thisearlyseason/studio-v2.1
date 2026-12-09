@@ -534,3 +534,21 @@ for (const plan of ['free','team','elite','league','school']) {
     await assert.rejects(request(owner,{...target,action:'delete'}),e=>e.status===409);
   });
 }
+
+test('a parent can open the season catalog when the team has a blank school ID', { skip: !emulator }, async () => {
+  assert.match(emulator, /^(localhost|127\.0\.0\.1):\d+$/);
+  const { adminDb } = require('../src/lib/firebase-admin.ts');
+  const { handleSeasonRequest } = require('../src/lib/server-team-seasons.ts');
+  const teamId = randomUUID();
+  const team = adminDb.collection('teams').doc(teamId);
+  const seed = adminDb.batch();
+  seed.set(team, { name: 'Basketball', ownerUserId: 'coach', schoolId: '' });
+  seed.set(team.collection('members').doc('parent'), { userId: 'parent', position: 'Parent', status: 'active' });
+  await seed.commit();
+  const query = { action: 'catalog', teamId };
+  const catalog = await handleSeasonRequest({ uid: 'parent' }, query);
+  assert.equal(catalog.currentSeasonId, 'original');
+  assert.equal(catalog.canManage, false);
+  assert.ok(catalog.seasons.some(season => season.id === 'original'));
+  await assert.rejects(handleSeasonRequest({ uid: 'outsider' }, query), error => error.status === 403);
+});

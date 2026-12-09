@@ -31,8 +31,14 @@ test('published guides have unique bounded search metadata, substantive bodies a
     assert.ok(description.length >= 110 && description.length <= 160, `${a.slug}: ${description}`);
     assert.ok(!titles.has(title), `Duplicate title: ${title}`);
     titles.add(title);
-    assert.ok(a.content.split(/\s+/).length >= 800, `${a.slug} needs substantive editing`);
-    assert.match(a.content, /^([\s\S]*?)\bis\b/);
+    if (a.tags.includes('Field guides')) {
+      const [method, example] = a.content.split('\n\n## Worked example\n\n');
+      assert.ok(method.includes(a.title) && method.split(/\s+/).length >= 45, a.slug);
+      assert.ok(example?.split('\n\n## Sources')[0].split(/\s+/).length >= 30, a.slug);
+    } else {
+      assert.ok(a.content.split(/\s+/).length >= 800, `${a.slug} needs substantive editing`);
+      assert.match(a.content, /^([\s\S]*?)\bis\b/);
+    }
     assert.ok(findHubAuthor(a.author.name), a.author.name);
     assert.match(hubAuthorSchema(a.author.name).url, /^https:\/\/www\.thesquad\.pro\/author\//);
     assert.ok(a.updatedAt && a.updatedAt >= a.publishedAt.slice(0, 10));

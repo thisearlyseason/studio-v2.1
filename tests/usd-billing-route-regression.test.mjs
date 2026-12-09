@@ -40,7 +40,7 @@ after(async () => {delete globalThis[boundary];await rm(directory,{recursive:tru
 function reset(overrides={}) {
   const subscription={id:'sub_local',customer:'cus_local',currency:'usd',status:'active',cancel_at_period_end:false,items:{data:[{id:'si_base',price:{id:monthly},quantity:1}]},...overrides};
   state={user:{email:'fixture@example.test',stripe_customer_id:'cus_local',stripe_subscription_id:'sub_local'},subscription,updates:[],reconciliations:[],checkouts:[],claims:0,releases:0,providerAccesses:0};
-  state.stripe={customers:{retrieve:async()=>({id:'cus_local',metadata:{firebase_uid:uid}})},subscriptions:{retrieve:async()=>subscription,list:async()=>({data:[]}),update:async(id,params,options)=>{state.updates.push({id,params,options});return state.updated??{...subscription,items:{data:params.items.map(i=>({id:i.id,price:{id:i.price},quantity:i.quantity??1}))}};}}};
+  state.stripe={customers:{retrieve:async()=>({id:'cus_local',metadata:{firebase_uid:uid}}),update:async(id,params)=>{assert.equal(id,'cus_local');assert.equal(params.invoice_settings.footer,'The Squad by Gameday Sports');return {id,...params}}},subscriptions:{retrieve:async()=>subscription,list:async()=>({data:[]}),update:async(id,params,options)=>{state.updates.push({id,params,options});return state.updated??{...subscription,items:{data:params.items.map(i=>({id:i.id,price:{id:i.price},quantity:i.quantity??1}))}};}}};
   globalThis[boundary]=state;
 }
 const request = body => new NextRequest('https://local.example.test/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -85,3 +85,22 @@ test('demo profile cannot create automatic-tax checkout or change entitlements',
 test('existing subscription change does not silently retrofit tax settings',async()=>{reset();await upgrade();assert.equal(state.updates.length,1);assert.equal(Object.hasOwn(state.updates[0].params,'automatic_tax'),false)});
 
 test('buyer parameters cannot disable automatic tax or replace USD/Standard mode',async()=>{reset();delete state.user.stripe_subscription_id;const r=await routes.checkout(request({userId:uid,priceId:monthly,currency:'cad',automatic_tax:{enabled:false},managed_payments:{enabled:true}}));assert.equal(r.status,200);const p=state.checkouts[0].params;assert.equal(p.currency,'usd');assert.equal(p.automatic_tax.enabled,true);assert.equal(p.managed_payments.enabled,false)});
+
+for (const route of ['checkout', 'legacyCheckout']) {
+  test(route + ' separates a returning subscriber from their trial checkout in the same window', async () => {
+    reset();
+    delete state.user.stripe_subscription_id;
+    const submit = async () => {
+      const response = await routes[route](request({userId:uid, priceId:monthly, billingCycle:'monthly'}));
+      assert.equal(response.status, 200);
+      return state.checkouts.at(-1);
+    };
+    const trial = await submit();
+    assert.equal(trial.params.subscription_data.trial_period_days, 5);
+    state.stripe.subscriptions.list = async () => ({data:[{id:'sub_canceled',status:'canceled'}]});
+    const returning = await submit();
+    assert.notEqual(returning.key, trial.key);
+    assert.equal(returning.params.subscription_data.trial_period_days, undefined);
+    assert.equal((await submit()).key, returning.key);
+  });
+}

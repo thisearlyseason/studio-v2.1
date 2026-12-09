@@ -18,7 +18,7 @@ let app, db, auth, routes, actions, bundleDir;
 const fixtures = [], sessions = new Map(), idempotency = new Map(), subscriptions = new Map();
 let pauseBeforeClaim, pauseCreate, pauseReply, loseCreateReply = false, hideSubscriptions = false;
 const stripe = {
-  customers: { retrieve: async id => ({ id, object: 'customer', deleted: false }) },
+  customers: { update: async (id, patch) => { assert.ok(id); assert.ok(patch.invoice_settings?.footer); return { id, ...patch }; }, retrieve: async id => ({ id, object: 'customer', deleted: false }) },
   subscriptions: {
     list: async ({ customer }) => { await pauseBeforeClaim?.(); return { data: hideSubscriptions ? [] : [...subscriptions.values()].filter(s => s.customer === customer), has_more: false }; },
     retrieve: async id => { assert.ok(subscriptions.has(id)); return subscriptions.get(id); },

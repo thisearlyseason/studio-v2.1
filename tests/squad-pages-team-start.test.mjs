@@ -20,3 +20,22 @@ test('basketball defaults use indoor action and team scenes while baseball keeps
  const basketball=m.starterContent('Court Collective','team',m.publicIdentity({sport:'Basketball'}));assert.equal(basketball.hero.id,'squad-editorial-indoor-action-v1');assert.equal(basketball.aboutImage.id,'squad-editorial-team-huddle-v1');assert(basketball.gallery.every(p=>!/(?:field|track|athlete-court)/.test(p.id)));assert.equal(new Set(basketball.gallery.map(p=>p.id)).size,3);
  for(const sport of ['Baseball','Softball']){const c=m.starterContent('Regionals','team',m.publicIdentity({sport}));assert.equal(c.details.sport,sport);assert(c.hero.id.includes('baseball-run'));assert(c.aboutImage.id.includes('baseball-bat'));assert(c.gallery.every(p=>p.id.includes('baseball-')));assert(c.gallery.every(p=>m.editorialImageUrl(p.id)));assert.equal(c.name,'Regionals');}
 });
+
+test('the team address defaults to its normalized name and skips occupied numbered addresses',async()=>{
+  const data=m.previewRecords();
+  data['teams/demo-hawks'].name='Rivér City Hawks!';
+  const base='river-city-hawks';
+  const store=m.memoryStore(data);
+  assert.equal((await m.editorState(store,team,owner)).initial.slug,base);
+  await store.run(async scope=>{
+    for(let n=0;n<10;n++)scope.set('squadPageSlugs/'+base+(n||''),{key:'team~other'+n});
+  });
+  const state=await m.editorState(store,team,owner);
+  assert.equal(state.initial.slug,base+'10');
+  assert.deepEqual(await m.slugAvailable(store,base,team,owner),{available:false,suggestion:base+'10'});
+  const content={...state.initial,slug:''};
+  await m.mutatePage(store,owner,{entity:team,action:'save',expectedVersion:0,content});
+  const legacy=await m.editorState(store,team,owner);
+  assert.equal(legacy.suggestedAddress,base+'10');
+  assert.equal(legacy.record.draft.content.slug,'');
+});
