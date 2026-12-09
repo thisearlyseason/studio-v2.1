@@ -71,6 +71,7 @@ export default function CoachingPage() {
         <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest mt-2">
           <span className="text-primary">{allCoaching.length}</span> Articles
         </p>
+        <figure className="mt-5 max-w-md"><Link href="/sports-hub/articles/five-day-practice-plan" className="block underline"><img src="/how-to/screenshots/practice-form.webp" width="1440" height="1000" loading="lazy" alt="Practice planning form in The Squad demo workspace" className="h-auto w-full rounded-xl border" /><span className="mt-2 inline-block">Plan a week of practices around one skill</span></Link><figcaption className="text-xs text-muted-foreground">Demo workspace</figcaption></figure>
       </motion.div>
 
       <motion.div initial="hidden" animate="visible" variants={fadeUp} className="mb-8">
@@ -87,7 +88,7 @@ export default function CoachingPage() {
             <motion.div key={article.slug} initial="hidden" whileInView="visible" viewport={{ once: true }} variants={fadeUp} transition={{ delay: i * 0.04 }}>
               <Link href={`/sports-hub/articles/${article.slug}`} className="group block h-full">
                 <div className="h-full bg-card border rounded-2xl overflow-hidden depth-card transition-all duration-300 hover:shadow-xl hover:-translate-y-0.5">
-                  <div className="h-1.5 hero-gradient" />
+
                   <div className="p-6">
                     <Badge variant="outline" className="text-[9px] font-black uppercase tracking-widest text-primary border-primary/20 bg-primary/5 mb-3">
                       {getSubCategory(article)}

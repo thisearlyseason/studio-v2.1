@@ -1,0 +1,14 @@
+.board { overflow-x:auto; overscroll-behavior-x:contain; padding-bottom:8px; margin-top:16px; }
+.canvas { max-width:none; }
+.headings { display:grid; gap:42px; align-items:end; }
+.headings h3 { font-size:15px; border-bottom:2px solid #18181b; padding-bottom:4px; }
+.lines { position:absolute; inset:0; fill:none; stroke:#71717a; stroke-width:1.5; }
+.game { position:absolute; border:1px solid #a1a1aa; border-radius:6px; background:white; overflow:hidden; }
+.game strong { display:block; background:#f4f4f5; font-size:11px; padding:3px 8px; }
+.game div { display:flex; gap:4px; justify-content:space-between; padding:3px 8px; border-top:1px solid #e4e4e7; font-size:14px; }
+.game span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.game b { font-weight:400; }
+@media print {
+  .board { overflow:visible; break-inside:avoid; }
+  .game { border-color:#333; }
+}

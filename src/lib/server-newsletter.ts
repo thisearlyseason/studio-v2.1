@@ -241,7 +241,7 @@ async function sendWelcomeEmailIfNeeded(email: string, name: string): Promise<vo
 export async function subscribeToNewsletter(input: {
   email: string;
   name?: string;
-  source: 'landing_page' | 'sports_hub';
+  source: 'landing_page' | 'sports_hub' | 'starter_signup';
 }): Promise<void> {
   const email = normalizeEmail(input.email);
   const name = (input.name || '').trim().slice(0, 120);

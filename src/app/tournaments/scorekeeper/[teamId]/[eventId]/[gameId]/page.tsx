@@ -1,6 +1,11 @@
 
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import { PasswordInput } from '@/components/ui/password-input';
+
+
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { TeamEvent, TournamentGame } from '@/components/providers/team-provider';
@@ -25,6 +30,7 @@ import {
 } from '@/lib/scheduler-utils';
 
 export default function PublicScorekeeperEntryPage() {
+  const clockMode = useClockFormat();
   const { teamId, eventId, gameId } = useParams();
   const router = useRouter();
   const portalUrl = teamId && eventId ? `/api/public/portals?kind=tournament&purpose=scorekeeper&teamId=${encodeURIComponent(teamId as string)}&eventId=${encodeURIComponent(eventId as string)}` : null;
@@ -86,7 +92,7 @@ export default function PublicScorekeeperEntryPage() {
       : 'Both teams must be resolved through bracket progression before this match can be scored.';
     return (
       <div className="min-h-screen bg-muted/10 flex items-center justify-center p-6">
-        <Card className="max-w-md w-full text-center p-10 rounded-[2rem] border-none shadow-xl bg-white">
+        <Card className="max-w-md w-full text-center p-10 rounded-4xl border-none shadow-xl bg-white">
           <AlertCircle className="h-12 w-12 mx-auto mb-5 text-primary" />
           <h1 className="text-2xl font-black uppercase tracking-tight">{title}</h1>
           <p className="text-sm text-muted-foreground mt-3 leading-relaxed">{message}</p>
@@ -165,7 +171,7 @@ export default function PublicScorekeeperEntryPage() {
             <CheckCircle2 className="h-10 w-10 text-green-600" />
           </div>
           <h2 className="text-3xl font-black uppercase tracking-tighter">Score Received</h2>
-          <p className="text-muted-foreground font-bold uppercase tracking-widest text-[10px] mt-2 mb-8">Verification Protocol Engaged</p>
+          <p className="text-muted-foreground font-bold uppercase tracking-widest text-[10px] mt-2 mb-8">Verification in progress</p>
           <div className="bg-primary/5 p-6 rounded-2xl border-2 border-dashed border-primary/20 text-left">
             <p className="text-[10px] font-black uppercase text-primary">Status</p>
             <p className="text-sm font-bold mt-1">Match result has been posted to the master ledger.</p>
@@ -195,7 +201,7 @@ export default function PublicScorekeeperEntryPage() {
         </Button>
 
         <Card className="rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5">
-          <div className="h-2 bg-primary w-full" />
+
           <CardHeader className="p-8 lg:p-10 pb-4">
             <div className="flex items-center gap-4 mb-4">
               <div className="bg-primary/10 p-3 rounded-2xl text-primary">
@@ -208,7 +214,7 @@ export default function PublicScorekeeperEntryPage() {
             </div>
             <div className="bg-muted/30 p-6 rounded-2xl border-2 border-dashed space-y-4">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{game.time}</span>
+                <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{formatActivityTime(game.time, clockMode)}</span>
                 {game.location && <span className="text-[10px] font-black uppercase tracking-widest text-primary flex items-center gap-1"><MapPin className="h-3 w-3" /> {game.location}</span>}
               </div>
               <div className="flex items-center justify-center gap-6">
@@ -312,8 +318,8 @@ export default function PublicScorekeeperEntryPage() {
                   <Label className="text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
                     <Lock className="h-3 w-3" /> Scorekeeper Operations Key
                   </Label>
-                  <Input 
-                    type="password" 
+                  <PasswordInput 
+                     
                     placeholder="Enter access code" 
                     value={pin}
                     onChange={e => setPin(e.target.value)}
@@ -353,7 +359,7 @@ export default function PublicScorekeeperEntryPage() {
 
       <Dialog open={isDisputeOpen} onOpenChange={setIsDisputeOpen}>
         <DialogContent className="rounded-[2.5rem] p-0 border-none shadow-2xl overflow-hidden sm:max-w-md">
-          <div className="h-2 bg-red-600 w-full" />
+
           <div className="p-8 space-y-6">
             <DialogHeader>
               <div className="flex items-center gap-3 mb-2">

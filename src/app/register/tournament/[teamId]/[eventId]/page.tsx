@@ -1,6 +1,8 @@
 
 "use client";
 
+import { SignatureConsent } from '@/components/legal/signature-consent';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
 import { TOURNAMENT_DEFAULT_WAIVER } from '@/lib/registration-waiver-text';
 
 import React, { useState, useMemo, useEffect, Suspense } from 'react';
@@ -75,8 +77,18 @@ function RegistrationForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [waiverAgreed, setWaiverAgreed] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [signature, setSignature] = useState('');
-  const [requestId] = useState(() => crypto.randomUUID());
+  const receiptKey = `tournament-registration:${teamId}:${eventId}:${protocolId}`;
+  const [requestId, setRequestId] = useState('');
+  useEffect(() => { const saved = sessionStorage.getItem(`${receiptKey}:request`); const value = saved || crypto.randomUUID(); sessionStorage.setItem(`${receiptKey}:request`, value); setRequestId(value); }, [receiptKey]);
+  const [checkoutEntry, setCheckoutEntry] = useState('');
+  const [checkoutError,setCheckoutError] = useState('');
+  useEffect(()=>{setCheckoutEntry(sessionStorage.getItem(`${receiptKey}:entry`)||'');},[receiptKey]);
+  async function openCheckout(entryId:string){
+    setCheckoutError('');
+    try{const response=await fetch('/api/tournaments/registration-checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({teamId,eventId,entryId,requestId})});const data=await response.json();if(!response.ok)throw new Error(data.error);if(data.url)window.location.assign(data.url);else setCheckoutError(data.paid?'Payment confirmed. Your team is registered.':'Payment is processing. Enrollment will update after Stripe confirms it.');}catch(error){setCheckoutError(error instanceof Error?error.message:'Payment is pending. Retry checkout.');}
+  }
 
   useEffect(() => {
     if (protocolId !== 'team_config' || !squadId || !squadName) return;
@@ -171,11 +183,13 @@ function RegistrationForm() {
       const token = squadId ? await getAuthToken(auth) : null;
       const response = await fetch('/api/public/portals/action', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-        body: JSON.stringify({ kind: 'tournament', action: 'register', teamId, eventId, protocolId: config.id, answers, formVersion: config.form_version || 0, formHash: config.config_hash || '', requestId, signature }),
+        body: JSON.stringify({ kind: 'tournament', action: 'register', teamId, eventId, protocolId: config.id, answers, formVersion: config.form_version || 0, formHash: config.config_hash || '', requestId, signature, consentVersion: consent ? ESIGN_CONSENT_VERSION : null }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Submission failed.');
+      setCheckoutEntry(result.entryId);sessionStorage.setItem(`${receiptKey}:entry`,result.entryId);
       setIsSuccess(true);
+      if(config.payment_method==='stripe'&&Number(config.registration_cost)>0)await openCheckout(result.entryId);
     } catch (error) {
       toast({
         title: "Submission Failed",
@@ -204,7 +218,7 @@ function RegistrationForm() {
     }
     if (field.type === 'information_box') {
       return (
-        <div key={field.id} className="flex items-start gap-4 p-6 bg-blue-50 rounded-[2rem] border-2 border-blue-100 my-4">
+        <div key={field.id} className="flex items-start gap-4 p-6 bg-blue-50 rounded-4xl border-2 border-blue-100 my-4">
           <div className="bg-blue-100 p-2.5 rounded-xl text-blue-600 shrink-0 mt-0.5"><Info className="h-5 w-5" /></div>
           <div className="space-y-1">
             <p className="font-black text-sm uppercase tracking-widest text-blue-900">{field.label}</p>
@@ -298,6 +312,7 @@ function RegistrationForm() {
     return true;
   };
 
+  const requiresConsent = Boolean(config?.require_default_waiver || config?.custom_waiver_text || config?.team_waivers_content?.length || config?.form_schema?.some((field: { type: string; id: string }) => field.type === 'signature' && answers[field.id]));
   const nextStep = () => {
     if (!validateCurrentStep()) return;
     setStep(prev => Math.min(prev + 1, totalSteps));
@@ -318,7 +333,7 @@ function RegistrationForm() {
 
   if (!config || !config.is_active || !event) return <PortalStatus status={status ?? (portal ? 404 : null)} message={error} onRetry={retry} title={status === 404 || portal ? 'Registration Closed' : undefined} />;
 
-  if (isSuccess) {
+  if (isSuccess || checkoutEntry) {
     return (
       <div className="min-h-screen bg-muted/30 flex flex-col items-center justify-center p-6 text-center text-foreground">
         <BrandLogo variant="light-background" className="h-10 w-40 mb-10" />
@@ -328,8 +343,11 @@ function RegistrationForm() {
           </div>
           <h2 className="text-4xl font-black uppercase tracking-tighter">Registration Submitted</h2>
           <p className="text-muted-foreground font-bold uppercase tracking-widest text-[11px] mt-2 mb-10">Your response was received for {event?.title}</p>
+          {Number(config.registration_cost)>0&&<p className="mb-6">{config.payment_method==='stripe'?'Your team is added after Stripe verifies successful payment.':'Your team is added after the organizer confirms your offline payment.'}</p>}
+          {checkoutError&&<p role="status" className="mb-4">{checkoutError}</p>}
+          {config.payment_method==='stripe'&&Number(config.registration_cost)>0&&checkoutEntry&&<Button onClick={()=>void openCheckout(checkoutEntry)} className="mb-6 rounded-2xl">Continue to secure payment</Button>}
           
-          <div className="bg-primary p-8 rounded-[2rem] text-left text-white space-y-4 shadow-xl">
+          <div className="bg-primary p-8 rounded-4xl text-left text-white space-y-4 shadow-xl">
             <div className="flex items-center gap-2"><Info className="h-5 w-5 opacity-50" /><p className="text-[10px] font-black uppercase tracking-wide">Action Required</p></div>
             <p className="text-sm font-bold leading-relaxed">
               To manage your team throughout the tournament, open a free account for roster updates and real-time access to the live bracket.
@@ -358,7 +376,7 @@ function RegistrationForm() {
 
           <div className="bg-white/50 backdrop-blur-sm p-6 rounded-3xl border-2 border-white shadow-xl space-y-4">
             <h3 className="font-black text-xs uppercase tracking-widest text-primary mb-2">Tournament Details</h3>
-            <p className="text-sm font-medium leading-relaxed text-foreground/80">{event.description || 'Tournament details will be provided by the organizer.'}</p>
+            <p className="text-sm font-medium leading-relaxed text-foreground/80 whitespace-pre-wrap">{config.description || event.description || 'Tournament details will be provided by the organizer.'}</p>
             
             <div className="pt-4 border-t border-black/5 grid grid-cols-2 gap-4">
               <div className="space-y-1">
@@ -414,19 +432,18 @@ function RegistrationForm() {
               <p className="text-sm font-black text-green-600 uppercase tracking-widest">✓ NO FEE — Free Entry</p>
             )}
             {config.registration_cost && parseFloat(config.registration_cost) > 0 && <div className="pt-4 border-t border-primary/10 space-y-4">
-              <div className="bg-white p-5 rounded-[2rem] text-[11px] font-medium leading-relaxed border border-primary/5 text-foreground/80 shadow-inner whitespace-pre-wrap">
+              <div className="bg-white p-5 rounded-4xl text-[11px] font-medium leading-relaxed border border-primary/5 text-foreground/80 shadow-inner whitespace-pre-wrap">
                 {config.offline_payment_instructions}
               </div>
               <div className="flex items-center gap-3 bg-white p-4 rounded-2xl border-2 border-amber-200">
                 <div className="bg-amber-100 p-2 rounded-xl"><Sparkles className="h-4 w-4 text-amber-600" /></div>
-                <p className="text-[10px] font-black uppercase text-amber-700 tracking-tight leading-tight">Online payment is not yet available</p>
+                <p className="text-[10px] font-black uppercase text-amber-700 tracking-tight leading-tight">{config.payment_method==='stripe'?'Secure Stripe checkout after signup':'Offline payment requires organizer confirmation'}</p>
               </div>
             </div>}
           </div>
         </div>
 
         <Card className="lg:col-span-7 rounded-[3.5rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5 min-h-[600px] flex flex-col">
-          <div className="h-3 bg-primary w-full" />
           
           <div className="p-10 lg:p-12 pb-6 border-b flex items-center justify-between">
             <div className="flex items-center gap-4">
@@ -620,7 +637,7 @@ function RegistrationForm() {
                           {config.custom_waiver_text && (
                             <div className="space-y-2">
                               <p className="text-[10px] font-black uppercase tracking-widest text-primary ml-1">Organization-Specific Agreement</p>
-                              <ScrollArea className="h-48 p-6 rounded-[2rem] bg-primary/5 border border-primary/20 font-medium text-xs leading-loose text-primary/90">
+                              <ScrollArea className="h-48 p-6 rounded-4xl bg-primary/5 border border-primary/20 font-medium text-xs leading-loose text-primary/90">
                                 {config.custom_waiver_text}
                               </ScrollArea>
                             </div>
@@ -635,7 +652,7 @@ function RegistrationForm() {
                             </div>
                           ))}
 
-                          <div className="flex items-center space-x-4 p-5 bg-primary/5 rounded-[2rem] border-2 border-primary/10 group transition-all hover:bg-primary/10">
+                          <div className="flex items-center space-x-4 p-5 bg-primary/5 rounded-4xl border-2 border-primary/10 group transition-all hover:bg-primary/10">
                             <Checkbox id="waiver_agree" checked={waiverAgreed} onCheckedChange={v => setWaiverAgreed(!!v)} className="h-6 w-6 rounded-lg border-2 border-primary" />
                             <Label htmlFor="waiver_agree" className="flex-1 text-[10px] font-black uppercase tracking-tight cursor-pointer leading-tight">
                               {isPlayerPipeline ? "I confirm that I (or the athlete in my care) have reviewed and accept the tournament rules and liability terms above." : "I confirm that our team has reviewed and accepts the tournament rules and liability terms above."}
@@ -659,6 +676,7 @@ function RegistrationForm() {
               </ScrollArea>
             </CardContent>
 
+            {step === totalSteps && requiresConsent && <div className="px-6"><SignatureConsent checked={consent} onChange={setConsent} /></div>}
             <CardFooter className="p-10 lg:p-12 pt-0 border-t flex gap-4">
               {step > 1 && (
                 <Button type="button" variant="outline" className="h-16 px-10 rounded-2xl border-2 font-black uppercase text-xs" onClick={prevStep}>
@@ -675,7 +693,7 @@ function RegistrationForm() {
                   Continue Registration <ArrowRight className="ml-2 h-5 w-5" />
                 </Button>
               ) : (
-                <Button type="submit" className="flex-1 h-16 rounded-2xl text-lg font-black shadow-2xl shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all" disabled={isSubmitting}>
+                <Button type="submit" className="flex-1 h-16 rounded-2xl text-lg font-black shadow-2xl shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all" disabled={isSubmitting || (requiresConsent && !consent)}>
                   {isSubmitting ? <Loader2 className="h-8 w-8 animate-spin" /> : "Submit Registration"}
                 </Button>
               )}

@@ -13,9 +13,9 @@ type RouteDecision =
   | { allowed: false; redirectTo: string };
 
 const PROTECTED_EXACT_PATHS = new Set([
-  '/calendar', '/dashboard', '/drills', '/equipment', '/events', '/facilities',
+  '/calendar', '/family-connections', '/dashboard', '/drills', '/equipment', '/events', '/facilities',
   '/feed', '/files', '/fundraising', '/games', '/leagues', '/practice', '/pricing',
-  '/roster', '/settings', '/team', '/tournaments', '/volunteers',
+  '/payments', '/roster', '/seasons', '/settings', '/team', '/tournaments', '/volunteers',
 ]);
 
 const PROTECTED_PREFIXES = [
@@ -24,12 +24,16 @@ const PROTECTED_PREFIXES = [
 ];
 
 const STAFF_PREFIXES = [
-  '/coaches-corner', '/equipment', '/facilities', '/fundraising',
+  '/coaches-corner', '/facilities',
   '/manage-tournaments', '/teams/new',
 ];
 
 const MANAGEMENT_ROLES = new Set(['coach', 'admin', 'league_creator', 'superadmin']);
 const INSTITUTION_PLANS = new Set(['elite', 'elite_teams', 'league', 'elite_league', 'school']);
+
+export function canViewPersonalPayments(role: unknown): boolean {
+  return ['parent', 'guardian', 'adult_player', 'coach', 'admin', 'league_creator', 'superadmin'].includes(String(role || '').trim().toLowerCase());
+}
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
@@ -59,7 +63,7 @@ export function isProtectedDashboardPath(pathname: string): boolean {
 }
 
 export function isSensitiveDashboardPath(pathname: string): boolean {
-  return matchesPrefix(pathname, '/admin') ||
+  return ['/equipment', '/fundraising'].includes(pathname) || matchesPrefix(pathname, '/payments') || matchesPrefix(pathname, '/admin') ||
     matchesPrefix(pathname, '/club') ||
     matchesPrefix(pathname, '/competition') ||
     matchesPrefix(pathname, '/dashboard/billing') ||
@@ -71,6 +75,7 @@ export function authorizeDashboardRoute(
   pathname: string,
   profile: DashboardAccessProfile | null,
   claimsRole?: unknown,
+  isTeamParent?: boolean,
 ): RouteDecision {
   const role = normalizedRole(profile, claimsRole);
   const isSuperAdmin = role === 'superadmin';
@@ -80,8 +85,17 @@ export function authorizeDashboardRoute(
     return isSuperAdmin ? { allowed: true } : { allowed: false, redirectTo: '/dashboard' };
   }
 
+  if (['/equipment', '/fundraising'].includes(pathname)) {
+    return isManagement || role === 'parent' || role === 'guardian' || (Boolean(role) && isTeamParent === true)
+      ? { allowed: true } : { allowed: false, redirectTo: '/dashboard' };
+  }
+
+  if (matchesPrefix(pathname, '/payments')) {
+    return canViewPersonalPayments(role) ? { allowed: true } : { allowed: false, redirectTo: '/dashboard' };
+  }
+
   if (matchesPrefix(pathname, '/family')) {
-    return role === 'parent' || isSuperAdmin
+    return (isTeamParent ?? (role === 'parent' || role === 'guardian')) || isSuperAdmin
       ? { allowed: true }
       : { allowed: false, redirectTo: '/dashboard' };
   }
@@ -107,4 +121,15 @@ export function authorizeDashboardRoute(
   }
 
   return { allowed: true };
+}
+
+/** Team-hosted leagues can also use an allocated Pro squad seat. */
+export function canHostTeamLeague(planId: unknown, isPro: unknown): boolean {
+  const plan = String(planId || '').trim().toLowerCase();
+  return ['league', 'elite_league', 'school'].includes(plan) ||
+    (isPro === true && ['team', 'elite', 'elite_teams', 'squad_pro'].includes(plan));
+}
+
+export function canHostBasicLeague(planId: unknown, isPro: unknown): boolean {
+  return ['free', 'starter', 'starter_squad'].includes(String(planId || '').trim().toLowerCase()) || canHostTeamLeague(planId, isPro);
 }

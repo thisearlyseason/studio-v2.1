@@ -42,3 +42,8 @@ test('dashboard upcoming events exclude past dates and activities that already s
   assert.equal(calendarDates.calendarEventIsUpcoming({ date: '2026-09-08', startTime: '6:00 PM' }, noonOnSeptember8), true);
   assert.equal(calendarDates.calendarEventIsUpcoming({ date: '2026-09-08', endDate: '2026-09-09', startTime: '08:00' }, noonOnSeptember8), true);
 });
+
+test('Firestore schedule timestamps preserve the stored instant', () => {
+  const instant = new Date('2026-11-25T19:00:00Z');
+  assert.equal(calendarEventDate({ toDate: () => instant })?.getTime(), instant.getTime());
+});

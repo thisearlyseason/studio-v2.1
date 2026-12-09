@@ -312,7 +312,7 @@ test('Practice rows use dedicated browser-backed workflows and never fall throug
     assert.match(operationsBlock, new RegExp(`await ${functionName}\\(\\)`));
     assert.match(source, new RegExp(`async function ${functionName}\\(\\)`));
   }
-  const coachCorner = await readFile(new URL('../src/app/(dashboard)/coaches-corner/page.tsx', import.meta.url), 'utf8');
+  const coachCorner = await readFile(new URL('../src/app/(dashboard)/coaches-corner/recruiting-profile-manager.tsx', import.meta.url), 'utf8');
   assert.match(coachCorner, /players\/\$\{member\.playerId\}\/videos\/\$\{fileName\}/);
   assert.match(coachCorner, /players\/\$\{member\.playerId\}\/thumbnails\/\$\{fileName\}/);
   assert.match(source, /javascript.*credentialed.*private-host.*malformed.*overlong/i);
@@ -1492,6 +1492,9 @@ test('local audit retries only request-identified Chat sends after a transient d
   ), true);
   assert.equal(auditRunner.isRetryableLocalTransportError(
     new TypeError('fetch failed', { cause: Object.assign(new Error('closed'), { code: 'UND_ERR_SOCKET' }) }),
+  ), true);
+  assert.equal(auditRunner.isRetryableLocalTransportError(
+    new TypeError('fetch failed', { cause: Object.assign(new Error('broken pipe'), { code: 'EPIPE' }) }),
   ), true);
   assert.equal(auditRunner.isRetryableLocalTransportError(
     new TypeError('fetch failed', { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) }),

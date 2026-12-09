@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { verifyFirebaseToken } from '@/lib/api-auth';
-import { getTeamAuthority } from '@/lib/server-team-access';
+import { getSeasonAuthority, checkSeasonWrite, SeasonClosed } from '@/lib/server-season-access';
 import { readJsonBodyWithLimit, RequestBodyError } from '@/lib/server-request-guards';
 import { buildWaiverVersionIdentity, canonicalWaiverRecordMatches, normalizeWaiverVersion } from '@/lib/waiver-security';
 
@@ -28,8 +28,8 @@ function failure(error: unknown, label: string) {
   return NextResponse.json({ error: 'Unable to update this waiver.' }, { status: 500 });
 }
 
-async function authorize(teamId: string, uid: string, role?: string) {
-  const authority = await getTeamAuthority(teamId, uid, role);
+async function authorize(teamId: string, uid: string, headers: Headers, role?: string) {
+  const authority = await getSeasonAuthority(teamId, uid, role, headers, true);
   if (!authority) throw new Error('NOT_FOUND');
   if (!authority.isStaff) throw new Error('FORBIDDEN');
   return authority;
@@ -65,14 +65,15 @@ export async function POST(request: NextRequest) {
     const teamId = String(body.teamId || '').trim();
     const requestId = String(body.requestId || '').trim();
     if (!ID.test(teamId) || !ID.test(requestId)) throw new Error('INVALID');
-    const authority = await authorize(teamId, auth.uid, auth.role);
+    const authority = await authorize(teamId, auth.uid, request.headers, auth.role);
     const identity = buildWaiverVersionIdentity({ title: body.title, content: body.content, version: 1, waiverAudience: body.waiverAudience, assignedTo: body.assignedTo });
     const requestedDocumentId = String(body.documentId || '').trim();
     if (requestedDocumentId && !ID.test(requestedDocumentId)) throw new Error('INVALID');
     const documentId = requestedDocumentId || `waiver_${requestId}`.slice(0, 190);
-    const documentRef = authority.teamRef.collection('documents').doc(documentId);
+    const documentRef = authority.collection('documents').doc(documentId);
     let alreadyCreated = false;
     await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction, authority);
       const existing = await transaction.get(documentRef);
       if (existing.exists) {
         const current = existing.data() || {};
@@ -96,6 +97,7 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ success: true, documentId, version: 1, textHash: identity.textHash, alreadyCreated }, { status: alreadyCreated ? 200 : 201 });
   } catch (error) {
+    if (error instanceof SeasonClosed) return NextResponse.json({error:error.message},{status:409});
     return failure(error, 'POST');
   }
 }
@@ -109,10 +111,11 @@ export async function PATCH(request: NextRequest) {
     const teamId = String(body.teamId || '').trim();
     const documentId = String(body.documentId || '').trim();
     if (!ID.test(teamId) || !ID.test(documentId)) throw new Error('INVALID');
-    const authority = await authorize(teamId, auth.uid, auth.role);
-    const documentRef = authority.teamRef.collection('documents').doc(documentId);
+    const authority = await authorize(teamId, auth.uid, request.headers, auth.role);
+    const documentRef = authority.collection('documents').doc(documentId);
     let result: { version: number; textHash: string } | undefined;
     await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction, authority);
       const snapshot = await transaction.get(documentRef);
       if (!snapshot.exists || snapshot.data()?.type !== 'waiver') throw new Error('NOT_FOUND');
       const current = snapshot.data() || {};
@@ -130,7 +133,7 @@ export async function PATCH(request: NextRequest) {
       let archiveRef: FirebaseFirestore.DocumentReference | undefined;
       let archive: FirebaseFirestore.DocumentSnapshot | undefined;
       if (changed || body.isActive === false) {
-        archiveRef = authority.teamRef.collection('archived_waivers').doc(`version_${documentId}_v${oldIdentity.version}`);
+        archiveRef = authority.collection('archived_waivers').doc(`version_${documentId}_v${oldIdentity.version}`);
         archive = await transaction.get(archiveRef);
       }
       const expectedArchive = archiveData(documentId, current, now, auth.uid);
@@ -146,6 +149,7 @@ export async function PATCH(request: NextRequest) {
     });
     return NextResponse.json({ success: true, documentId, ...result });
   } catch (error) {
+    if (error instanceof SeasonClosed) return NextResponse.json({error:error.message},{status:409});
     return failure(error, 'PATCH');
   }
 }
@@ -159,9 +163,10 @@ export async function DELETE(request: NextRequest) {
     const teamId = String(body.teamId || '').trim();
     const documentId = String(body.documentId || '').trim();
     if (!ID.test(teamId) || !ID.test(documentId)) throw new Error('INVALID');
-    const authority = await authorize(teamId, auth.uid, auth.role);
-    const documentRef = authority.teamRef.collection('documents').doc(documentId);
+    const authority = await authorize(teamId, auth.uid, request.headers, auth.role);
+    const documentRef = authority.collection('documents').doc(documentId);
     await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction, authority);
       const snapshot = await transaction.get(documentRef);
       if (!snapshot.exists || snapshot.data()?.type !== 'waiver') throw new Error('NOT_FOUND');
       const current = snapshot.data() || {};
@@ -169,7 +174,7 @@ export async function DELETE(request: NextRequest) {
       const currentIdentity = buildWaiverVersionIdentity({ title: current.title, content: current.content, version, waiverAudience: current.waiverAudience, assignedTo: current.assignedTo });
       if (guard.expectedVersion !== currentIdentity.version || guard.expectedTextHash !== currentIdentity.textHash) throw new Error('CONFLICT');
       const now = new Date().toISOString();
-      const archiveRef = authority.teamRef.collection('archived_waivers').doc(`version_${documentId}_v${version}`);
+      const archiveRef = authority.collection('archived_waivers').doc(`version_${documentId}_v${version}`);
       const archive = await transaction.get(archiveRef);
       const expectedArchive = archiveData(documentId, current, now, auth.uid);
       if (archive.exists && !canonicalWaiverRecordMatches(archive.data() || {}, expectedArchive)) throw new Error('CONFLICT');
@@ -178,6 +183,7 @@ export async function DELETE(request: NextRequest) {
     });
     return NextResponse.json({ success: true, documentId, archived: true });
   } catch (error) {
+    if (error instanceof SeasonClosed) return NextResponse.json({error:error.message},{status:409});
     return failure(error, 'DELETE');
   }
 }

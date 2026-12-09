@@ -24,3 +24,11 @@ export function hasStaffRole(member: { role?: unknown; position?: unknown } | nu
     isStaffPosition(member?.position)
   );
 }
+
+
+export function isRosterAthlete(member: { role?: unknown; position?: unknown; enrollmentRole?: unknown } | undefined | null): boolean {
+  if (!member || hasStaffRole(member)) return false;
+  return ![member.role, member.position, member.enrollmentRole].some(value =>
+    ['coach', 'parent', 'guardian'].includes(String(value || '').trim().toLowerCase())
+  );
+}

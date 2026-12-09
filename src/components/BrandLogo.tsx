@@ -16,16 +16,17 @@ export default function BrandLogo({ variant, className, priority }: BrandLogoPro
   const isDarkBg = variant === 'dark-background';
   
   // Use the specific file names requested for the project assets
-  const src = isDarkBg ? '/logo-light.png' : '/logo-dark.png';
+  const src = isDarkBg ? '/logo-light.webp' : '/logo-dark.webp';
   const hint = isDarkBg ? 'white logo' : 'black logo';
 
   return (
     <div className={cn("relative flex items-center justify-center", className)}>
       <Image
         src={src}
-        alt="The Squad"
-        width={400}
-        height={120}
+        alt="The Squad sports team management app"
+        width={2000}
+        height={800}
+        sizes="200px"
         className="object-contain w-full h-full"
         data-ai-hint={hint}
         priority={priority}

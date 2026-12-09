@@ -1,0 +1,480 @@
+.workspace,
+.game {
+  --ink: #13181d;
+  --accent: #c83a2b;
+  border: 1px solid #d7dce0;
+  border-radius: 20px;
+  background: #fff;
+  color: var(--ink);
+  overflow: hidden;
+  box-shadow: 0 8px 30px #16232f0c;
+}
+.hero,
+.gameHeader {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(114deg, #11171c, #25333b);
+  color: white;
+  padding: clamp(22px, 4vw, 46px);
+}
+.hero::after,
+.gameHeader::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: -55px;
+  top: -95px;
+  width: 250px;
+  height: 250px;
+  border: 2px solid #ffffff24;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 40px #ffffff07,
+    0 0 0 75px #ffffff07;
+}
+.club,
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.78rem;
+  font-weight: 750;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+}
+.club::before {
+  content: '';
+  width: 25px;
+  height: 4px;
+  background: #ff6754;
+}
+.hero h1,
+.gameHeader h1,
+.match h2 {
+  font-weight: 850;
+  letter-spacing: -0.045em;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+.hero h1 {
+  font-size: clamp(2.5rem, 6vw, 4.1rem);
+  margin: 9px 0 24px;
+}
+.headerActions,
+.headerActions label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.headerActions label {
+  font-size: 0.82rem;
+  color: #e1e8eb;
+}
+.headerActions input {
+  color-scheme: dark;
+  background: #242e36;
+  color: white;
+  border: 1px solid #71808a;
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 0;
+}
+.headerActions button {
+  color: var(--ink);
+  background: white;
+}
+.headerActions > button:not([class]) {
+  background: transparent;
+  color: white;
+  text-decoration: underline;
+}
+.body,
+.pregame,
+.review {
+  padding: clamp(16px, 3vw, 30px);
+  display: grid;
+  gap: 18px;
+}
+.body > button,
+.pregame > button {
+  justify-self: start;
+}
+.match {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid #d8dee1;
+  padding-bottom: 20px;
+}
+.match h2,
+.review h2 {
+  font-size: clamp(1.55rem, 4vw, 2.2rem);
+  margin: 8px 0;
+}
+.match p,
+.review p {
+  color: #475762;
+}
+.kicker {
+  color: #934135;
+}
+.primary {
+  background: var(--ink);
+  color: white;
+  min-height: 46px;
+  border-radius: 10px;
+  padding-inline: 22px;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.field select,
+.game select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid #acb7bf;
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+}
+.game {
+  padding: clamp(14px, 3vw, 30px);
+  display: grid;
+  gap: 16px;
+}
+.game > button {
+  justify-self: start;
+}
+.gameHeader {
+  border-radius: 13px;
+}
+.gameHeader h1 {
+  font-size: clamp(1.8rem, 4vw, 3rem);
+  margin-top: 8px;
+}
+.game details {
+  border-top: 1px solid #d8dee1;
+  padding-top: 10px;
+}
+.game summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding-block: 6px;
+}
+.pregame,
+.review {
+  padding: 0;
+}
+.choices,
+.scoreInputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.choices button {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  text-align: left;
+  padding: 20px;
+  border-radius: 12px;
+  border: 1px solid #ccd4d9;
+  background: #f4f6f7;
+}
+.choices button:first-child {
+  border-top: 4px solid var(--accent);
+}
+.choices button:disabled {
+  opacity: 0.55;
+}
+.choices strong {
+  font-size: 1.2rem;
+}
+.choices span {
+  color: #46545c;
+  font-size: 0.9rem;
+}
+.choices svg {
+  color: var(--accent);
+}
+.board {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  text-align: center;
+  border-radius: 12px;
+  background: #172229;
+  color: white;
+  padding: 18px;
+  gap: 10px;
+}
+.board div {
+  display: grid;
+}
+.board strong {
+  font-size: 3.1rem;
+  line-height: 1.12;
+  font-variant-numeric: tabular-nums;
+}
+.board small {
+  font-weight: 650;
+}
+.game fieldset {
+  min-width: 0;
+}
+.game fieldset > div {
+  padding: 12px;
+  border: 1px solid #dce2e5;
+  border-radius: 10px;
+}
+.game h3,
+.review h2 {
+  font-weight: 750;
+}
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+.statGrid:empty {
+  display: none;
+}
+.statGrid button {
+  min-height: 44px;
+  white-space: normal;
+}
+.game button:focus-visible,
+.workspace button:focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+.scoreInputs label {
+  font-weight: 650;
+}
+.scoreInputs input {
+  font-size: 1.4rem;
+  height: 48px;
+}
+.review > button {
+  justify-self: start;
+}
+@media (max-width: 520px) {
+  .choices {
+    grid-template-columns: 1fr;
+  }
+  .hero h1 {
+    margin-bottom: 16px;
+  }
+  .choices button {
+    padding: 14px;
+  }
+  .headerActions {
+    align-items: flex-start;
+  }
+  .headerActions label {
+    min-height: 40px;
+  }
+  .game fieldset > div {
+    padding: 10px;
+  }
+}
+.published {
+  padding: 16px;
+  border-left: 4px solid #28815a;
+  background: #f1f7f3;
+  border-radius: 8px;
+}
+.published p {
+  margin: 4px 0 10px;
+}
+.presetList {
+  color: #475762;
+  font-size: 0.92rem;
+  margin-top: -8px;
+}
+.teamBox h3,
+.picker h3 {
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+}
+.teamBox {
+  border-left: 4px solid #b73c30 !important;
+}
+.teamBox + .teamBox {
+  border-left-color: #405666 !important;
+}
+.statGrid .scoring {
+  background: #19272e;
+  color: #fff;
+  border-color: #19272e;
+  font-weight: 750;
+}
+.undoBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: #fff8ee;
+}
+.undoBar button {
+  border-color: #826033;
+  font-weight: 700;
+}
+.undoBar span {
+  font-size: 0.85rem;
+}
+.picker > * + * {
+  margin-top: 10px;
+}
+.picker form {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exportToggle { display: none; }
+@media (max-width: 640px) {
+  .hero { padding: 20px; }
+  .hero h1 { font-size: clamp(2rem, 9vw, 2.6rem); margin: 6px 0 16px; }
+  .exportToggle {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    gap: 9px;
+    padding: 0 12px;
+    border: 1px solid #697780;
+    border-radius: 9px;
+    background: #202b32;
+    color: white;
+    font-size: .9rem;
+    font-weight: 650;
+  }
+  .exportToggle span { margin-left: auto; font-size: 1.15rem; }
+  .headerActions { display: none; }
+  .headerActions[data-open="true"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+    align-items: end;
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .headerActions label { display: grid; gap: 5px; min-width: 0; }
+  .headerActions input, .headerActions select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    border: 1px solid #85939b;
+    border-radius: 8px;
+    padding: 0 8px;
+    background: #fff;
+    color: #13181d;
+    color-scheme: light;
+    font-size: 1rem;
+  }
+  .headerActions button { grid-column: 1 / -1; min-height: 44px; }
+}
+
+.gameMeta { padding: 0 4px; color: #172229; }
+.gameMeta > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.gameMeta time { font-weight: 750; }
+.gameMeta span { color: #875044; font-size: .85rem; font-weight: 650; }
+.gameMeta p { margin: 2px 0 0; color: #43535e; overflow-wrap: anywhere; }
+.board { grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); }
+.board::before {
+  content: '';
+  grid-column: 2;
+  grid-row: 1;
+  align-self: stretch;
+  background: #95a5ae;
+}
+.board > div { grid-row: 1; }
+.board small { overflow-wrap: anywhere; }
+.board .quickPoints {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+.quickPoints button {
+  min-height: 44px;
+  padding-inline: 0;
+  background: white;
+  color: #172229;
+  font-weight: 750;
+}
+.periodStrip, .periodStrip label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.periodStrip { justify-content: space-between; }
+.periodStrip label { font-weight: 650; }
+.game .periodStrip select { width: auto; min-height: 44px; }
+.periodStrip p { font-size: .875rem; }
+@media (max-width: 640px) {
+  .game { gap: 8px; padding: 10px; }
+  .board { padding: 10px; gap: 4px; }
+  .board strong { font-size: 2.5rem; }
+}
+
+.teamBox:not(:has(.statGrid button)) { display: none; }
+
+.profileStats {
+  container-type: inline-size;
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  color: #102646;
+  background: #fff;
+  border: 1px solid #dce3ed;
+  border-radius: 1rem;
+}
+.profileHeading, .profileMatch, .profileMatch time {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.profileHeading svg { color: #bd1026; }
+.profileHeading h3 { margin: 0; font-size: 1.125rem; font-weight: 750; }
+.profileStats > p { margin: 0; color: #52657d; }
+.profileGame { min-width: 0; overflow: hidden; border: 1px solid #dce3ed; border-radius: .75rem; }
+.profileMatch {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: .8rem 1rem;
+  background: #102646;
+  color: white;
+  border-inline-start: .25rem solid #d41532;
+}
+.profileMatch h4 { margin: 0; color: inherit; font-size: 1.125rem; font-weight: 750; overflow-wrap: anywhere; }
+.profileMatch time { gap: .4rem; font-size: .8125rem; color: #e0e8f2; white-space: nowrap; }
+.profileNumbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr));
+  gap: 1px;
+  background: #e1e7ef;
+  margin: 0;
+}
+.profileNumbers > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; align-items: center; gap: .25rem; padding: .85rem .4rem; background: #fff; }
+.profileNumbers dt { font-size: .8rem; font-weight: 600; color: #485c75; text-align: center; overflow-wrap: anywhere; max-width: 100%; }
+.profileNumbers dd { margin: 0; font-size: 1.5rem; font-weight: 750; line-height: 1.1; font-variant-numeric: tabular-nums; }
+@container (max-width: 34rem) {
+  .profileNumbers { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@container (max-width: 15rem) {
+  .profileNumbers { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

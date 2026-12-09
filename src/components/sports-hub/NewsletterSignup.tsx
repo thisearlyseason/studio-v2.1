@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-export function NewsletterSignup({ className }: { className?: string }) {
+export function NewsletterSignup({ className, headingAs = 'h2' }: { className?: string; headingAs?: 'h2' | 'p' }) {
+  const Heading = headingAs;
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -39,16 +40,16 @@ export function NewsletterSignup({ className }: { className?: string }) {
       <div className="relative z-10 max-w-2xl mx-auto text-center">
         <div className="inline-flex items-center gap-2 bg-white/20 text-white px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest mb-4">
           <Mail className="h-3 w-3" />
-          Sports Hub Newsletter
+          The Squad Newsletter
         </div>
-        <h2 className="text-3xl md:text-4xl font-black tracking-tighter text-white mb-3">
-          Stay Ahead of the Game
-        </h2>
+        <Heading className="text-3xl md:text-4xl font-black tracking-tighter text-white mb-3">
+          Try The Squad newsletter today
+        </Heading>
         <p className="text-white/70 font-medium text-sm md:text-base mb-8 leading-relaxed">
-          Coaching tips, drills, resources, and product updates — delivered to your inbox weekly.
+          Get a monthly Sports Hub guide, a practical resource for your team, and a look at Squad Pro features and offers.
         </p>
         {success ? (
-          <div className="flex flex-col items-center gap-3">
+          <div role="status" className="flex flex-col items-center gap-3">
             <CheckCircle2 className="h-12 w-12 text-white" />
             <p className="text-white font-black uppercase tracking-widest text-sm">You&apos;re in! Welcome to The Squad.</p>
           </div>
@@ -71,12 +72,13 @@ export function NewsletterSignup({ className }: { className?: string }) {
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <><ArrowRight className="h-4 w-4" />Subscribe</>
+                <><ArrowRight className="h-4 w-4" />Sign me up</>
               )}
             </Button>
           </form>
         )}
-        {error && <p className="text-red-200 text-xs font-bold mt-3">{error}</p>}
+        <p className="mt-4 text-xs leading-5 text-white/80">By subscribing, you agree to receive The Squad newsletter. Unsubscribe from any email. <a href="/privacy" className="underline underline-offset-4">Privacy policy</a>.</p>
+        {error && <p role="alert" className="text-red-200 text-xs font-bold mt-3">{error}</p>}
       </div>
     </section>
   );

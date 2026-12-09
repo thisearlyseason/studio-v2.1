@@ -1,3 +1,4 @@
+import { currentSeasonWorkspace } from '@/lib/server-current-season';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import { adminDb } from '@/lib/firebase-admin';
@@ -36,9 +37,10 @@ export async function POST(req: NextRequest) {
       facilityUpdates?: {
         name?: unknown;
         address?: unknown;
+        photo?: unknown;
         notes?: unknown;
       } | null;
-    }>(req, 8_000);
+    }>(req, 144_000);
     const facilityId = cleanText(body.facilityId, 200);
     const fieldId = cleanText(body.fieldId, 200);
     const fieldName = cleanText(body.fieldName, MAX_NAME_LENGTH);
@@ -86,12 +88,20 @@ export async function POST(req: NextRequest) {
         facilityUpdates.address =
           cleanText(requestedFacilityUpdates.address, MAX_ADDRESS_LENGTH) || '';
       }
+      if ('photo' in requestedFacilityUpdates) {
+        const photo = requestedFacilityUpdates.photo;
+        if (typeof photo !== 'string' || photo.length > 128000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(photo)) {
+          return NextResponse.json({ error: 'Invalid facility photo.' }, { status: 400 });
+        }
+        facilityUpdates.photo = photo;
+      }
       if (Object.prototype.hasOwnProperty.call(requestedFacilityUpdates, 'notes')) {
         facilityUpdates.notes =
           cleanText(requestedFacilityUpdates.notes, MAX_NOTES_LENGTH) || '';
       }
     }
 
+    const scannedSeasons: Awaited<ReturnType<typeof currentSeasonWorkspace>>[] = [];
     const pendingWrites = new Map<string, PendingWrite>();
     const addWrite = (ref: any, data: Record<string, any>) => {
       if (Object.keys(data).length === 0) return;
@@ -179,7 +189,11 @@ export async function POST(req: NextRequest) {
       });
 
       const eventSnapshots = await Promise.all(
-        [...teamDocs.values()].map(teamDoc => teamDoc.ref.collection('events').get())
+        [...teamDocs.values()].map(async teamDoc => {
+          const season = await currentSeasonWorkspace(teamDoc.id);
+          scannedSeasons.push(season);
+          return season.collection('events').get();
+        })
       );
       const eventDocs = new Map<string, any>();
       eventSnapshots.forEach(snapshot => {
@@ -217,9 +231,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const batch = adminDb.batch();
-    pendingWrites.forEach(({ ref, data }) => batch.update(ref, data));
-    await batch.commit();
+    await adminDb.runTransaction(async tx => {
+      const current = await Promise.all(scannedSeasons.map(season => season.isCurrent(tx)));
+      if (current.includes(false)) throw new Error('SEASON_CHANGED');
+      pendingWrites.forEach(({ref,data}) => tx.update(ref,data));
+    });
 
     return NextResponse.json({
       ok: true,
@@ -228,6 +244,7 @@ export async function POST(req: NextRequest) {
       fieldName: fieldId ? fieldName : undefined,
     });
   } catch (error: any) {
+    if (error?.message === 'SEASON_CHANGED') return NextResponse.json({error:'The active season changed. Reload and try again.'},{status:409});
     if (error instanceof RequestBodyError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

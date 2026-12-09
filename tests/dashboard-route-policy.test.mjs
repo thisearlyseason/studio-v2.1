@@ -36,7 +36,7 @@ test('family finance is limited to guardians and superadmins', () => {
 
 test('staff operations reject member-only personas', () => {
   assert.equal(authorizeDashboardRoute('/equipment', { role: 'coach' }).allowed, true);
-  assert.equal(authorizeDashboardRoute('/fundraising', { role: 'parent' }).allowed, false);
+  assert.equal(authorizeDashboardRoute('/fundraising', { role: 'parent' }).allowed, true);
   assert.equal(authorizeDashboardRoute('/manage-tournaments', { role: 'adult_player' }).allowed, false);
 });
 
@@ -50,7 +50,8 @@ test('institution and competition hubs require matching authority', () => {
 test('shared navigation hides routes rejected by the dashboard policy', () => {
   const shell = fs.readFileSync(new URL('../src/components/layout/Shell.tsx', import.meta.url), 'utf8');
 
-  assert.match(shell, /authorizeDashboardRoute\(tab\.href,[\s\S]+isSuperAdmin \? 'superadmin' : undefined/);
+  const navigation = fs.readFileSync(new URL('../src/components/team-home/use-team-navigation.ts', import.meta.url), 'utf8');
+  assert.match(navigation, /authorizeDashboardRoute\(tab\.href,[\s\S]+isSuperAdmin \? 'superadmin' : undefined/);
   assert.match(shell, /bottomNavItems[\s\S]*?filter\(item => authorizeDashboardRoute\(item\.href/);
 });
 
@@ -63,4 +64,18 @@ test('a forged profile role cannot inherit management or institution authority',
 test('ordinary authenticated routes remain available during profile setup', () => {
   assert.equal(authorizeDashboardRoute('/dashboard', null).allowed, true);
   assert.equal(authorizeDashboardRoute('/teams/join', { role: 'adult_player' }).allowed, true);
+});
+
+
+test('personal payments are available to adult roles without granting household access', () => {
+  for (const role of ['adult_player', 'coach', 'parent', 'guardian', 'admin']) {
+    assert.equal(authorizeDashboardRoute('/payments', { role }).allowed, true);
+  }
+  for (const role of ['youth_player', 'player', '', undefined]) {
+    assert.equal(authorizeDashboardRoute('/payments', { role }).allowed, false);
+  }
+  assert.equal(authorizeDashboardRoute('/family/payments', { role: 'guardian' }).allowed, true);
+  assert.equal(authorizeDashboardRoute('/family/payments', { role: 'coach' }).allowed, false);
+  assert.equal(isProtectedDashboardPath('/payments'), true);
+  assert.equal(isSensitiveDashboardPath('/payments'), true);
 });

@@ -1,3 +1,5 @@
+import { scheduleChanges } from './activity-priorities';
+import { sharedBookingConflicts, adjacentBookingDates } from '@/lib/competition/booking-conflicts';
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase-admin';
@@ -82,6 +84,7 @@ type Interval = {
 export type ExternalScheduleBooking = {
   id?: string;
   sourceId?: unknown;
+  timezone?: unknown; startMs?: unknown; endMs?: unknown; restMinutes?: unknown; turnaroundMinutes?: unknown; conflictingResourceIds?: unknown;
   resourceId?: unknown;
   teamIds?: unknown;
   date?: unknown;
@@ -721,13 +724,13 @@ async function runLeagueScheduleOperation<T>(
 ): Promise<T> {
   if (!ID_PATTERN.test(input.leagueId)) throw new ScheduleDeploymentError('INVALID_LEAGUE', 'Invalid League.');
   if (input.actor.signInProvider === 'anonymous') throw new ScheduleDeploymentError('FORBIDDEN', 'Anonymous schedule mutations are forbidden.', 403);
-  const authority = await adminDb.runTransaction(transaction => resolveCompetitionAuthority({ transaction, leagueId: input.leagueId, actorUid: input.actor.uid, actorRole: input.actor.role }));
+  const authority = await adminDb.runTransaction(transaction => resolveCompetitionAuthority({ domain: 'basicLeague', transaction, leagueId: input.leagueId, actorUid: input.actor.uid, actorRole: input.actor.role }));
   const identity = canonicalCompetitionRequest({ requestId: input.requestId, tenantId: authority.tenantId, kind: `league.schedule.${kind}`, payload });
   return withScheduleMutationLock(holder => runCompetitionOperation({
     actorUid: input.actor.uid, identity,
     authorizeTransaction: async transaction => {
       await assertScheduleMutationLock(transaction, holder);
-      const current = await resolveCompetitionAuthority({ transaction, leagueId: input.leagueId, actorUid: input.actor.uid, actorRole: input.actor.role });
+      const current = await resolveCompetitionAuthority({ domain: 'basicLeague', transaction, leagueId: input.leagueId, actorUid: input.actor.uid, actorRole: input.actor.role });
       if (current.tenantId !== authority.tenantId) throw new ScheduleDeploymentError('LEAGUE_TENANT_CONFLICT', 'The League tenant changed.', 409);
     },
   }, async ({ transaction }) => {
@@ -757,7 +760,8 @@ function eventInterval(data: FirebaseFirestore.DocumentData): Interval | null {
 export function findExternalBookingConflicts(
   leagueId: string,
   games: NormalizedLeagueGame[],
-  bookings: ExternalScheduleBooking[]
+  bookings: ExternalScheduleBooking[],
+  restMinutes = 0
 ): string[] {
   const sourceId = `league:${leagueId}`;
   const conflicts: string[] = [];
@@ -766,20 +770,9 @@ export function findExternalBookingConflicts(
     const interval = intervalForGame(game);
     for (const data of bookings) {
       if (data.sourceId === sourceId) continue;
-      const other: Interval = {
-        date: cleanDate(data.date),
-        startMinute: Number(data.startMinute),
-        endMinute: Number(data.endMinute),
-      };
-      if (!other.date || !Number.isFinite(other.startMinute) ||
-          !Number.isFinite(other.endMinute) || !overlaps(interval, other)) continue;
-      const bookedTeams = Array.isArray(data.teamIds) ? data.teamIds : [];
-      if ([game.team1Id, game.team2Id].some(teamId => bookedTeams.includes(teamId))) {
-        conflicts.push(`A team in ${game.id} is already booked at ${game.date} ${game.time}.`);
-      }
-      if (data.resourceId === game.resourceId) {
-        conflicts.push(`${game.location} is already booked at ${game.date} ${game.time}.`);
-      }
+      const conflict = sharedBookingConflicts({ ...interval, resourceId: game.resourceId, teamIds: [game.team1Id, game.team2Id], restMinutes, turnaroundMinutes: restMinutes }, { ...data, date: data.date, startMinute: data.startMinute, endMinute: data.endMinute });
+      if (conflict.team) conflicts.push(`A team in ${game.id} is already booked or resting at ${game.date} ${game.time}.`);
+      if (conflict.resource) conflicts.push(`${game.location} is already booked at ${game.date} ${game.time}.`);
     }
   }
 
@@ -790,14 +783,16 @@ async function validateExternalConflicts(
   leagueId: string,
   games: NormalizedLeagueGame[],
   teamEventSnapshots: FirebaseFirestore.QuerySnapshot[],
-  transaction: FirebaseFirestore.Transaction
+  transaction: FirebaseFirestore.Transaction,
+  restMinutes = 0
 ): Promise<void> {
-  const bookings = await Promise.all([...new Set(games.map(game => game.date))].map(date => transaction.get(adminDb.collection('scheduleBookings').where('date', '==', date))));
+  const bookings = await Promise.all(adjacentBookingDates(games.map(game => game.date)).map(date => transaction.get(adminDb.collection('scheduleBookings').where('date', '==', date))));
   const bookingSnapshot = { docs: bookings.flatMap(snapshot => snapshot.docs) };
   const conflicts = findExternalBookingConflicts(
     leagueId,
     games,
     bookingSnapshot.docs.map(booking => ({ id: booking.id, ...booking.data() })),
+    restMinutes,
   );
 
   for (const snapshot of teamEventSnapshots) {
@@ -894,6 +889,38 @@ export function prepareLeagueScheduleClearUpdates(
   return updates;
 }
 
+export async function rescheduleLeagueFixture(input: ScheduleRequest & {leagueId:string;actor:DeploymentActor; game: Record<string,unknown>}) {
+  return runLeagueScheduleOperation(input,'reschedule',{leagueId:input.leagueId,expectedVersion:input.expectedVersion,game:input.game},async (transaction,league)=>{
+    const schedule: RawGame[] = Array.isArray(league.schedule) ? league.schedule : [];
+    const index = schedule.findIndex(g=>g.id===input.game.id);
+    if(index<0) throw new ScheduleDeploymentError('GAME_NOT_FOUND','Game not found.',404);
+    const previous = schedule[index];
+    if(previous.isCompleted) throw new ScheduleDeploymentError('GAME_COMPLETE','This game is already complete.',409);
+    const {date,time,location} = input.game;
+    const game = normalizeGame({...previous,date,time,location,resourceId:input.game.resourceId || (previous.location===location ? previous.resourceId : undefined)},input.leagueId,league,'existing',index);
+    const others = schedule.flatMap((g,i)=> i===index || !g.date || !g.time || !g.location ? [] : [normalizeGame(g,input.leagueId,league,'existing',i)]);
+    validateLeagueScheduleGames([...others,game]);
+    validateLeagueAppendIntegrity(league,[...others,game]);
+    const teamIds=[game.team1Id,game.team2Id];
+    const snapshots=await Promise.all([
+      ...teamIds.map(id=>transaction.get(adminDb.collection('teams').doc(id).collection('events'))),
+      transaction.get(adminDb.collectionGroup('events').where('resourceId','==',game.resourceId)),
+      transaction.get(adminDb.collectionGroup('events').where('location','==',game.location))
+    ]);
+    const rest=Number(league.schedulerConfig?.breakLength || 0);
+    await validateExternalConflicts(input.leagueId,[game],snapshots,transaction,rest);
+    const now=new Date().toISOString();
+    const booking=adminDb.collection('scheduleBookings').doc(bookingId(input.leagueId,game.id));
+    const interval=intervalForGame(game);
+    transaction.set(booking,{id:booking.id,sourceType:'league',sourceId:'league:'+input.leagueId,sourceGameId:game.id,leagueId:input.leagueId,teamIds,resourceId:game.resourceId,restMinutes:rest,turnaroundMinutes:rest,location:game.location,date:game.date,startMinute:interval.startMinute,endMinute:interval.endMinute,startTime:game.time,durationMinutes:game.durationMinutes,updatedAt:now});
+    const changes=scheduleChanges({...previous,startTime:previous.time},{date:game.date,startTime:game.time,location:game.location});
+    for(const id of teamIds) transaction.set(adminDb.collection('teams').doc(id).collection('events').doc(eventId(input.leagueId,game.id)),{...teamEvent(input.leagueId,text(league.name,160)||'League',game,id,now),...changes},{merge:true});
+    const updated={...previous,date:game.date,time:game.time,location:game.location,resourceId:game.resourceId,gameVersion:game.gameVersion+1,updatedAt:now};
+    transaction.update(adminDb.collection('leagues').doc(input.leagueId),{schedule:schedule.map((g,i)=>i===index?updated:g),scheduleUpdatedAt:now,scheduleUpdatedBy:input.actor.uid});
+    return {success:true};
+  });
+}
+
 export async function deployLeagueSchedule(input: LeagueScheduleDeploymentInput): Promise<{
   games: NormalizedLeagueGame[];
   appendedGame?: NormalizedLeagueGame;
@@ -910,7 +937,7 @@ export async function deployLeagueSchedule(input: LeagueScheduleDeploymentInput)
       ...[...new Set(prepared.games.map(game => game.resourceId))].map(id => transaction.get(adminDb.collectionGroup('events').where('resourceId', '==', id))),
       ...[...new Set(prepared.games.map(game => game.location))].map(location => transaction.get(adminDb.collectionGroup('events').where('location', '==', location))),
     ]);
-    await validateExternalConflicts(input.leagueId, prepared.games, snapshots, transaction);
+    await validateExternalConflicts(input.leagueId, prepared.games, snapshots, transaction, Number(league.schedulerConfig?.breakLength || 0));
     const clear = await prepareLeagueProjectionClear(transaction, input.leagueId);
     const now = new Date().toISOString();
     clear();
@@ -919,7 +946,7 @@ export async function deployLeagueSchedule(input: LeagueScheduleDeploymentInput)
       const ref = adminDb.collection('scheduleBookings').doc(bookingId(input.leagueId, game.id));
       transaction.set(ref, {
         id: ref.id, sourceType: 'league', sourceId: `league:${input.leagueId}`, sourceGameId: game.id,
-        leagueId: input.leagueId, teamIds: [game.team1Id, game.team2Id], resourceId: game.resourceId,
+        leagueId: input.leagueId, teamIds: [game.team1Id, game.team2Id], resourceId: game.resourceId, restMinutes: Number(league.schedulerConfig?.breakLength || 0), turnaroundMinutes: Number(league.schedulerConfig?.breakLength || 0),
         location: game.location, date: game.date, startMinute: interval.startMinute, endMinute: interval.endMinute,
         startTime: game.time, durationMinutes: game.durationMinutes, updatedAt: now,
       });

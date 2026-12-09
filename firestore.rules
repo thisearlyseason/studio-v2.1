@@ -46,17 +46,187 @@ service cloud.firestore {
         request.auth.token.get('role', '') == 'superadmin';
     }
 
+    function originalSeasonCurrent(teamId) {
+      let p = /databases/$(database)/documents/seasonWorkspaces/$(teamId);
+      return !exists(p) || get(p).data.get('currentSeasonId', 'original') == 'original';
+    }
+
+    function seasonMemberId(teamId, seasonId) {
+      let p = /databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)/seasonAccess/$(request.auth.uid);
+      return exists(p) ? get(p).data.memberId : request.auth.uid;
+    }
+    function seasonMemberIdentity(member, id) {
+      return member.get('userId','') == request.auth.uid ||
+        (id == request.auth.uid && member.get('userId','') == '');
+    }
+    function seasonDirectMember(teamId, seasonId) {
+      let id = seasonMemberId(teamId, seasonId);
+      let p = /databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)/seasonMembers/$(id);
+      return exists(p) && isActiveMember(get(p).data) && (
+        seasonMemberIdentity(get(p).data,id) || get(p).data.get('parentId','') == request.auth.uid ||
+        get(p).data.get('guardianIds',[]).hasAny([request.auth.uid])
+      );
+    }
+
+    function seasonDirectStaff(teamId, seasonId) {
+      let id = seasonMemberId(teamId, seasonId);
+      let p = /databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)/seasonMembers/$(id);
+      return exists(p) && isActiveMember(get(p).data) &&
+        seasonMemberIdentity(get(p).data,id) && hasStaffAuthority(get(p).data);
+    }
+
+    // Grants are written only by the audited team-role API. Bind every grant to the live parent roster row.
+    function teamDuty(teamId, seasonId, duty) {
+      let path = /databases/$(database)/documents/teamRoleAssignments/$(teamId)/seasons/$(seasonId)/grants/$(request.auth.uid);
+      let grant = get(path).data;
+      let memberId = grant.memberId;
+      let member = seasonId == 'original'
+        ? get(/databases/$(database)/documents/teams/$(teamId)/members/$(memberId)).data
+        : get(/databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)/seasonMembers/$(memberId)).data;
+      return isSignedIn() && exists(path) && grant.roles.get(duty,false) == true &&
+        isActiveMember(member) && member.userId == request.auth.uid &&
+        (member.get('enrollmentRole','') == 'parent' || member.get('position','') in ['Parent','Guardian']);
+    }
+    function ownFundraisingSignup() {
+      let uid = request.auth.uid;
+      let entry = request.resource.data.finances[uid];
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['finances']) &&
+        request.resource.data.finances.diff(resource.data.get('finances',{})).affectedKeys().hasOnly([uid]) &&
+        entry.keys().hasOnly(['userId','userName','status','contributed','createdAt']) &&
+        entry.get('userId',uid) == uid && entry.status == 'joined' && entry.get('contributed',0) == 0 &&
+        !(uid in resource.data.get('finances',{}));
+    }
+    function delegatedSeasonAdmin(teamId) {
+      let team = get(/databases/$(database)/documents/teams/$(teamId)).data;
+      let hubId = team.get('organizationHubId',team.get('schoolId',''));
+      let hub = /databases/$(database)/documents/teams/$(hubId);
+      return hubId is string && hubId != '' && hubId != teamId && exists(hub) &&
+        get(hub).data.get('ownerUserId','') == team.ownerUserId &&
+        get(hub).data.get('schoolAdminIds',[]).hasAny([request.auth.uid]);
+    }
+
+    function currentSeasonId(teamId) {
+      return get(/databases/$(database)/documents/seasonWorkspaces/$(teamId)).data.currentSeasonId;
+    }
+
+    match /seasonWorkspaces/{teamId}/seasons/{seasonId} {
+      function openSeason() {
+        return currentSeasonId(teamId) == seasonId &&
+          get(/databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)).data.status == 'current';
+      }
+      function staff() {
+        return isSignedIn() && openSeason() && (isSuperAdmin() || isTeamOwner(teamId) || seasonDirectStaff(teamId, seasonId) || delegatedSeasonAdmin(teamId));
+      }
+      function participant() {
+        return isSignedIn() && openSeason() && (isSuperAdmin() || isTeamOwner(teamId) || seasonDirectMember(teamId, seasonId) || delegatedSeasonAdmin(teamId));
+      }
+      // Historical and upcoming views are served by the authorized preview API.
+      // Server-only mutations cover billing, signing, file ownership, and timed scheduling.
+      function ownSeasonWaiver(id) {
+        let p = /databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)/seasonMembers/$(id);
+        return exists(p) && isActiveMember(get(p).data) && (seasonMemberIdentity(get(p).data,id) ||
+          get(p).data.get('parentId','') == request.auth.uid || get(p).data.get('guardianIds',[]).hasAny([request.auth.uid]));
+      }
+      match /seasonEquipment/{id} {
+        allow write: if openSeason() && teamHasPro(teamId) && teamDuty(teamId,seasonId,'equipment');
+      }
+      match /seasonVolunteers/{id} {
+        allow write: if openSeason() && teamHasPro(teamId) && teamDuty(teamId,seasonId,'volunteers');
+      }
+      match /seasonFundraising/{id} {
+        // A campaign manager can maintain campaign details without changing where money goes.
+        allow update: if openSeason() && teamHasPro(teamId) && teamDuty(teamId,seasonId,'fundraising') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','goal','goalAmount','deadline','isShareable']);
+      }
+      match /seasonMembers/{id} {
+        match /seasonStaffEvaluation/{evaluationId} { allow read, write: if staff(); }
+        match /seasonMediaViews/{fileId} {
+          allow read, write: if participant() && id == request.auth.uid;
+        }
+        match /seasonSignatures/{signatureId} {
+          allow read: if staff() || (participant() && ownSeasonWaiver(id));
+        }
+        allow read: if participant();
+        allow update: if staff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name','jersey','division','phone','avatar','email','notes','skills','achievements'
+        ]);
+      }
+      match /seasonGroupChats/{chatId} {
+        function channelVisible(channel) {
+          return participant() && isTeamChatEnabled(teamId) &&
+            channel.get('isDeleted', false) != true &&
+            channel.get('memberIds', []).hasAny([request.auth.uid]);
+        }
+        allow read: if channelVisible(resource.data);
+        match /seasonMessages/{messageId} {
+          allow read: if channelVisible(get(/databases/$(database)/documents/seasonWorkspaces/$(teamId)/seasons/$(seasonId)/seasonGroupChats/$(chatId)).data);
+        }
+      }
+      match /seasonGames/{id} {
+        allow read: if participant();
+        allow write: if staff();
+      }
+      match /seasonEvents/{id} {
+        allow read: if participant();
+        match /seasonRegistrationEntries/{entryId} { allow read: if staff() && (isSuperAdmin() || teamHasPro(teamId)); }
+        match /seasonRegistrations/{entryId} { allow read: if staff(); }
+        match /seasonRegistration/{configId} { allow read: if staff() && (isSuperAdmin() || teamHasPro(teamId)); }
+      }
+      match /seasonRegistrationEntries/{entryId} { allow read: if staff(); }
+      match /seasonArchived_waivers/{receiptId} { allow read: if staff(); }
+      match /seasonAlerts/{id} { allow write: if staff(); }
+      match /seasonPaymentItems/{id} { allow read: if participant(); }
+      match /seasonPayments/{id} {
+        allow read: if staff() || (participant() && request.auth.token.get('email','') != '' &&
+          resource.data.get('payer_email','') == request.auth.token.get('email',''));
+      }
+      match /seasonFundraising/{fundId} {
+        allow update: if participant() && ownFundraisingSignup();
+        allow read: if staff() || (participant() && teamDuty(teamId,seasonId,'fundraising'));
+        allow write: if staff();
+        match /seasonDonations/{id} {
+          allow read: if staff() || (participant() && teamDuty(teamId,seasonId,'fundraising'));
+          allow write: if staff() && (isSuperAdmin() || isTeamOwner(teamId));
+        }
+      }
+      match /seasonVolunteers/{id} {
+        allow update: if participant() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['signups']) &&
+          request.resource.data.signups.diff(resource.data.get('signups',{})).affectedKeys().hasOnly([request.auth.uid]) &&
+          request.resource.data.signups[request.auth.uid].get('isConfirmed',false) == false;
+      }
+      match /seasonDocuments/{id} { allow read: if participant(); }
+      match /seasonFiles/{id} {
+        allow create: if staff() && !request.resource.data.keys().hasAny(['storagePath']) &&
+          (request.resource.data.get('category','') in ['Game Tape','Practice Session','Highlights'] ||
+            (teamHasPro(teamId) && request.resource.data.get('category','') == 'Link / URL' && request.resource.data.get('url','').matches('https?://.*')));
+        allow update: if staff() && (teamHasPro(teamId) || resource.data.get('category','') != 'Link / URL') && resource.data.get('category','') in ['Game Tape','Practice Session','Highlights','Link / URL'] &&
+          request.resource.data.get('category','') == resource.data.category && !resource.data.keys().hasAny(['storagePath']) &&
+          !request.resource.data.keys().hasAny(['storagePath']);
+        allow delete: if staff() && (teamHasPro(teamId) || resource.data.get('category','') != 'Link / URL') && resource.data.get('category','') in ['Game Tape','Practice Session','Highlights','Link / URL'] &&
+          !resource.data.keys().hasAny(['storagePath']);
+        allow read: if participant() && (isSuperAdmin() ||
+          (resource.data.get('category','') == 'Signed Certificate'
+            ? staff() || ownSeasonWaiver(resource.data.get('memberId',''))
+            : teamHasPro(teamId) || resource.data.get('category','') in ['Game Tape','Practice Session','Highlights']));
+      }
+      match /{kind}/{id} {
+        allow read: if kind in ['seasonVolunteers','seasonEquipment','seasonDrills','seasonPractice_templates','seasonPlaybook'] && participant();
+        allow write: if kind in ['seasonVolunteers','seasonEquipment','seasonDrills','seasonPractice_templates','seasonPlaybook'] && staff();
+      }
+    }
+
     function isTeamMember(teamId) {
       let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
       let directMemberPath =
         /databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid);
-      return isSignedIn() && (
+      return isSignedIn() && (!originalSeasonCurrent(teamId) ? seasonDirectMember(teamId,currentSeasonId(teamId)) : (
         (
           exists(directMemberPath) &&
           isActiveMember(get(directMemberPath).data)
         ) ||
         (exists(userPath) && hasAuthorizedLinkedPlayerMembership(teamId, get(userPath).data))
-      );
+      ));
     }
 
     function isTeamChatEnabled(teamId) {
@@ -142,9 +312,9 @@ service cloud.firestore {
         /databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid);
       return isTeamOwner(teamId) ||
         (
-          isSignedIn() && exists(directMemberPath) &&
+          isSignedIn() && (!originalSeasonCurrent(teamId) ? seasonDirectStaff(teamId,currentSeasonId(teamId)) : (exists(directMemberPath) &&
           isActiveMember(directTeamMemberData(teamId)) &&
-          hasStaffAuthority(directTeamMemberData(teamId))
+          hasStaffAuthority(directTeamMemberData(teamId))))
         );
     }
 
@@ -211,6 +381,20 @@ service cloud.firestore {
       return exists(leaguePath) && isLeagueOrganizerData(get(leaguePath).data);
     }
 
+    function teamHasPro(teamId) {
+      return get(/databases/$(database)/documents/teams/$(teamId)).data.get('isPro', false) == true;
+    }
+
+    function leagueHasPro(leagueId) {
+      let league = get(/databases/$(database)/documents/leagues/$(leagueId)).data;
+      let tenantId = league.get('tenantId', '');
+      let ownerId = league.get('billingOwnerUserId', league.creatorId);
+      let profile = get(/databases/$(database)/documents/users/$(ownerId)).data;
+      return tenantId != '' && !tenantId.matches('profile:.*')
+        ? teamHasPro(tenantId)
+        : (profile.get('plan_type', 'free') in ['team', 'elite', 'elite_teams', 'league', 'elite_league', 'school'] && profile.get('subscription_status', '') in ['active', 'trialing']);
+    }
+
     // Subscription state is server-managed. Every browser-created team starts
     // free; a trusted server flow activates Pro only after a paid upgrade.
     function requestsPaidTeam() {
@@ -230,21 +414,39 @@ service cloud.firestore {
     }
 
     // ─── Users ──────────────────────────────────────────────────────────────
+    match /userSafety/{userId}/blocks/{blockedId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow write: if false;
+    }
+    match /moderationReports/{reportId} {
+      allow read, write: if false;
+    }
+
+
+    match /welcomeDrafts/{owner}/teams/{teamId} {
+      allow get: if isSignedIn() && request.auth.uid == owner && (isSuperAdmin() || isTeamStaff(teamId));
+      allow create, update: if isSignedIn() && request.auth.uid == owner && (isSuperAdmin() || isTeamStaff(teamId))
+        && request.resource.data.keys().hasOnly(['subject','headline','message','tokens','reply','style','additional','dates','deadline','addresses','group','guardianMember']);
+    }
+
     match /users/{userId} {
       allow read: if isSuperAdmin() || (isSignedIn() && isOwner(userId));
       // Profile fields are user-editable; authorization, billing, and organization
       // authority remain server-owned and are never accepted from the browser.
       allow create: if isSuperAdmin() || (isAuthenticated() && isOwner(userId) &&
         request.resource.data.role in ['parent', 'adult_player', 'youth_player', 'coach', 'admin', 'league_creator'] &&
-        !request.resource.data.keys().hasAny(['plan_type', 'team_limit', 'extra_teams', 'subscription_status', 'stripe_customer_id', 'stripe_subscription_id', 'isPrimaryClubAuthority', 'isStaff', 'isBetaTester', 'activePlanId', 'proTeamLimit', 'planSource', 'linkedPlayerId', 'parentId', 'guardianIds'])
+        !request.resource.data.keys().hasAny(['native_subscription', 'native_subscription_synced_at', 'stripe_seat_grant', 'billing_provider', 'plan_type', 'team_limit', 'extra_teams', 'subscription_status', 'subscriptionStatus', 'stripe_subscription_status', 'stripe_customer_id', 'stripe_subscription_id', 'stripeSubscriptionId', 'isPrimaryClubAuthority', 'isStaff', 'isBetaTester', 'activePlanId', 'proTeamLimit', 'planSource', 'linkedPlayerId', 'parentId', 'guardianIds', 'pendingCheckout', 'subscriptionMutation', 'deletionStatus', 'deletionRequestedAt', 'deletionPurgeAt', 'accountStatus'])
       );
       allow update: if isSuperAdmin() || (isSignedIn() && isOwner(userId) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'name', 'fullName', 'email', 'phone', 'avatar', 'avatarUrl',
           'notificationsEnabled', 'upcomingEventNotificationsEnabled',
+          'homeScreenLayout', 'homeLayoutInvitationDismissed',
           'seenAlertIds', 'clubName', 'clubDescription',
           'schoolName', 'institutionTitle'
-        ])
+        ]) &&
+        (!request.resource.data.keys().hasAny(['homeScreenLayout']) || request.resource.data.homeScreenLayout in ['classic', 'modern']) &&
+        (!request.resource.data.keys().hasAny(['homeLayoutInvitationDismissed']) || request.resource.data.homeLayoutInvitationDismissed is bool)
       );
       allow delete: if false;
 
@@ -272,6 +474,7 @@ service cloud.firestore {
           (isSuperAdmin() || (isSignedIn() && isOwner(userId)));
         allow write: if subCollection != 'tokens' &&
           subCollection != 'teamMemberships' &&
+          subCollection != 'nativeReview' &&
           (isSuperAdmin() || (isSignedIn() && isOwner(userId)));
       }
     }
@@ -281,7 +484,8 @@ service cloud.firestore {
       allow read: if isSuperAdmin() || (isSignedIn() && (
         resource == null ||
         isTeamOwner(teamId) ||
-        isTeamMember(teamId)
+        isTeamMember(teamId) || (!originalSeasonCurrent(teamId) &&
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)/teamMemberships/$(teamId)) || delegatedSeasonAdmin(teamId)))
       ));
       // Creation is server-mediated so subscription capacity and organization
       // delegation are evaluated atomically.
@@ -293,7 +497,7 @@ service cloud.firestore {
         (
           isTeamOwner(teamId) ||
           (
-            isTeamStaff(teamId) &&
+            (originalSeasonCurrent(teamId) ? isTeamStaff(teamId) : seasonDirectStaff(teamId,currentSeasonId(teamId))) &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'name', 'teamName', 'description', 'sport', 'teamLogoUrl',
               'heroImageUrl', 'parentChatEnabled', 'parentCommentsEnabled',
@@ -303,6 +507,8 @@ service cloud.firestore {
             ])
           )
         ) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['code','teamCode','inviteCode','lastCodeEditedAt']) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['homeCover']) &&
         request.resource.data.ownerUserId == resource.data.ownerUserId &&
         request.resource.data.get('isPro', false) == resource.data.get('isPro', false) &&
         request.resource.data.get('planId', 'free') == resource.data.get('planId', 'free') &&
@@ -313,20 +519,20 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() || (isSignedIn() && resource != null && isTeamOwner(teamId));
 
       match /members/{memberId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (
           resource == null ||
           resource.data.ownerUserId == request.auth.uid ||
           isTeamOwner(teamId) ||
           isTeamMember(teamId)
-        ));
+        )));
         // Staff can maintain ordinary roster records but cannot grant staff
         // authority or alter the primary owner's membership. Those authority
         // changes remain owner-only.
-        allow create: if isSuperAdmin() || (isSignedIn() && (
+        allow create: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (
           isTeamOwner(teamId) ||
           (isTeamStaff(teamId) && !hasStaffAuthority(request.resource.data))
-        ));
-        allow update: if isSuperAdmin() || (isSignedIn() && (
+        )));
+        allow update: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (
           isTeamOwner(teamId) ||
           (
             isTeamStaff(teamId) &&
@@ -342,18 +548,18 @@ service cloud.firestore {
               'removalReason', 'removedAt', 'division'
             ])
           )
-        ));
-        allow delete: if isSuperAdmin() || (isSignedIn() && (
+        )));
+        allow delete: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (
           isTeamOwner(teamId) ||
           (
             isTeamStaff(teamId) &&
             memberId != get(/databases/$(database)/documents/teams/$(teamId)).data.ownerUserId &&
             !hasStaffAuthority(resource.data)
           )
-        ));
+        )));
 
         match /signatures/{sigId} {
-          allow read: if isSuperAdmin() || canReadMemberWaiver(teamId, memberId);
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || canReadMemberWaiver(teamId, memberId));
           // Signature receipts are created by the validated server ceremony.
           // Clients may never forge, edit, or delete them, including for self.
           allow write: if false;
@@ -363,8 +569,8 @@ service cloud.firestore {
         // The explicit match /members/{memberId} block takes priority over the outer team
         // catch-all, so any member sub-subcollections need their own catch-all here.
         match /{subCollection}/{docId} {
-          allow read: if subCollection != 'signatures' && (isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId))));
-          allow write: if subCollection != 'signatures' && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
+          allow read: if originalSeasonCurrent(teamId) && (subCollection != 'signatures' && (isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)))));
+          allow write: if originalSeasonCurrent(teamId) && (subCollection != 'signatures' && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))));
         }
       }
 
@@ -375,24 +581,24 @@ service cloud.firestore {
             request.resource.data.get('isTournament', false) != true && request.resource.data.get('eventType', '') != 'tournament'
           );
         }
-        allow read: if isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId))));
         // Timed calendar events are server-mediated so schedule reservations and
         // the event document are committed under the same scheduling lock.
-        allow create: if request.resource.data.get('isTournament', false) != true && request.resource.data.get('eventType', '') != 'tournament' && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) && (
+        allow create: if originalSeasonCurrent(teamId) && (!request.resource.data.keys().hasAny(['competition']) && request.resource.data.get('isTournament', false) != true && request.resource.data.get('eventType', '') != 'tournament' && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) && (
           get(/databases/$(database)/documents/teams/$(teamId)).data.get('isDemo', false) == true ||
           (
             request.resource.data.get('startTime', '') == '' &&
             request.resource.data.get('time', '') == ''
           )
-        )));
-        allow delete: if resource.data.get('isTournament', false) != true && resource.data.get('eventType', '') != 'tournament' && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) &&
+        ))));
+        allow delete: if originalSeasonCurrent(teamId) && (!resource.data.keys().hasAny(['competition']) && resource.data.get('isTournament', false) != true && resource.data.get('eventType', '') != 'tournament' && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) &&
           resource.data.get('startTime', '') == '' &&
           resource.data.get('time', '') == '' &&
           resource.data.get('sourceType', '') == ''
-        ));
+        )));
         // Published tournament brackets, progression, scores, and assignments
         // are written only by authenticated server actions.
-        allow update: if tournamentLifecycleUnchanged() && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) &&
+        allow update: if originalSeasonCurrent(teamId) && (!resource.data.keys().hasAny(['competition']) && !request.resource.data.keys().hasAny(['competition']) && tournamentLifecycleUnchanged() && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) &&
           resource.data.get('sourceType', '') == '' &&
           (
             (
@@ -430,34 +636,34 @@ service cloud.firestore {
             request.resource.data.get('advancePerPool', 0) == resource.data.get('advancePerPool', 0) &&
             request.resource.data.get('dailyWindows', []) == resource.data.get('dailyWindows', [])
           ))
-        ));
+        )));
 
         // Registration forms and responses contain applicant contact details,
         // so only the squad owner and staff may access them from the client.
         match /registration/{configId} {
-          allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) && teamHasPro(teamId)));
           allow write: if false;
         }
 
         match /registrationEntries/{entryId} {
-          allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) && teamHasPro(teamId)));
           allow write: if false;
         }
 
         match /archived_waivers/{waiverId} {
-          allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId) && teamHasPro(teamId)));
           allow write: if false;
         }
 
         // Public event submissions are created by the Admin SDK. The client may
         // display them to staff but may not forge or modify attendee responses.
         match /registrations/{registrationId} {
-          allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
           allow write: if false;
         }
 
         match /brackets/{bracketId} {
-          allow read: if isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)));
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId))));
           allow write: if false;
         }
       }
@@ -466,41 +672,51 @@ service cloud.firestore {
         // Injury and safety reports contain private health information. They
         // are intentionally staff-only, unlike ordinary team activity data.
         // A report's original facts are immutable after it is recorded.
-        allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
 allow create, update: if false; // Authenticated incident service only.
         allow delete: if false;
       }
 
       match /games/{gameId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)));
-        allow write: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId))));
+        allow write: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
       }
 
+      match /equipment/{id} {
+        allow write: if originalSeasonCurrent(teamId) && teamHasPro(teamId) && teamDuty(teamId,'original','equipment');
+      }
+      match /volunteers/{id} {
+        allow write: if originalSeasonCurrent(teamId) && teamHasPro(teamId) && teamDuty(teamId,'original','volunteers');
+      }
+      match /fundraising/{id} {
+        // A campaign manager can maintain campaign details without changing where money goes.
+        allow update: if originalSeasonCurrent(teamId) && teamHasPro(teamId) && teamDuty(teamId,'original','fundraising') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','goal','goalAmount','deadline','isShareable']);
+      }
+      match /householdPayments/{id} {
+        allow read: if originalSeasonCurrent(teamId) && (isTeamStaff(teamId) || teamDuty(teamId,'original','payments'));
+        allow write: if false;
+      }
       match /fundraising/{fundId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)));
-        allow create, delete: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
-        allow update: if isSuperAdmin() || (isSignedIn() && (
-          isTeamStaff(teamId) ||
-          (
-            isTeamMember(teamId) &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['finances']) &&
-            request.resource.data.finances.diff(resource.data.get('finances', {}))
-              .affectedKeys().hasOnly([request.auth.uid])
-          )
-        ));
+        allow update: if originalSeasonCurrent(teamId) && isSignedIn() && isTeamMember(teamId) && ownFundraisingSignup();
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamStaff(teamId) || teamDuty(teamId,'original','fundraising'))));
+        allow write: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
 
         match /donations/{donationId} {
-          allow read: if isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)));
+          allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamStaff(teamId) || teamDuty(teamId,'original','fundraising'))));
           // Public donation intents are validated and created by the server.
           // Only the primary squad owner may manually verify or correct them.
-          allow create, update, delete: if isSuperAdmin() || (
+          allow create, update, delete: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (
             isSignedIn() && isTeamOwner(teamId)
-          );
+          ));
         }
       }
 
       match /alerts/{alertId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (
+        // The browser may fetch an individual alert only when its audience and
+        // target match. Collection history is resolved by the authenticated
+        // server route because Firestore rules are not row-level query filters.
+        allow get: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (
           isTeamOwner(teamId) ||
           (
             isTeamMember(teamId) &&
@@ -519,21 +735,22 @@ allow create, update: if false; // Authenticated incident service only.
               )
             )
           )
-        ));
-        allow create, update, delete: if isSuperAdmin() ||
-          (isSignedIn() && isTeamStaff(teamId));
+        )));
+        allow list: if originalSeasonCurrent(teamId) && (isSuperAdmin());
+        allow create, update, delete: if originalSeasonCurrent(teamId) && (isSuperAdmin() ||
+          (isSignedIn() && isTeamStaff(teamId)));
       }
 
       // ─── Online Payment Items (coaches create payable line items) ──────────
       match /paymentItems/{itemId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId))));
         allow write: if false;
       }
 
       // ─── Payments (online + offline payment records) ────────────────────────
       // Server-side (webhook, Admin SDK) writes bypass these rules.
       match /payments/{paymentId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (
           isTeamOwner(teamId) ||
           isTeamStaff(teamId) ||
           (
@@ -541,7 +758,7 @@ allow create, update: if false; // Authenticated incident service only.
             request.auth.token.get('email', '') != '' &&
             resource.data.get('payer_email', '') == request.auth.token.get('email', '')
           )
-        ));
+        )));
         allow write: if false;
       }
 
@@ -549,27 +766,23 @@ allow create, update: if false; // Authenticated incident service only.
       // Members may send messages only under their own identity. Channel
       // membership and moderation remain owner-controlled.
       match /groupChats/{chatId} {
-        allow read: if isSuperAdmin() || (isTeamChatEnabled(teamId) &&
-          resource.data.get('isDeleted', false) != true && isSignedIn() && (
-          isTeamOwner(teamId) ||
-          hasActiveChatAudience(resource.data, teamId)
-        ));
-        // Channel lifecycle is validated by the authenticated server route.
+        allow read: if originalSeasonCurrent(teamId) && (isSignedIn() && isTeamChatEnabled(teamId) &&
+          resource.data.get('isDeleted', false) != true &&
+          resource.data.get('memberIds', []).hasAny([request.auth.uid]) &&
+          (isTeamOwner(teamId) || isSuperAdmin() || hasActiveChatAudience(resource.data, teamId)));
         allow create, update, delete: if false;
 
         match /messages/{messageId} {
-          allow read: if isSuperAdmin() || (isOpenTeamChat(teamId, chatId) && isSignedIn() && (
-            isTeamOwner(teamId) ||
-            hasActiveChatAudience(
-              get(/databases/$(database)/documents/teams/$(teamId)/groupChats/$(chatId)).data,
-              teamId
-            )
-          ));
+          allow read: if originalSeasonCurrent(teamId) && (isSignedIn() && isOpenTeamChat(teamId, chatId) &&
+            get(/databases/$(database)/documents/teams/$(teamId)/groupChats/$(chatId)).data
+              .get('memberIds', []).hasAny([request.auth.uid]) &&
+            (isTeamOwner(teamId) || isSuperAdmin() || hasActiveChatAudience(
+              get(/databases/$(database)/documents/teams/$(teamId)/groupChats/$(chatId)).data, teamId)));
           // New messages are validated by the authenticated server route so
           // removed members and cross-team recipients are checked authoritatively.
           allow create: if false;
           allow update: if false;
-          allow delete: if isSuperAdmin() || (isOpenTeamChat(teamId, chatId) && isSignedIn() && (
+          allow delete: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isOpenTeamChat(teamId, chatId) && isSignedIn() && (
             isTeamOwner(teamId) ||
             (
               isTeamMember(teamId) &&
@@ -577,7 +790,7 @@ allow create, update: if false; // Authenticated incident service only.
                 .data.get('memberIds', []).hasAny([request.auth.uid]) &&
               resource.data.authorId == request.auth.uid
             )
-          ));
+          )));
         }
       }
 
@@ -585,78 +798,78 @@ allow create, update: if false; // Authenticated incident service only.
       // Only active staff may attest for a team. Guardian/participant signatures
       // are created by the validated waiver signing API under the member path.
       match /coachWaiverSignatures/{waiverDocId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && (isTeamStaff(teamId) || resource.data.get('signedBy', '') == request.auth.uid));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && (isTeamStaff(teamId) || resource.data.get('signedBy', '') == request.auth.uid)));
         allow write: if false;
       }
 
       // Compatibility path for tournament responses created before entries
       // moved beneath their event. Keep applicant data staff-only.
       match /registrationEntries/{entryId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
         allow write: if false;
       }
 
       match /archived_waivers/{waiverId} {
-        allow read: if isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId));
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId)));
         allow write: if false;
       }
 
       match /files/{fileId} {
-        allow read: if isSuperAdmin() || (
+        allow read: if originalSeasonCurrent(teamId) && (isSuperAdmin() || (
           resource.data.get('category', '') == 'Signed Certificate'
             ? canReadMemberWaiver(teamId, resource.data.get('memberId', ''))
-            : (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)))
-        );
-        // Library service owns object-backed mutations; preserve Film/link and
-        // legacy document reads without migrating those unrelated records.
-        allow create: if (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))) &&
+            : (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)) && (teamHasPro(teamId) || resource.data.get('category', '') in ['Game Tape', 'Practice Session', 'Highlights']))
+        ));
+        // Library service owns object-backed mutations. Film stays independent;
+        // paid Library keeps legacy links and documents without migrating them.
+        allow create: if originalSeasonCurrent(teamId) && ((isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))) &&
           !request.resource.data.keys().hasAny(['storagePath']) &&
           (request.resource.data.get('category', '') in ['Game Tape', 'Practice Session', 'Highlights'] ||
-            (request.resource.data.get('category', '') == 'Link / URL' && request.resource.data.get('url', '').matches('https?://.*')));
-        allow update: if (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))) &&
-          !resource.data.keys().hasAny(['storagePath']) && !request.resource.data.keys().hasAny(['storagePath']);
-        allow delete: if (isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))) && !resource.data.keys().hasAny(['storagePath']);
+            (teamHasPro(teamId) && request.resource.data.get('category', '') == 'Link / URL' && request.resource.data.get('url', '').matches('https?://.*'))));
+        allow update: if originalSeasonCurrent(teamId) && ((isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))) &&
+          (teamHasPro(teamId) || resource.data.get('category', '') in ['Game Tape', 'Practice Session', 'Highlights']) && !resource.data.keys().hasAny(['storagePath']) && !request.resource.data.keys().hasAny(['storagePath']));
+        allow delete: if originalSeasonCurrent(teamId) && ((isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))) && (teamHasPro(teamId) || resource.data.get('category', '') in ['Game Tape', 'Practice Session', 'Highlights']) && !resource.data.keys().hasAny(['storagePath']));
       }
 
       match /{subCollection}/{docId} {
         // Do not let this compatibility fallback broaden any explicitly
         // authorized subcollection above. Firestore ORs overlapping matches.
-        allow read: if !(subCollection in [
+        allow read: if originalSeasonCurrent(teamId) && (!(subCollection in [
           'files', 'feedPosts', 'feedOperations', 'feedAudit',
           'members', 'events', 'incidents', 'games', 'fundraising',
-          'paymentItems', 'payments', 'alerts', 'groupChats',
+          'householdPayments', 'paymentItems', 'payments', 'alerts', 'groupChats',
           'coachWaiverSignatures', 'registrationEntries', 'archived_waivers'
         ]) && (
           isSuperAdmin() ||
           (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)))
-        );
-        allow write: if !(subCollection in [
+        ));
+        allow write: if originalSeasonCurrent(teamId) && (!(subCollection in [
           'files', 'feedPosts', 'feedOperations', 'feedAudit',
           'members', 'events', 'incidents', 'games', 'fundraising',
-          'paymentItems', 'payments', 'alerts', 'groupChats',
+          'householdPayments', 'paymentItems', 'payments', 'alerts', 'groupChats',
           'coachWaiverSignatures', 'registrationEntries', 'archived_waivers'
         ]) && (
           isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))
-        );
+        ));
 
         match /{subSubCollection}/{subDocId} {
-          allow read: if !(subCollection in [
+          allow read: if originalSeasonCurrent(teamId) && (!(subCollection in [
             'files', 'feedPosts', 'feedOperations', 'feedAudit',
             'members', 'events', 'incidents', 'games', 'fundraising',
-            'paymentItems', 'payments', 'alerts', 'groupChats',
+            'householdPayments', 'paymentItems', 'payments', 'alerts', 'groupChats',
             'coachWaiverSignatures'
           ]) && (
             isSuperAdmin() ||
             (isSignedIn() && (isTeamOwner(teamId) || isTeamMember(teamId)))
-          );
-          allow write: if !(subCollection in [
+          ));
+          allow write: if originalSeasonCurrent(teamId) && (!(subCollection in [
             'files', 'feedPosts', 'feedOperations', 'feedAudit',
             'members', 'events', 'incidents', 'games', 'fundraising',
-            'paymentItems', 'payments', 'alerts', 'groupChats',
+            'householdPayments', 'paymentItems', 'payments', 'alerts', 'groupChats',
             'coachWaiverSignatures'
           ]) && (
             isSuperAdmin() || (isSignedIn() && isTeamStaff(teamId))
-          );
+          ));
         }
       }
     }
@@ -733,6 +946,10 @@ allow create, update: if false; // Authenticated incident service only.
         }
       }
 
+      match /stats/{statId} {
+        allow write: if isSuperAdmin() || (isSignedIn() && isTeamCoachOfPlayer(playerId));
+      }
+
       match /{subCollection}/{docId} {
         // Do not expose arbitrary future player subcollections when a public
         // recruiting profile is enabled. The public API whitelists its payload.
@@ -745,7 +962,7 @@ allow create, update: if false; // Authenticated incident service only.
         // ── CREATE / UPDATE ──────────────────────────────────────────────────
         // request.resource.data is available for create and update.
         // Coaches include updatedByTeamId in written data; rule verifies ownership.
-        allow create, update: if subCollection != 'videos' && (isSuperAdmin() || (isSignedIn() && (
+        allow create, update: if !(subCollection in ['videos', 'stats']) && (isSuperAdmin() || (isSignedIn() && (
           get(/databases/$(database)/documents/players/$(playerId)).data.get('userId', '') == request.auth.uid ||
           get(/databases/$(database)/documents/players/$(playerId)).data.get('parentId', '') == request.auth.uid ||
           isTeamCoachOfPlayer(playerId) ||
@@ -756,7 +973,7 @@ allow create, update: if false; // Authenticated incident service only.
         // request.resource is NULL for deletes — use resource.data (the existing doc).
         // If updatedByTeamId was set when the doc was last written, use it.
         // Otherwise fall back to player-self or coach checks.
-        allow delete: if subCollection != 'videos' && (isSuperAdmin() || (isSignedIn() && (
+        allow delete: if !(subCollection in ['videos', 'stats']) && (isSuperAdmin() || (isSignedIn() && (
           get(/databases/$(database)/documents/players/$(playerId)).data.get('userId', '') == request.auth.uid ||
           get(/databases/$(database)/documents/players/$(playerId)).data.get('parentId', '') == request.auth.uid ||
           isTeamCoachOfPlayer(playerId) ||
@@ -800,22 +1017,22 @@ allow create, update: if false; // Authenticated incident service only.
       allow delete: if false;
 
       match /private/{privateId} {
-        allow read: if isSuperAdmin() || isLeagueOrganizer(leagueId);
+        allow read: if isSuperAdmin() || (isLeagueOrganizer(leagueId) && leagueHasPro(leagueId));
         allow write: if false;
       }
 
       match /registrationEntries/{entryId} {
-        allow read: if isSuperAdmin() || isLeagueOrganizer(leagueId);
+        allow read: if isSuperAdmin() || (isLeagueOrganizer(leagueId) && leagueHasPro(leagueId));
         allow write: if false;
       }
 
       match /archived_waivers/{waiverId} {
-        allow read: if isSuperAdmin() || isLeagueOrganizer(leagueId);
+        allow read: if isSuperAdmin() || (isLeagueOrganizer(leagueId) && leagueHasPro(leagueId));
         allow write: if false;
       }
 
       match /registration/{configId} {
-        allow read: if isSuperAdmin() || isLeagueOrganizer(leagueId);
+        allow read: if isSuperAdmin() || (isLeagueOrganizer(leagueId) && leagueHasPro(leagueId));
         allow write: if false;
       }
 
@@ -1100,7 +1317,7 @@ allow create, update: if false; // Authenticated incident service only.
         resource.data.userId == request.auth.uid ||
         resource.data.parentId == request.auth.uid ||
         resource.data.ownerUserId == request.auth.uid ||
-        (resource.data.schoolId != null && (isTeamMember(resource.data.schoolId) || isTeamOwner(resource.data.schoolId)))
+        (resource.data.schoolId != null && originalSeasonCurrent(resource.data.get('teamId',resource.data.schoolId)) && (isTeamMember(resource.data.schoolId) || isTeamOwner(resource.data.schoolId)))
       ));
     }
 
@@ -1108,7 +1325,7 @@ allow create, update: if false; // Authenticated incident service only.
       allow read: if isSuperAdmin() || (isSignedIn() && (
         resource.data.ownerUserId == request.auth.uid ||
         (
-          resource.data.teamId != null &&
+          resource.data.teamId != null && originalSeasonCurrent(resource.data.teamId) &&
           (isTeamMember(resource.data.teamId) || isTeamOwner(resource.data.teamId))
         )
       ));
@@ -1117,8 +1334,7 @@ allow create, update: if false; // Authenticated incident service only.
     match /{path=**}/signatures/{sigId} {
       allow read: if isSuperAdmin() || (isSignedIn() && (
         resource.data.userId == request.auth.uid ||
-        resource.data.ownerUserId == request.auth.uid ||
-        (resource.data.teamId != null && (isTeamOwner(resource.data.teamId) || isTeamMember(resource.data.teamId)))
+        resource.data.ownerUserId == request.auth.uid
       ));
     }
 

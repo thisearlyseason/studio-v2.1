@@ -1,5 +1,7 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Card } from '@/components/ui/card';
@@ -12,6 +14,7 @@ import {
   UserCheck, Calendar, MapPin, Clock, 
   Trophy, Shield, Loader2, LogIn, RefreshCw
 } from 'lucide-react';
+import { downloadFile } from '@/lib/competition/export';
 import { cn } from '@/lib/utils';
 import { PortalStatus } from '@/components/public/PortalStatus';
 
@@ -49,6 +52,7 @@ interface EventData {
 }
 
 export default function RefereePortalPage({ params: rawParams }: { params: Promise<{ teamId: string; eventId: string }> }) {
+  const clockMode = useClockFormat();
   const params = React.use(rawParams);
   const { user: firebaseUser, isAuthResolved } = useUser();
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -117,7 +121,7 @@ export default function RefereePortalPage({ params: rawParams }: { params: Promi
   return (
     <div className="min-h-screen bg-[#f5f5f3]">
       {/* ── Header ── */}
-      <div className="bg-gradient-to-br from-blue-700 to-blue-900 text-white px-8 py-12 relative overflow-hidden">
+      <div className="bg-linear-to-br from-blue-700 to-blue-900 text-white px-8 py-12 relative overflow-hidden">
         <div className="absolute inset-0 opacity-5 pointer-events-none">
           <div className="absolute top-4 right-8"><Shield className="h-64 w-64" /></div>
         </div>
@@ -217,6 +221,15 @@ export default function RefereePortalPage({ params: rawParams }: { params: Promi
               </Badge>
             </Card>
 
+            <div className="flex flex-wrap gap-3">
+              <Button onClick={() => {
+                const cell=(value: unknown) => '"'+String(value ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g,'""')+'"';
+                const rows=[['Date','Time','Venue / Field','Home','Away','Round','Referee'],...myGames.map(g=>[g.date,g.time,g.location,g.team1,g.team2,g.round,activeRef.name])];
+                downloadFile('my-referee-assignments.csv', rows.map(r=>r.map(cell).join(',')).join('\r\n'), 'text/csv');
+              }}>Download my assignments</Button>
+              <Button variant="outline" onClick={() => window.print()}>Print / Save as PDF</Button>
+              <Button variant="outline" onClick={retry}>Refresh assignments</Button>
+            </div>
             {/* ── No Assignments ── */}
             {myGames.length === 0 && (
               <Card className="rounded-[2.5rem] p-12 border-none shadow-xl bg-white text-center space-y-4">
@@ -252,7 +265,7 @@ export default function RefereePortalPage({ params: rawParams }: { params: Promi
                 <div className="space-y-3">
                   {games.sort((a, b) => (a.time || '').localeCompare(b.time || '')).map(game => (
                     <Card key={game.id} className={cn(
-                      "rounded-[2rem] p-6 border-none shadow-lg bg-white space-y-4 hover:shadow-xl transition-all",
+                      "rounded-4xl p-6 border-none shadow-lg bg-white space-y-4 hover:shadow-xl transition-all",
                       game.isCompleted && "opacity-60"
                     )}>
                       {/* Teams */}
@@ -281,7 +294,7 @@ export default function RefereePortalPage({ params: rawParams }: { params: Promi
                         {game.time && (
                           <div className="flex items-center gap-2 bg-muted/40 rounded-xl px-4 py-3">
                             <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
-                            <span className="font-black text-sm uppercase tracking-tight">{game.time}</span>
+                            <span className="font-black text-sm uppercase tracking-tight">{formatActivityTime(game.time, clockMode)}</span>
                           </div>
                         )}
                         {game.location && (

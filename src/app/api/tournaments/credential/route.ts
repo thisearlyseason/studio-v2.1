@@ -1,3 +1,4 @@
+import { seasonDataScope, seasonChild, checkSeasonWrite } from '@/lib/server-season-access';
 import { FieldValue } from 'firebase-admin/firestore';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken } from '@/lib/api-auth';
@@ -15,7 +16,7 @@ export async function POST(request: NextRequest) {
     const auth = await verifyFirebaseToken(request);
     if (auth instanceof NextResponse) return auth;
     const body = await readJsonBodyWithLimit<Record<string, unknown>>(request, 8 * 1024);
-    const allowedFields = new Set(['requestId', 'teamId', 'eventId', 'scoringCode', 'expectedLifecycleVersion', 'expectedCredentialVersion']);
+    const allowedFields = new Set(['requestId', 'teamId', 'eventId', 'scoringCode', 'expectedLifecycleVersion', 'expectedCredentialVersion', 'revoke']);
     if (Object.keys(body).some(key => !allowedFields.has(key))) return fail('Unsupported Tournament credential field.', 400);
     if (!id(body.teamId) || !id(body.eventId)) return fail('Invalid Tournament credential target.', 400);
     const code = typeof body.scoringCode === 'string' ? body.scoringCode.trim() : '';
@@ -25,16 +26,16 @@ export async function POST(request: NextRequest) {
     if (!Number.isInteger(expectedLifecycleVersion) || expectedLifecycleVersion < 0 || !Number.isInteger(expectedCredentialVersion) || expectedCredentialVersion < 0) {
       return fail('Valid Tournament lifecycle and credential versions are required.', 400);
     }
-    const identity = canonicalCompetitionRequest({ requestId: String(body.requestId || ''), tenantId: body.teamId, kind: 'tournament-credential', payload: body });
+    const scope = await seasonDataScope(body.teamId, request.headers);
+    const identity = canonicalCompetitionRequest({ requestId: String(body.requestId || ''), tenantId: body.teamId, kind: 'tournament-credential', payload: scope.seasonId === "original" ? body : {...body, seasonId: scope.seasonId} });
     const hash = hashTournamentScorekeeperCode(body.teamId, body.eventId, code);
-    const teamRef = adminDb.collection('teams').doc(body.teamId);
-    const eventRef = teamRef.collection('events').doc(body.eventId);
-    const credentialRef = eventRef.collection('private').doc('scoring');
+    const eventRef = scope.collection('events').doc(body.eventId);
+    const credentialRef = seasonChild(eventRef, 'private').doc('scoring');
     const result = await runCompetitionOperation({
       db: adminDb,
       actorUid: auth.uid,
       identity,
-      authorizeTransaction: transaction => resolveCompetitionAuthority({ transaction, actorUid: auth.uid, actorRole: auth.role, teamId: body.teamId as string, domain: 'tournament' }).then(() => undefined),
+      authorizeTransaction: async transaction => { await checkSeasonWrite(transaction, scope); await resolveCompetitionAuthority({ transaction, actorUid: auth.uid, actorRole: auth.role, teamId: body.teamId as string, domain: 'tournament' }); },
     }, async ({ transaction }) => {
       const [event, credential] = await Promise.all([transaction.get(eventRef), transaction.get(credentialRef)]);
       const eventData = event.data() || {};
@@ -45,9 +46,9 @@ export async function POST(request: NextRequest) {
       if (lifecycleVersion !== expectedLifecycleVersion) throw Object.assign(new Error('Tournament changed. Reload before saving the scorekeeper code.'), { status: 409 });
       if (eventCredentialVersion !== privateCredentialVersion || privateCredentialVersion !== expectedCredentialVersion) throw Object.assign(new Error('Scorekeeper credential changed. Reload before saving.'), { status: 409 });
       const credentialVersion = privateCredentialVersion + 1;
-      transaction.set(credentialRef, { teamId: body.teamId, eventId: body.eventId, scorekeeperCodeHash: hash, credentialVersion, updatedAt: new Date().toISOString(), updatedBy: auth.uid });
-      transaction.update(eventRef, { credentialVersion, scorekeeperConfigured: true, scoringCode: FieldValue.delete(), scoringCodeHash: FieldValue.delete() });
-      return { success: true, scorekeeperConfigured: true, lifecycleVersion, credentialVersion };
+      transaction.set(credentialRef, { revoked: body.revoke === true, teamId: body.teamId, eventId: body.eventId, scorekeeperCodeHash: body.revoke === true ? '' : hash, credentialVersion, updatedAt: new Date().toISOString(), updatedBy: auth.uid });
+      transaction.update(eventRef, { credentialVersion, scorekeeperConfigured: body.revoke !== true, scoringCode: FieldValue.delete(), scoringCodeHash: FieldValue.delete() });
+      return { success: true, scorekeeperConfigured: body.revoke !== true, lifecycleVersion, credentialVersion };
     });
     return NextResponse.json(result, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {

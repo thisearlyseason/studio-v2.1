@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const source = readFileSync(new URL('../src/app/(dashboard)/roster/page.tsx', import.meta.url), 'utf8');
-const coachesCornerSource = readFileSync(new URL('../src/app/(dashboard)/coaches-corner/page.tsx', import.meta.url), 'utf8');
+const coachesCornerSource = readFileSync(new URL('../src/app/(dashboard)/coaches-corner/recruiting-profile-manager.tsx', import.meta.url), 'utf8');
 const fixtureSource = readFileSync(new URL('../scripts/qa/certification/fixture-catalog.mjs', import.meta.url), 'utf8');
 
 test('authorized player profile exposes film playback and self-keyed watch progress', () => {

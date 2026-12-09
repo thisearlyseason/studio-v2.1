@@ -75,12 +75,22 @@ export function renderNewsletterBlock(block: NewsletterBlock): string {
 
   const url = safeNewsletterUrl(block.url);
   if (!url || !block.label.trim()) return '';
+  if (block.id === 'pro-cta') {
+    const photo = 'https://www.thesquad.pro/images/email/coach-huddle.jpg';
+    return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:22px 0;border-radius:14px;overflow:hidden;">
+      <tr><td background="${photo}" bgcolor="#222b26" style="background-color:#222b26;background-image:url('${photo}');background-position:center 37%;background-size:cover;border-radius:14px;">
+        <a href="${escapeNewsletterHtml(url)}" style="display:block;padding:27px 18px;text-align:left;text-decoration:none;border-radius:14px;background-image:linear-gradient(90deg,rgba(14,19,17,.78),rgba(14,19,17,.08));">
+          <span style="display:inline-block;background-color:#ffffff;color:#171719;border-radius:999px;padding:10px 16px;font:700 14px/20px Arial,Helvetica,sans-serif;">${escapeNewsletterHtml(block.label)} &rarr;</span>
+        </a>
+      </td></tr></table>`;
+  }
   return `<div style="margin:30px 0;text-align:center;"><a href="${escapeNewsletterHtml(url)}" style="display:inline-block;background:#c91f26;color:#ffffff;text-decoration:none;padding:15px 28px;border-radius:999px;font-size:14px;font-weight:800;letter-spacing:0.04em;">${escapeNewsletterHtml(block.label)}</a></div>`;
 }
 
 export function renderNewsletterHtml(
   draft: NewsletterDraft,
-  unsubscribeUrl = '{{{RESEND_UNSUBSCRIBE_URL}}}'
+  unsubscribeUrl = '{{{RESEND_UNSUBSCRIBE_URL}}}',
+  reason = 'You received this because you subscribed to The Squad newsletter. Gameday Sports, Drumheller, Alberta, Canada.'
 ): string {
   const preview = escapeNewsletterHtml(draft.previewText || 'Updates from The Squad');
   const content = draft.blocks.map(renderNewsletterBlock).join('');
@@ -96,7 +106,7 @@ export function renderNewsletterHtml(
         ${content}
       </td></tr>
       <tr><td style="padding:28px 38px;background:#111118;text-align:center;color:#b7b7bf;font-size:12px;line-height:1.6;">
-        You received this because you subscribed to The Squad newsletter.<br>
+        ${escapeNewsletterHtml(reason)}<br>
         <a href="${escapeNewsletterHtml(unsubscribeUrl)}" style="color:#ffffff;text-decoration:underline;">Unsubscribe</a> at any time.
       </td></tr>
     </table>

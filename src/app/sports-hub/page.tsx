@@ -25,48 +25,29 @@ const FEATURED_ARTICLE = {
   featuredImage: null,
 };
 
-const LATEST_ARTICLES = [
-  {
-    id: '2', title: 'The 5-Day Practice Plan Formula That Prepares Any Team for Game Day',
-    excerpt: 'Stop winging it. Build a structured weekly practice plan that covers physical prep, tactical work, and mental readiness.',
-    category: 'Coaching', author: { name: 'Coach Riley' }, readingTime: 6,
-    publishedAt: '2026-07-08', slug: 'five-day-practice-plan',
-  },
-  {
-    id: '3', title: 'Tournament Scheduling: How to Run a 32-Team Bracket Without Chaos',
-    excerpt: 'From venue logistics to referee scheduling, this is the definitive guide to running a smooth tournament at any level.',
-    category: 'Tournament Management', author: { name: 'The Squad Team' }, readingTime: 9,
-    publishedAt: '2026-07-07', slug: 'tournament-scheduling-guide',
-  },
-  {
-    id: '4', title: 'Parent Communication Templates That Save Coaches Hours Every Week',
-    excerpt: 'Pre-written emails and messages for every situation — injury updates, schedule changes, game-day logistics, and more.',
-    category: 'Team Management', author: { name: 'Coach Sarah M.' }, readingTime: 5,
-    publishedAt: '2026-07-06', slug: 'parent-communication-templates',
-  },
-];
+const LATEST_ARTICLES = [{"slug": "how-to-write-an-away-game-arrival-message", "title": "How to write an away-game arrival message", "excerpt": "Give visiting families a destination they can recognize when navigation ends at the wrong entrance.", "category": "Team Management", "id": "how-to-write-an-away-game-arrival-message", "author": {"name": "The Squad Team"}, "readingTime": 1},
+  {"slug": "how-to-split-a-practice-when-only-half-the-gym-is-available", "title": "How to split a practice when only half the gym is available", "excerpt": "Keep the main learning goal when a shared court changes the space available.", "category": "Coaching", "id": "how-to-split-a-practice-when-only-half-the-gym-is-available", "author": {"name": "The Squad Team"}, "readingTime": 1},
+  {"slug": "how-to-hand-over-a-tournament-score-table-between-shifts", "title": "How to hand over a tournament score table between shifts", "excerpt": "Give the incoming scorer enough context to resume the right game on the right sheet.", "category": "Tournament Management", "id": "how-to-hand-over-a-tournament-score-table-between-shifts", "author": {"name": "The Squad Team"}, "readingTime": 1}];
 
 const PRODUCT_UPDATES = [
   {
-    id: 'pu1', version: 'v2.1', title: 'Sports Hub Launches with 54+ Original Articles',
-    description: 'The Squad Sports Hub is live — featuring original, in-depth articles on coaching, team management, tournaments, nutrition, and athlete development.',
-    date: '2026-07-10', type: 'New',
+    "id": "field-guides",
+    "title": "30 new Sports Hub field guides",
+    "description": "Find a worked example for your next away game, practice rotation or tournament shift.",
+    "date": "2026-11-28",
+    "type": "New collection",
+    "href": "/sports-hub/field-guides",
+    "action": "Browse the 30 guides"
   },
   {
-    id: 'pu2', version: 'v2.1', title: 'Free Branded PDF Resources Now Available',
-    description: 'Every Sports Hub resource can now be downloaded as a branded, print-ready PDF — free for all coaches and program directors.',
-    date: '2026-07-10', type: 'Feature',
-  },
-  {
-    id: 'pu3', version: 'v2.0', title: 'Tournament Bracket Generator Updated',
-    description: 'Generate single elimination, double elimination, round robin, Swiss, and pool play brackets — now with automatic seeding and tiebreaker rules.',
-    date: '2026-06-15', type: 'Improvement',
-  },
-  {
-    id: 'pu4', version: 'v2.0', title: 'Team Roster Management Redesigned',
-    description: 'Roster management got a full overhaul — faster player search, bulk imports from CSV, jersey number tracking, and emergency contact fields.',
-    date: '2026-06-01', type: 'Improvement',
-  },
+    "id": "practice-workbook",
+    "title": "Plan a session with the practice workbook",
+    "description": "Choose a session and open its worksheet for setup instructions and timing.",
+    "date": "2026-11-27",
+    "type": "Resource",
+    "href": "/sports-hub/guides/practice-plan",
+    "action": "Open the practice workbook"
+  }
 ];
 
 // ─── 365 Coach Tips (rotates daily by day-of-year) ────────────────────────────
@@ -390,7 +371,7 @@ export default function SportsHubHomePage() {
             <motion.div key={article.id} initial="hidden" whileInView="visible" viewport={{ once: true }} variants={fadeUp} transition={{ delay: i * 0.08 }}>
               <Link href={`/sports-hub/articles/${article.slug}`} className="group block h-full">
                 <div className="h-full bg-card border rounded-2xl overflow-hidden depth-card transition-all duration-300 hover:shadow-xl hover:-translate-y-0.5">
-                  <div className="h-1.5 hero-gradient" />
+
                   <div className="p-6">
                     <Badge variant="outline" className="text-[9px] font-black uppercase tracking-widest text-primary border-primary/20 bg-primary/5 mb-3">
                       {article.category}
@@ -427,14 +408,15 @@ export default function SportsHubHomePage() {
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-black text-xs text-primary uppercase tracking-widest">{update.version}</span>
+                    
                     <Badge className="text-[8px] font-black uppercase tracking-widest bg-primary/10 text-primary border-0">{update.type}</Badge>
                   </div>
-                  <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">{new Date(update.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+                  <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">{new Date(update.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</p>
                 </div>
               </div>
               <h3 className="font-black tracking-tight text-sm mb-1.5">{update.title}</h3>
               <p className="text-xs text-muted-foreground font-medium leading-relaxed">{update.description}</p>
+              <Link href={update.href} className="mt-3 inline-block text-sm font-bold underline">{update.action}</Link>
             </div>
           ))}
         </div>

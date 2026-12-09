@@ -1,6 +1,8 @@
 "use client";
 
+import { ContentSafety, BlockedUsers, useBlockedAuthors } from '@/components/content-safety';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { FeedVideos } from '@/components/feed/FeedVideos';
 import Link from 'next/link';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,6 +11,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { 
   ImagePlus, 
   MessageSquare, 
+  Pin,
   Trash2, 
   Send, 
   Heart, 
@@ -47,10 +50,11 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useAuth, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy, limit } from 'firebase/firestore';
+import { collection, query, orderBy, limit } from '@/firebase/season-firestore';
 import { useRouter } from 'next/navigation';
 import { 
   Dialog, 
+  DialogClose,
   DialogContent, 
   DialogHeader, 
   DialogTitle, 
@@ -67,13 +71,14 @@ import { deleteFeedPostOptimistically } from '@/lib/feed-delete';
 
 function CommentList({ postId, teamId, isAdmin, currentUserId, onDeleteComment }: { postId: string, teamId: string, isAdmin: boolean, currentUserId: string, onDeleteComment: (postId: string, commentId: string) => Promise<void> }) {
   const { data: comments, isLoading } = useFeedRead(teamId,postId);
+  const { isBlocked, isLoading: blocksLoading } = useBlockedAuthors();
 
-  if (isLoading) return <div className="p-2 text-[10px] text-muted-foreground animate-pulse">Loading comments...</div>;
+  if (isLoading || blocksLoading) return <div className="p-2 text-[10px] text-muted-foreground animate-pulse">Loading comments...</div>;
   if (!comments || comments.length === 0) return null;
 
   return (
     <div className="space-y-3 mt-4 w-full">
-      {comments.map((comment) => (
+      {comments.filter(comment => !isBlocked(comment.authorId)).map((comment) => (
         <div key={comment.id} className="flex gap-3 items-start animate-in fade-in slide-in-from-left-2 duration-300 group">
           <Avatar className="h-7 w-7 shrink-0 border border-muted">
             <AvatarFallback className="text-[10px] font-bold">{comment.authorName?.[0] || '?'}</AvatarFallback>
@@ -83,6 +88,7 @@ function CommentList({ postId, teamId, isAdmin, currentUserId, onDeleteComment }
               <span className="text-[10px] font-black tracking-tight truncate max-w-[120px]">{comment.authorName}</span>
               <div className="flex items-center gap-2">
                 <span className="text-[9px] text-muted-foreground whitespace-nowrap">{formatFeedDistance(comment.createdAt)}</span>
+                <ContentSafety target={{ teamId, kind: 'comment', parentId: postId, contentId: comment.id }} authorId={comment.authorId} authorName={comment.authorName || 'Squad member'} />
                 {(isAdmin || comment.authorId === currentUserId) && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -95,7 +101,7 @@ function CommentList({ postId, teamId, isAdmin, currentUserId, onDeleteComment }
                 )}
               </div>
             </div>
-            <p className="text-xs font-medium text-foreground/80 leading-snug break-words">{comment.content}</p>
+            <p className="text-xs font-medium text-foreground/80 leading-snug wrap-break-word">{comment.content}</p>
           </div>
         </div>
       ))}
@@ -107,6 +113,7 @@ export default function FeedPage() {
   const { activeTeam, user, updateTeamHero, isSuperAdmin, purchasePro, hasFeature, isStaff, isParent, isPlayer } = useTeam();
   const firebaseAuth = useAuth();
   const db = useFirestore();
+  const { isBlocked, isLoading: blocksLoading } = useBlockedAuthors();
   const router = useRouter();
   const { toast } = useToast();
 
@@ -146,7 +153,9 @@ export default function FeedPage() {
   const [isPollDialogOpen, setIsPollDialogOpen] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState<{text: string, image?: string}[]>([{text: '', image: undefined}, {text: '', image: undefined}]);
-  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<{url:string;teamId:string;uid:string} | null>(null);
+  const lightboxImage = photo && photo.teamId === activeTeam?.id && photo.uid === user?.id ? photo.url : null;
+  const setLightboxImage = (url:string | null) => setPhoto(url && activeTeam && user ? {url,teamId:activeTeam.id,uid:user.id} : null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const heroInputRef = useRef<HTMLInputElement>(null);
@@ -192,7 +201,7 @@ export default function FeedPage() {
               </div>
               <ul className="space-y-5">
                 <li className="flex items-center gap-4 text-xs font-black uppercase tracking-tight text-foreground/80"><Sparkles className="h-5 w-5 text-primary" /> Real-time Broadcasts</li>
-                <li className="flex items-center gap-4 text-xs font-black uppercase tracking-tight text-foreground/80"><Sparkles className="h-5 w-5 text-primary" /> Tactical Image Polls</li>
+                <li className="flex items-center gap-4 text-xs font-black uppercase tracking-tight text-foreground/80"><Sparkles className="h-5 w-5 text-primary" /> Image polls</li>
                 <li className="flex items-center gap-4 text-xs font-black uppercase tracking-tight text-foreground/80"><Sparkles className="h-5 w-5 text-primary" /> Historical Content Logs</li>
               </ul>
               <Button className="w-full h-16 rounded-2xl text-lg font-black shadow-xl shadow-primary/20 hover:scale-[1.02] transition-transform" onClick={purchasePro}>
@@ -323,10 +332,11 @@ export default function FeedPage() {
     <div className="space-y-10 pb-20">
       {feedReadError && <p role="alert">{feedReadError}</p>}
       <div className="space-y-6 lg:space-y-8 max-w-4xl mx-auto w-full">
+        <BlockedUsers />
         {/* Team Hero Section */}
         <section className="relative h-48 sm:h-64 lg:h-80 rounded-3xl lg:rounded-[2.5rem] overflow-hidden shadow-xl lg:shadow-2xl group ring-1 ring-black/5">
           <img src={activeTeam.heroImageUrl || "https://picsum.photos/seed/squadhero/1200/400"} alt="Team Hero" className="absolute inset-0 w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+          <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/20 to-transparent" />
           {isAdmin && (
             <div className="absolute top-4 right-4 lg:top-6 lg:right-6 z-20">
               <input type="file" ref={heroInputRef} className="hidden" accept="image/*" onChange={async (e) => {
@@ -375,7 +385,7 @@ export default function FeedPage() {
                             <X className="h-4 w-4" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>Withdraw Visual Intel</TooltipContent>
+                        <TooltipContent>Remove image</TooltipContent>
                       </Tooltip>
                     </div>
                   )}
@@ -396,7 +406,7 @@ export default function FeedPage() {
                           <ImagePlus className="h-4 w-4 lg:h-5 lg:w-5" />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent>Attach Tactical Imagery</TooltipContent>
+                      <TooltipContent>Attach an image</TooltipContent>
                     </Tooltip>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -404,7 +414,7 @@ export default function FeedPage() {
                           <BarChart2 className="h-4 w-4 lg:h-5 lg:w-5" />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent>Initialize Tactical Poll</TooltipContent>
+                      <TooltipContent>Create poll</TooltipContent>
                     </Tooltip>
                     <Button disabled={isSending || (!newPostContent.trim() && !imageUrl)} onClick={handlePost} className="ml-auto rounded-full px-6 lg:px-8 h-10 lg:h-12 font-black uppercase text-[9px] lg:text-[11px] tracking-widest shadow-lg lg:shadow-xl shadow-primary/20">Post to Squad</Button>
                   </div>
@@ -417,7 +427,7 @@ export default function FeedPage() {
 
         {/* Feed Posts */}
         <div className="space-y-6 lg:space-y-8">
-          {posts?.filter(post => !hiddenPostIds.has(post.id)).map((post) => (
+          {!blocksLoading && posts?.filter(post => !hiddenPostIds.has(post.id) && !isBlocked(post.authorId)).map((post) => (
             <Card key={post.id} className={cn("rounded-3xl lg:rounded-2xl border-none shadow-md overflow-hidden ring-1 ring-black/5 group", post.type === 'system' ? 'bg-muted/30 ring-primary/10' : '')}>
               <CardHeader className="flex flex-row items-center gap-4 lg:gap-5 pb-4 pt-6 lg:pt-8 px-6 lg:px-8">
                 <Avatar className="h-10 w-10 lg:h-12 lg:w-12 border-2 border-background shadow-md">
@@ -430,6 +440,12 @@ export default function FeedPage() {
                     {formatFeedDistance(post.createdAt)}
                   </div>
                 </div>
+                {post.isPinned && <Badge variant="secondary"><Pin aria-hidden="true" className="mr-1 size-3"/>Pinned</Badge>}
+                {isAdmin && <Button variant="ghost" size="sm" aria-label={post.isPinned ? 'Unpin post' : 'Pin post to top'} onClick={async () => {
+                  try { await runFeedAction({action:post.isPinned ? 'unpin-post' : 'pin-post',postId:post.id}); }
+                  catch (error) { reportFeedError(error); }
+                }}><Pin className="size-4" /><span className="sr-only sm:not-sr-only">{post.isPinned ? 'Unpin' : 'Pin'}</span></Button>}
+                <ContentSafety target={{ teamId: activeTeam.id, kind: 'post', contentId: post.id }} authorId={post.authorId} authorName={post.author?.name || 'Squad member'} />
                 {(isAdmin || post.authorId === user?.id) && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -437,13 +453,13 @@ export default function FeedPage() {
                         <Trash2 className="h-4 w-4 lg:h-5 lg:w-5" />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>Purge Intelligence Report</TooltipContent>
+                    <TooltipContent>Delete report</TooltipContent>
                   </Tooltip>
                 )}
               </CardHeader>
               <CardContent className="pt-2 pb-4 lg:pb-6 px-6 lg:px-8 space-y-4">
                 {post.type === 'poll' ? (
-                  <div className="bg-card border rounded-3xl lg:rounded-[2rem] overflow-hidden">
+                  <div className="bg-card border rounded-3xl lg:rounded-4xl overflow-hidden">
                     <div className="bg-primary/5 p-4 lg:p-6 border-b flex items-center justify-between">
                       <h4 className="font-black text-base lg:text-xl tracking-tight leading-tight">{post.poll?.question}</h4>
                       <BarChart2 className="h-4 w-4 lg:h-5 lg:w-5 text-primary opacity-50 shrink-0 ml-2" />
@@ -468,9 +484,10 @@ export default function FeedPage() {
                     </div>
                   </div>
                 ) : (
-                  <p className="text-base lg:text-lg leading-relaxed font-medium text-foreground/80 break-words">{post.content}</p>
+                  <><p className="text-base lg:text-lg leading-relaxed font-medium text-foreground/80 wrap-break-word">{post.content}</p>
+                  <FeedVideos content={post.content} /></>
                 )}
-                {post.imagePath ? <FeedMedia teamId={activeTeam.id} postId={post.id}/> : post.imageUrl && <img src={post.imageUrl} className="rounded-2xl lg:rounded-2xl w-full h-auto object-cover max-h-[400px] lg:max-h-[600px] border shadow-inner" alt="Feed media" />}
+                {post.imagePath ? <FeedMedia teamId={activeTeam.id} postId={post.id} onOpen={setLightboxImage}/> : post.imageUrl && <button type="button" aria-label="View full-screen photo" className="block w-full cursor-zoom-in" onClick={() => setLightboxImage(post.imageUrl)}><img src={post.imageUrl} className="rounded-2xl lg:rounded-2xl w-full h-auto object-cover max-h-[400px] lg:max-h-[600px] border shadow-inner" alt="Feed media" /></button>}
               </CardContent>
               <CardFooter className="flex flex-col border-t border-muted/30 pt-4 lg:pt-6 pb-6 lg:pb-8 gap-4 lg:gap-6 px-6 lg:px-8">
                 <div className="flex items-center gap-4 lg:gap-8 w-full">
@@ -516,9 +533,9 @@ export default function FeedPage() {
       </div>
 
       <Dialog open={isPollDialogOpen} onOpenChange={setIsPollDialogOpen}>
-        <DialogContent className="sm:max-w-4xl rounded-3xl lg:rounded-[2rem] overflow-hidden p-0 max-h-[90vh] flex flex-col border-none shadow-2xl">
+        <DialogContent className="sm:max-w-4xl rounded-3xl lg:rounded-4xl overflow-hidden p-0 max-h-[90vh] flex flex-col border-none shadow-2xl">
           <DialogTitle className="sr-only">Launch Squad Poll</DialogTitle>
-          <DialogDescription className="sr-only">Create a tactical poll for your squad</DialogDescription>
+          <DialogDescription className="sr-only">Ask your team a question</DialogDescription>
           <div className="overflow-y-auto flex-1 custom-scrollbar">
             <div className="grid grid-cols-1 lg:grid-cols-2 h-full">
               <div className="p-6 lg:p-8 bg-primary/5 lg:border-r space-y-4 lg:space-y-6">
@@ -577,10 +594,11 @@ export default function FeedPage() {
       }} />
 
       <Dialog open={!!lightboxImage} onOpenChange={() => setLightboxImage(null)}>
-        <DialogContent className="max-w-[95vw] sm:max-w-3xl p-0 overflow-hidden bg-black/95 border-none rounded-2xl lg:rounded-2xl">
+        <DialogContent hideClose className="h-dvh sm:h-dvh w-screen max-w-none sm:max-w-none bg-black p-0 border-0 rounded-none sm:rounded-none">
           <DialogTitle className="sr-only">Image Preview</DialogTitle>
           <DialogDescription className="sr-only">Enlarged view of shared media</DialogDescription>
-          {lightboxImage && <img src={lightboxImage} className="w-full h-auto max-h-[85vh] object-contain" alt="Enlarged view" />}
+          <DialogClose aria-label="Close photo" className="activity-dialog-close absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10"><X aria-hidden="true" /></DialogClose>
+          {lightboxImage && <img src={lightboxImage} className="h-full min-h-0 w-full object-contain" alt="Enlarged feed photo" />}
         </DialogContent>
       </Dialog>
     </div>

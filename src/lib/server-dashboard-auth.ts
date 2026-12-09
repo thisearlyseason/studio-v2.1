@@ -36,5 +36,13 @@ export async function requireDashboardSession(pathname: string): Promise<void> {
   if (!profile) redirect('/onboarding');
   if (isAccountAccessBlocked(profile)) redirect(invalidSessionPath(pathname));
   const decision = authorizeDashboardRoute(pathname, profile, decoded.role);
+  if (!decision.allowed && (pathname === '/family' || pathname.startsWith('/family/'))) {
+    const memberships = await snapshot.ref.collection('teamMemberships').where('enrollmentRole', '==', 'parent').get();
+    if (memberships.docs.some(doc => doc.get('status') !== 'removed' && doc.get('isDeleted') !== true)) return;
+  }
+  if (!decision.allowed && pathname === '/family') {
+    const children = await adminDb.collection('players').where('parentId', '==', decoded.uid).limit(1).get();
+    if (!children.empty && (await adminDb.collection('verified_family_guardians').doc(decoded.uid).get()).exists) return;
+  }
   if (!decision.allowed) redirect(decision.redirectTo);
 }

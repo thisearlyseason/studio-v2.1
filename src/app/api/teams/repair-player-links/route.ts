@@ -7,7 +7,7 @@ import {
   readJsonBodyWithLimit,
   RequestBodyError,
 } from '@/lib/server-request-guards';
-import { hasStaffRole, isStaffPosition } from '@/lib/staff-position';
+import { hasStaffRole, isRosterAthlete } from '@/lib/staff-position';
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 const MAX_REPAIRS_PER_REQUEST = 200;
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
 
     const eligible = members.filter(snapshot => {
       const member = snapshot.data();
-      return snapshot.exists && member?.status !== 'removed' && member?.isDeleted !== true && !member?.playerId && !isStaffPosition(member?.position);
+      return snapshot.exists && member?.status !== 'removed' && member?.isDeleted !== true && !member?.playerId && isRosterAthlete(member);
     });
     if (memberId && !members[0]?.exists) return NextResponse.json({ error: 'Roster member not found.' }, { status: 404 });
 

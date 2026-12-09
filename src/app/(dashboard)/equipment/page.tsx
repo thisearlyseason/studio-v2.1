@@ -1,5 +1,6 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
 import React, { useState, useMemo } from 'react';
 import { useTeam, EquipmentItem } from '@/components/providers/team-provider';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -44,11 +45,12 @@ import {
   SelectValue 
 } from '@/components/ui/select';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/firebase/season-firestore';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 
+import {useTeamDuty,TeamAreaSummary} from '@/components/team/team-roles';
 import { AccessRestricted } from '@/components/layout/AccessRestricted';
 
 const isJerseyAsset = (_name: string, category: string) =>
@@ -73,7 +75,7 @@ const buildSizeStock = (rows: SizeStockRow[]) =>
   rows.reduce<Record<string, number>>((stock, row) => {
     const size = row.size.trim();
     const quantity = Math.max(0, parseInt(row.quantity) || 0);
-    if (size && quantity > 0) stock[size] = (stock[size] || 0) + quantity;
+    if (size) stock[size] = (stock[size] || 0) + quantity;
     return stock;
   }, {});
 
@@ -105,7 +107,7 @@ function SizeStockEditor({
           </Label>
           <p className="mt-1 text-[9px] font-bold uppercase text-muted-foreground">
             {uniform
-              ? 'Add the quantity owned for each size'
+              ? 'Optional: enter quantities by size to calculate total stock'
               : 'Optional: track quantities by size, colour, type, or model'}
           </p>
         </div>
@@ -164,17 +166,21 @@ function SizeStockEditor({
 }
 
 export default function EquipmentPage() {
-  const { isStaff, isPro } = useTeam();
+  const { isStaff, isPro,activeTeam } = useTeam();
+  const delegated=useTeamDuty(activeTeam?.id,'equipment');
 
-  if (!isStaff) return <AccessRestricted type="role" />;
+  if (!isStaff && !delegated) return activeTeam ? <TeamAreaSummary area="equipment" teamId={activeTeam.id}/> : <AccessRestricted type="role" />;
   if (!isPro) return <AccessRestricted type="tier" />;
 
   return <AuthorizedEquipmentPage />;
 }
 
 function AuthorizedEquipmentPage() {
-  const { activeTeam, isStaff, isPro, members, addEquipmentItem, updateEquipmentItem, deleteEquipmentItem, assignEquipment, returnEquipment, createAlert } = useTeam();
+  const clockMode = useClockFormat();
+  const { activeTeam, isStaff:staff, isPro, members, addEquipmentItem, updateEquipmentItem, deleteEquipmentItem, assignEquipment, returnEquipment, createAlert } = useTeam();
 
+  const delegated=useTeamDuty(activeTeam?.id,'equipment');
+  const isStaff=staff||delegated;
   const db = useFirestore();
   
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -208,15 +214,21 @@ function AuthorizedEquipmentPage() {
   if (!isStaff) return <AccessRestricted type="role" />;
   if (!isPro) return <AccessRestricted type="tier" />;
 
+  const validStockDraft = sizeRows.every(row =>
+    (!row.size.trim() && !row.quantity) ||
+    (row.size.trim() && /^\d+$/.test(row.quantity) && Number.isSafeInteger(Number(row.quantity)))
+  ) && (sizeRows.some(row => row.size.trim()) ||
+    (/^\d+$/.test(formEq.totalQuantity) && Number.isSafeInteger(Number(formEq.totalQuantity))));
+
   const handleAddItem = async () => {
     if (!formEq.name) return;
     const configuredStock = buildSizeStock(sizeRows);
     const sizeStock = Object.keys(configuredStock).length > 0 ? configuredStock : undefined;
     const totalQuantity = sizeStock
       ? Object.values(sizeStock).reduce((sum, quantity) => sum + quantity, 0)
-      : parseInt(formEq.totalQuantity);
-    if (isJerseyAsset(formEq.name, formEq.category) && !sizeStock) {
-      toast({ title: 'Add Jersey Stock', description: 'Add at least one size and quantity.', variant: 'destructive' });
+      : Number(formEq.totalQuantity);
+    if (!validStockDraft) {
+      toast({ title: 'Check stock quantities', description: 'Enter a whole total, or a label and whole quantity for each stock row.', variant: 'destructive' });
       return;
     }
     setIsProcessing(true);
@@ -243,9 +255,9 @@ function AuthorizedEquipmentPage() {
     const sizeStock = Object.keys(configuredStock).length > 0 ? configuredStock : undefined;
     const totalQuantity = sizeStock
       ? Object.values(sizeStock).reduce((sum, quantity) => sum + quantity, 0)
-      : parseInt(formEq.totalQuantity);
-    if (isJerseyAsset(formEq.name, formEq.category) && !sizeStock) {
-      toast({ title: 'Add Jersey Stock', description: 'Add at least one size and quantity.', variant: 'destructive' });
+      : Number(formEq.totalQuantity);
+    if (!validStockDraft) {
+      toast({ title: 'Check stock quantities', description: 'Enter a whole total, or a label and whole quantity for each stock row.', variant: 'destructive' });
       return;
     }
     setIsProcessing(true);
@@ -284,7 +296,11 @@ function AuthorizedEquipmentPage() {
 
   const handleAssign = async () => {
     if (!selectedItem || !assignment.userId || !assignment.quantity) return;
-    const qty = parseInt(assignment.quantity);
+    const qty = Number(assignment.quantity);
+    if (!Number.isSafeInteger(qty) || qty < 1) {
+      toast({ title: 'Enter a positive whole quantity', variant: 'destructive' });
+      return;
+    }
     if (qty > selectedItem.availableQuantity) {
       toast({ title: "Quota Exceeded", description: "Not enough stock available.", variant: "destructive" });
       return;
@@ -320,7 +336,7 @@ function AuthorizedEquipmentPage() {
       );
 
       try {
-        await createAlert(
+        if(staff) await createAlert(
           'Equipment Assigned',
           `${selectedItem.name}${assignment.size ? ` (${assignment.size})` : ''} ×${qty} has been checked out to you. Please confirm receipt with your coach.`,
           'specific',
@@ -372,7 +388,7 @@ function AuthorizedEquipmentPage() {
         </div>
 
         {isStaff && (
-          <Button onClick={() => { setFormEq(emptyAssetForm); setIsAddOpen(true); }} className="h-14 px-8 rounded-2xl text-lg font-black shadow-xl shadow-primary/20 transition-all active:scale-95">
+          <Button onClick={() => { setFormEq(emptyAssetForm); setSizeRows([newSizeRow()]); setIsAddOpen(true); }} className="h-14 px-8 rounded-2xl text-lg font-black shadow-xl shadow-primary/20 transition-all active:scale-95">
             <Plus className="h-5 w-5 mr-2" /> Add Asset
           </Button>
         )}
@@ -380,7 +396,7 @@ function AuthorizedEquipmentPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
         <aside className="space-y-6">
-          <Card className="rounded-[2rem] border-none shadow-md ring-1 ring-black/5 overflow-hidden bg-white">
+          <Card className="rounded-4xl border-none shadow-md ring-1 ring-black/5 overflow-hidden bg-white">
             <CardHeader className="bg-muted/30 border-b p-6">
               <div className="flex items-center gap-3">
                 <Filter className="h-4 w-4 text-primary" />
@@ -429,7 +445,7 @@ function AuthorizedEquipmentPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {filteredEq.map((item) => (
               <Card key={item.id} className="rounded-[2.5rem] border-none shadow-xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col group">
-                <div className={cn("h-2 w-full", item.availableQuantity === 0 ? "bg-red-500" : "bg-primary")} />
+
                 <CardHeader className="p-8 pb-4 space-y-4">
                   <div className="flex justify-between items-start">
                     <Badge variant="outline" className="font-black uppercase text-[8px] tracking-widest border-primary/20 text-primary">{item.category}</Badge>
@@ -479,7 +495,7 @@ function AuthorizedEquipmentPage() {
                             <p className="text-[10px] font-bold uppercase truncate">{as.userName}</p>
                             {as.date && (
                               <p className="text-[8px] font-medium text-muted-foreground mt-0.5">
-                                {format(new Date(as.date), 'MMM d, yyyy ’ h:mm a')}
+                                {format(new Date(as.date), (clockMode === '24' ? 'MMM d, yyyy ’ HH:mm' : 'MMM d, yyyy ’ h:mm a'))}
                               </p>
                             )}
                             {(as.size || as.jerseyNumber) && (
@@ -538,7 +554,7 @@ function AuthorizedEquipmentPage() {
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
         <DialogContent className="rounded-[3rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white">
           <DialogTitle className="sr-only">Enroll Equipment Asset</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-8 lg:p-12 space-y-10">
             <DialogHeader>
               <div className="flex items-center gap-4 mb-2">
@@ -547,7 +563,7 @@ function AuthorizedEquipmentPage() {
                 </div>
                 <div>
                   <DialogTitle className="text-3xl font-black uppercase tracking-tight">Enroll Equipment</DialogTitle>
-                  <DialogDescription className="font-bold text-primary uppercase tracking-widest text-[10px]">Add new tactical assets to the vault</DialogDescription>
+                  <DialogDescription className="font-bold text-primary uppercase tracking-widest text-[10px]">Add files to the team library</DialogDescription>
                 </div>
               </div>
             </DialogHeader>
@@ -571,19 +587,20 @@ function AuthorizedEquipmentPage() {
                 </div>
                 <div className="space-y-2">
                   <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Total Stock</Label>
+                  {sizeRows.some(row => row.size.trim()) ? (
+                    <output className="flex h-14 items-center px-3 font-black">
+                      {Object.values(buildSizeStock(sizeRows)).reduce((sum, quantity) => sum + quantity, 0)}
+                      <span className="ml-2 text-xs font-medium">from stock rows</span>
+                    </output>
+                  ) : (
                   <Input
                     type="number"
                     min="0"
-                    readOnly={
-                      isJerseyAsset(formEq.name, formEq.category) ||
-                      Object.keys(buildSizeStock(sizeRows)).length > 0
-                    }
-                    value={Object.keys(buildSizeStock(sizeRows)).length > 0
-                      ? Object.values(buildSizeStock(sizeRows)).reduce((sum, quantity) => sum + quantity, 0)
-                      : formEq.totalQuantity}
+                    value={formEq.totalQuantity}
                     onChange={e => setFormEq({...formEq, totalQuantity: e.target.value})}
                     className="h-14 rounded-2xl font-black border-2 focus:border-primary/20 transition-all"
                   />
+                  )}
                 </div>
               </div>
               <SizeStockEditor
@@ -593,11 +610,11 @@ function AuthorizedEquipmentPage() {
               />
               <div className="space-y-2">
                 <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Asset Description</Label>
-                <Textarea placeholder="Condition notes or sizing..." value={formEq.description} onChange={e => setFormEq({...formEq, description: e.target.value})} className="rounded-[1.5rem] min-h-[120px] border-2 font-medium focus:border-primary/20 transition-all p-4 resize-none" />
+                <Textarea placeholder="Condition notes or sizing..." value={formEq.description} onChange={e => setFormEq({...formEq, description: e.target.value})} className="rounded-3xl min-h-[120px] border-2 font-medium focus:border-primary/20 transition-all p-4 resize-none" />
               </div>
             </div>
             <DialogFooter>
-              <Button className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all" onClick={handleAddItem} disabled={isProcessing || !formEq.name}>
+              <Button className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all" onClick={handleAddItem} disabled={isProcessing || !formEq.name}>
                 {isProcessing ? <Loader2 className="h-6 w-6 animate-spin mr-2" /> : "Commit Asset to Vault"}
               </Button>
             </DialogFooter>
@@ -608,7 +625,7 @@ function AuthorizedEquipmentPage() {
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
         <DialogContent className="rounded-[3rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white">
           <DialogTitle className="sr-only">Edit Equipment Asset</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-8 lg:p-12 space-y-10">
             <DialogHeader>
               <div className="flex items-center gap-4 mb-2">
@@ -641,19 +658,20 @@ function AuthorizedEquipmentPage() {
                 </div>
                 <div className="space-y-2">
                   <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Total Stock</Label>
+                  {sizeRows.some(row => row.size.trim()) ? (
+                    <output className="flex h-14 items-center px-3 font-black">
+                      {Object.values(buildSizeStock(sizeRows)).reduce((sum, quantity) => sum + quantity, 0)}
+                      <span className="ml-2 text-xs font-medium">from stock rows</span>
+                    </output>
+                  ) : (
                   <Input
                     type="number"
                     min="0"
-                    readOnly={
-                      isJerseyAsset(formEq.name, formEq.category) ||
-                      Object.keys(buildSizeStock(sizeRows)).length > 0
-                    }
-                    value={Object.keys(buildSizeStock(sizeRows)).length > 0
-                      ? Object.values(buildSizeStock(sizeRows)).reduce((sum, quantity) => sum + quantity, 0)
-                      : formEq.totalQuantity}
+                    value={formEq.totalQuantity}
                     onChange={e => setFormEq({...formEq, totalQuantity: e.target.value})}
                     className="h-14 rounded-2xl font-black border-2"
                   />
+                  )}
                 </div>
               </div>
               <SizeStockEditor
@@ -663,11 +681,11 @@ function AuthorizedEquipmentPage() {
               />
               <div className="space-y-2">
                 <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Asset Description</Label>
-                <Textarea value={formEq.description} onChange={e => setFormEq({...formEq, description: e.target.value})} className="rounded-[1.5rem] min-h-[120px] border-2 font-medium p-4 resize-none" />
+                <Textarea value={formEq.description} onChange={e => setFormEq({...formEq, description: e.target.value})} className="rounded-3xl min-h-[120px] border-2 font-medium p-4 resize-none" />
               </div>
             </div>
             <DialogFooter>
-              <Button className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl" onClick={handleEditItem} disabled={isProcessing || !formEq.name}>
+              <Button className="w-full h-16 rounded-4xl text-lg font-black shadow-xl" onClick={handleEditItem} disabled={isProcessing || !formEq.name}>
                 {isProcessing ? <Loader2 className="h-6 w-6 animate-spin mr-2" /> : <Save className="h-5 w-5 mr-2" />}
                 Commit Synchronization
               </Button>
@@ -689,14 +707,14 @@ function AuthorizedEquipmentPage() {
                 <SelectTrigger className="h-14 rounded-xl border-2 font-bold"><SelectValue placeholder="Select player..." /></SelectTrigger>
                 <SelectContent className="rounded-xl">
                   {members.map(m => (
-                    <SelectItem key={m.userId} value={m.userId} className="font-bold">{m.name} ({m.position})</SelectItem>
+                    <SelectItem key={m.id} value={m.userId} className="font-bold">{m.name} ({m.position})</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
               <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Quantity</Label>
-              <Input type="number" value={assignment.quantity} onChange={e => setAssignment({...assignment, quantity: e.target.value})} className="h-12 rounded-xl font-black border-2" />
+              <Input type="number" min="1" value={assignment.quantity} onChange={e => setAssignment({...assignment, quantity: e.target.value})} className="h-12 rounded-xl font-black border-2" />
             </div>
             {selectedItem && Object.keys(effectiveSizeStock(selectedItem)).length > 0 && (
               <div className={cn(
@@ -755,7 +773,7 @@ function AuthorizedEquipmentPage() {
           <Wrench className="h-48 w-48" />
         </div>
         <CardContent className="p-12 relative z-10 space-y-6">
-          <Badge className="bg-primary text-white border-none font-black text-[10px] px-4 h-7">Institutional Logistics</Badge>
+          <Badge className="bg-primary text-white border-none font-black text-[10px] px-4 h-7">Organization details</Badge>
           <h2 className="text-4xl font-black tracking-tight leading-tight uppercase">Master Stock Control</h2>
           <p className="text-white/60 font-medium text-lg leading-relaxed max-w-2xl">
             Coordinated inventory management ensures your elite squad is always fully equipped for match day. Assignment history provides a clear audit trail for fiscal accountability and seasonal equipment recovery.

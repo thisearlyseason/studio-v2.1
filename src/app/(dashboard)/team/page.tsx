@@ -1,6 +1,15 @@
 
 "use client";
+import { generateTeamJoinCode } from '@/lib/team-join-code';
+import { teamShareLink } from '@/lib/team-share-link';
+import { CoachInvites } from '@/components/coach-invites';
+import { TeamWelcomeBuilder } from '@/components/team-welcome-builder';
+import { prepareTeamLogo } from '@/lib/prepare-team-logo';
+import { TeamCover } from '@/components/team-home/team-cover';
+import { CoverEditor } from '@/components/team-home/cover-editor';
 
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import OrganizerGuide from '@/components/guidance/OrganizerGuide';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   Camera, 
@@ -56,12 +65,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from '@/hooks/use-toast';
-import { deleteField, doc, updateDoc } from 'firebase/firestore';
+import { deleteField, doc, updateDoc } from '@/firebase/season-firestore';
 import { cn } from '@/lib/utils';
 import {uploadScopedMedia,deleteScopedMedia,mediaPathFromUrl} from '@/lib/media-client';
 import { useUser, useAuth } from '@/firebase';
 import { authHeader, getAuthToken } from '@/lib/client-auth';
 import Link from 'next/link';
+import { GameStatSettings } from '@/components/game-stats/TeamGameStats';
 import { hasCoachesCornerEntitlement } from '@/lib/coaches-corner-entitlement';
 
 export default function TeamProfilePage() {
@@ -70,7 +80,7 @@ export default function TeamProfilePage() {
   const { 
     activeTeam, setActiveTeam, teams, user, members, updateTeamDetails, firebaseUser,
     isSuperAdmin, plans, updateTeamPlan, isStaff, hasFeature, 
-    respondToAssignment, db, updateTeamCode, checkCodeUniqueness, propagateLogoToLeagues 
+    respondToAssignment, db, updateTeamCode, propagateLogoToLeagues
   } = useTeam();
   const canAccessCoachesCorner = hasCoachesCornerEntitlement(activeTeam, isSuperAdmin);
 
@@ -79,6 +89,10 @@ export default function TeamProfilePage() {
   const [isPlanOpen, setIsPlanOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isUpdatingLogo, setIsUpdatingLogo] = useState(false);
+  const [logoRevision, setLogoRevision] = useState(0);
+  const logoSource = activeTeam?.teamLogoUrl?.startsWith('/api/media?path=') && logoRevision
+    ? `${activeTeam.teamLogoUrl}&v=${logoRevision}` : activeTeam?.teamLogoUrl;
+  const [savingPlan, setSavingPlan] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [isCodeEditOpen, setIsCodeEditOpen] = useState(false);
   const [newCode, setNewCode] = useState('');
@@ -191,14 +205,14 @@ export default function TeamProfilePage() {
         contactPhone: activeTeam.contactPhone || '',
         schoolId: activeTeam.schoolId || ''
       });
-      setSelectedPlanId(activeTeam.planId || 'starter_squad');
+
     }
   }, [activeTeam]);
 
   const recruitmentUrl = useMemo(() => {
     if (!activeTeam) return '';
     const inviteCode = activeTeam.code || activeTeam.teamCode || activeTeam.inviteCode || '';
-    return `${window.location.origin}/teams/join?code=${encodeURIComponent(inviteCode)}`;
+    return teamShareLink(window.location.origin, activeTeam.id, inviteCode);
   }, [activeTeam]);
 
   const handleCopyRecruitmentUrl = async () => {
@@ -221,6 +235,8 @@ export default function TeamProfilePage() {
 
   const isAdmin = isStaff || isSuperAdmin;
   const activePlan = plans.find(p => p.id === activeTeam.planId);
+  const currentTeamTier = activeTeam.isPro === true || (activeTeam.isPro == null && ['team', 'pro', 'squad_pro', 'squad_pro_demo', 'elite', 'league', 'school', 'squad_organization'].includes(activeTeam.planId || '')) ? 'team' : 'free';
+  const teamPlanLabel = activePlan?.name || (activeTeam.planId === 'squad_organization' ? 'Squad Organization' : activeTeam.isPro ? 'Pro' : 'Starter');
 
   const handleLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (activeTeam.ownerUserId!==user?.id && !isSuperAdmin) {
@@ -228,17 +244,20 @@ export default function TeamProfilePage() {
       e.target.value = '';
       return;
     }
-    if (e.target.files && e.target.files[0] && activeTeam?.id) {
-      setIsUpdatingLogo(true);
-      try {
-        const uploaded=await uploadScopedMedia(`teams/${activeTeam.id}/branding/logo`,e.target.files[0],await getAuthToken(firebaseAuth));
-        if(db){await updateDoc(doc(db,'teams',activeTeam.id),{teamLogoUrl:uploaded.url});propagateLogoToLeagues(activeTeam.id,uploaded.url);}
-        toast({ title: 'Squad Branding Updated', description: 'Identity assets synchronized across the matrix.' });
-        setIsUpdatingLogo(false);
-      } catch (err) {
-        setIsUpdatingLogo(false);
-        toast({ title: "Branding Failed", description: "Identity synchronization interrupted.", variant: "destructive" });
-      }
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    setIsUpdatingLogo(true);
+    try {
+      const logo = await prepareTeamLogo(file);
+      const uploaded = await uploadScopedMedia(`teams/${activeTeam.id}/branding/logo`, logo, await getAuthToken(firebaseAuth));
+      setLogoRevision(revision => revision + 1);
+      void propagateLogoToLeagues(activeTeam.id, uploaded.url);
+      toast({ title: 'Team logo saved' });
+    } catch (error) {
+      toast({ title: 'Logo could not be saved', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
+    } finally {
+      setIsUpdatingLogo(false);
     }
   };
 
@@ -266,19 +285,13 @@ export default function TeamProfilePage() {
     
     setIsProcessing(true);
     try {
-      const isUnique = await checkCodeUniqueness(newCode);
-      if (!isUnique) {
-        toast({ title: "Identity Clash", description: "This code is already reserved by another squad.", variant: "destructive" });
-        return;
-      }
-      
       if (activeTeam?.id) {
         await updateTeamCode(activeTeam.id, newCode);
         toast({ title: "Identity Formalized", description: "Your unique squad code is now active." });
         setIsCodeEditOpen(false);
       }
     } catch (e) {
-      toast({ title: "Protocol Failure", variant: "destructive" });
+      toast({ title: "Could not change the team code", description:e instanceof Error?e.message:undefined, variant: "destructive" });
     } finally {
       setIsProcessing(false);
     }
@@ -298,13 +311,20 @@ export default function TeamProfilePage() {
   };
 
   const handleUpdatePlan = async () => {
-    if (!selectedPlanId || !activeTeam) return;
-    await updateTeamPlan(activeTeam.id, selectedPlanId);
-    setIsPlanOpen(false);
+    if (!isSuperAdmin || !activeTeam || savingPlan || !['team', 'free'].includes(selectedPlanId)) return;
+    setSavingPlan(true);
+    try {
+      await updateTeamPlan(activeTeam.id, selectedPlanId);
+      setIsPlanOpen(false);
+    } catch (error) {
+      toast({ title: 'Team plan update failed', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    } finally {
+      setSavingPlan(false);
+    }
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
+    <div className="space-y-5 animate-in fade-in duration-500">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-muted/20 p-6 rounded-[2.5rem] border border-black/5">
         <div>
           <h2 className="text-xs font-black uppercase tracking-[0.3em] text-muted-foreground mb-3 ml-1">Squad Management</h2>
@@ -327,84 +347,185 @@ export default function TeamProfilePage() {
         <div className="flex items-center gap-3">
           <div className="text-right hidden md:block">
             <p className="text-[10px] font-black uppercase text-muted-foreground">Status</p>
-            <p className="text-sm font-black text-primary">{activePlan?.name || (activeTeam.planId === 'squad_organization' ? 'Squad Organization' : 'Starter')}</p>
+            <p className="text-sm font-black text-primary">{teamPlanLabel}</p>
           </div>
           <Badge className="bg-primary/10 text-primary border-none font-black text-[9px] h-6 px-3 uppercase">{activeTeam.role}</Badge>
         </div>
       </div>
 
-      {isStaff && (
-        <Card className="rounded-[2.5rem] border-none shadow-xl bg-black text-white overflow-hidden relative group">
-          <div className="absolute top-0 right-0 p-8 opacity-10 -rotate-12 pointer-events-none group-hover:scale-110 transition-transform duration-700">
-            <ShieldAlert className="h-48 w-48" />
+      <section className="relative">
+        <div className="team-cover-frame hero-gradient rounded-[2.5rem] shadow-2xl overflow-hidden relative">
+          {activeTeam.homeCover ? (
+            <TeamCover key={activeTeam.homeCover.id} team={activeTeam} />
+          ) : activeTeam.heroImageUrl ? (
+            <img src={activeTeam.heroImageUrl} alt="Team Cover" className="w-full h-full object-cover opacity-30" />
+          ) : (
+            <div className="absolute inset-0 bg-primary/20" />
+          )}
+          <div className="absolute inset-0 bg-black/20" />
+          {isAdmin && <a href="#team-cover-editor" className="absolute right-4 top-4 rounded-full bg-white px-4 py-2 text-sm font-bold text-black">Change cover</a>}
+        </div>
+        
+        <div className="grid min-w-0 items-center justify-items-center gap-4 px-4 pt-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:justify-items-start sm:gap-x-5 sm:pt-6 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
+          <div className="relative group">
+            <input type="file" ref={logoInputRef} className="hidden" accept="image/*" onChange={handleLogoChange} />
+            <Avatar className="h-20 w-20 sm:h-24 sm:w-24 border-0 bg-transparent shadow-none rounded-none">
+              <AvatarImage key={logoRevision} src={logoSource} className="object-contain" />
+              <AvatarFallback className="hero-gradient text-white text-4xl font-black rounded-3xl">{activeTeam.name ? activeTeam.name[0] : 'T'}</AvatarFallback>
+            </Avatar>
+            {isAdmin && (
+              <Button size="icon" variant="secondary" className="absolute bottom-2 right-2 h-10 w-10 rounded-2xl shadow-xl bg-white text-primary" onClick={() => logoInputRef.current?.click()} disabled={isUpdatingLogo}>
+                {isUpdatingLogo ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
+              </Button>
+            )}
           </div>
-          <CardHeader className="p-8 lg:p-10 relative z-10 border-b border-white/5">
-            <div className="flex items-center gap-4">
-              <div className="bg-primary p-3 rounded-2xl text-white shadow-lg">
-                <Terminal className="h-6 w-6" />
+          
+          <div className="min-w-0 max-w-full space-y-2 text-center sm:text-left">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
+              <h1 className="break-words max-w-full text-3xl sm:text-4xl font-black tracking-tight">{activeTeam.name}</h1>
+              <Badge variant="secondary" className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[10px] h-6">
+                {activeTeam.sport || 'General'}
+              </Badge>
+              {activeTeam.isPro && <Badge className="bg-amber-500 text-white border-none font-black uppercase text-[10px] h-6 shadow-lg shadow-amber-500/20">Elite Squad</Badge>}
+            </div>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
+              <div className="flex items-center gap-2 px-3 py-1 bg-muted/20 rounded-full border border-black/5" title="Human-readable code for athlete enrollment">
+                <Hash className="h-3 w-3 text-primary opacity-60" /> Squad: {activeTeam.code}
               </div>
-              <div>
-                <CardTitle className="text-2xl font-black uppercase tracking-tight">Admin Quick-Access Hub</CardTitle>
-                <CardDescription className="text-primary font-bold text-[10px] uppercase tracking-widest">Team Command & Control</CardDescription>
+              <div className="flex items-center gap-2 px-3 py-1 bg-muted/20 rounded-full border border-black/5" title="Immutable internal database reference">
+                <Globe className="h-3 w-3 text-primary opacity-60" /> Active ID: {activeTeam.id.slice(-6).toUpperCase()}
               </div>
             </div>
-          </CardHeader>
-          <CardContent className="p-8 lg:p-10 relative z-10">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {canAccessCoachesCorner && (
-                <Button asChild variant="outline" className="h-20 rounded-2xl bg-white/5 border-white/10 hover:bg-white/10 text-white font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
-                  <Link href="/coaches-corner" className="flex items-center w-full">
-                    <PenTool className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
-                    <div className="flex flex-col items-start min-w-0 ml-3">
-                      <span>Coaches Corner</span>
-                      <span className="text-[7px] text-white/40">Docs & Waivers</span>
-                    </div>
-                  </Link>
-                </Button>
-              )}
-              <Button asChild variant="outline" className="h-20 rounded-2xl bg-white/5 border-white/10 hover:bg-white/10 text-white font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
-                <Link href="/leagues" className="flex items-center w-full">
-                  <Shield className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
-                  <div className="flex flex-col items-start min-w-0 ml-3">
-                    <span>Leagues Hub</span>
-                    <span className="text-[7px] text-white/40">Standings & Invites</span>
-                  </div>
-                </Link>
-              </Button>
-              {(isSuperAdmin || activeTeam?.ownerUserId === firebaseUser?.uid) && (
-                <Button asChild variant="outline" className="h-20 rounded-2xl bg-white/5 border-white/10 hover:bg-white/10 text-white font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
-                  <Link href="/facilities" className="flex items-center w-full">
-                    <MapPin className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
-                    <div className="flex flex-col items-start min-w-0 ml-3">
-                      <span>Facilities</span>
-                      <span className="text-[7px] text-white/40">Venue Control</span>
-                    </div>
-                  </Link>
-                </Button>
-              )}
-              <Button asChild variant="outline" className="h-20 rounded-2xl bg-white/5 border-white/10 hover:bg-white/10 text-white font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
-                <Link href="/roster" className="flex items-center w-full">
-                  <Users className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
-                  <div className="flex flex-col items-start min-w-0 ml-3">
-                    <span>Squad Roster</span>
-                    <span className="text-[7px] text-white/40">Members & Profiles</span>
-                  </div>
-                </Link>
-              </Button>
-              <Button asChild variant="outline" className="h-20 rounded-2xl bg-white/5 border-white/10 hover:bg-white/10 text-white font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
-                <Link href="/equipment" className="flex items-center w-full">
-                  <Package className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
-                  <div className="flex flex-col items-start min-w-0 ml-3">
-                    <span>Equipment</span>
-                    <span className="text-[7px] text-white/40">Inventory Vault</span>
-                  </div>
-                </Link>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+          </div>
 
+          {isAdmin && (
+            <div className="flex flex-wrap justify-center gap-2 sm:col-span-2 sm:justify-start lg:col-span-1 lg:justify-end">
+              {isSuperAdmin && (
+                <Button variant="outline" onClick={() => { setSelectedPlanId(currentTeamTier); setIsPlanOpen(true); }} className="rounded-full h-12 px-6 border-black font-black uppercase text-[10px] tracking-widest gap-2">
+                  <Zap className="h-4 w-4" /> Change team plan
+                </Button>
+              )}
+              <Button onClick={() => setIsEditOpen(true)} className="rounded-full px-8 h-12 font-black shadow-lg shadow-primary/20">
+                <Edit3 className="h-4 w-4 mr-2" /> Edit Squad
+              </Button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <Tabs key={activeTeam.id} defaultValue="profile" className="space-y-4">
+        <TabsList aria-label="Team settings sections" className="flex h-auto w-full sm:w-fit flex-wrap justify-start gap-1 rounded-xl border p-1">
+          <TabsTrigger className="min-h-11 flex-1 rounded-lg" value="profile">Team profile</TabsTrigger>
+          <TabsTrigger className="min-h-11 flex-1 rounded-lg" value="people">People &amp; invites</TabsTrigger>
+          {(isStaff || isAdmin) && <TabsTrigger className="min-h-11 flex-1 rounded-lg" value="tools">Team tools</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="profile" className="space-y-5">
+          <Card className="rounded-[2.5rem] border-none shadow-xl ring-1 ring-black/5 overflow-hidden">
+            <CardHeader className="bg-primary/5 border-b border-primary/5">
+              <CardTitle className="text-xl font-black uppercase tracking-tight">Team details</CardTitle>
+              <CardDescription className="text-xs font-bold uppercase tracking-widest text-primary/60">Tier: {teamPlanLabel}</CardDescription>
+            </CardHeader>
+            <CardContent className="pt-8 space-y-8">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">
+                <div className="space-y-2">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Official Name</Label>
+                  <p className="text-xl font-extrabold px-1 uppercase tracking-tight">{activeTeam.name}</p>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Sport</Label>
+                  <p className="text-xl font-extrabold px-1 uppercase tracking-tight">{activeTeam.sport || 'General Squad'}</p>
+                </div>
+                <div className="space-y-2 col-span-full">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Squad Bio</Label>
+                  <p className="text-base font-bold px-1 text-foreground/80 leading-relaxed italic">
+                    {activeTeam.description || 'No squad biography has been established.'}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Contact Email</Label>
+                  <p className="text-sm font-bold px-1 flex items-center gap-2 text-primary lowercase"><Mail className="h-4 w-4" />{activeTeam.contactEmail || 'No email registered'}</p>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Contact Phone</Label>
+                  <p className="text-sm font-bold px-1 flex items-center gap-2 text-primary"><Phone className="h-4 w-4" />{activeTeam.contactPhone || 'No phone registered'}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+          {isAdmin && <Card className="rounded-[2.5rem] border-none shadow-xl ring-1 ring-black/5 overflow-hidden">
+            <CardHeader className="bg-primary p-8 text-white">
+              <div className="flex items-center gap-4">
+                 <div className="bg-white/20 p-3 rounded-2xl"><Camera className="h-6 w-6" /></div>
+                 <div>
+                    <CardTitle className="text-2xl font-black uppercase tracking-tight">Squad Branding</CardTitle>
+                    <CardDescription className="text-white/60 font-bold text-[10px] uppercase tracking-widest">Team cover, colors and logo</CardDescription>
+                 </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-4 sm:p-6 space-y-6">
+               <div id="team-cover-editor" className="scroll-mt-20"><CoverEditor key={activeTeam.id} /></div>
+               <div className="flex flex-col md:flex-row gap-8 items-center">
+                  <div className="relative group shrink-0">
+                    <div 
+                      onClick={() => logoInputRef.current?.click()}
+                      className={cn(
+                        "h-48 w-48 md:h-32 md:w-32 rounded-[2.5rem] border-4 border-dashed border-primary/20 flex flex-col items-center justify-center cursor-pointer hover:border-primary hover:bg-primary/5 transition-all relative overflow-hidden group",
+                        activeTeam.teamLogoUrl ? "border-solid border-primary/40" : ""
+                      )}
+                    >
+                      {activeTeam.teamLogoUrl ? (
+                        <>
+                          <img key={logoRevision} src={logoSource} className="w-full h-full object-contain p-4" alt="Squad Logo" />
+                          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white p-4 text-center">
+                             <Camera className="h-8 w-8 mb-2" />
+                             <p className="text-[10px] font-black uppercase tracking-wider">Replace Logo</p>
+                          </div>
+                        </>
+                      ) : (
+                        <div data-testid="team-logo-fallback" className="text-center p-6 space-y-3">
+                           <div className="bg-primary/10 h-16 w-16 rounded-3xl flex items-center justify-center mx-auto text-primary">
+                             {isUpdatingLogo ? <Loader2 className="h-8 w-8 animate-spin" /> : <Plus className="h-8 w-8" />}
+                           </div>
+                           <div>
+                              <p className="font-black text-xs uppercase tracking-tight text-primary">Upload Official Logo</p>
+                              <p className="text-[8px] font-bold text-muted-foreground uppercase mt-1">PNG, JPG up to 1MB</p>
+                           </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  
+                  <div className="flex-1 space-y-4">
+                     <div className="space-y-1">
+                        <h4 className="text-xl font-black uppercase tracking-tight">Team logo</h4>
+                        <p className="text-sm text-muted-foreground">Shown on schedules, brackets, and team messages.</p>
+                     </div>
+                     <Button 
+                       variant="outline" 
+                       className="h-12 px-6 rounded-2xl border-2 font-black uppercase text-[10px] tracking-widest w-full sm:w-auto"
+                       onClick={() => logoInputRef.current?.click()}
+                       disabled={isUpdatingLogo}
+                     >
+                       {activeTeam.teamLogoUrl ? "Change team logo" : "Add team logo"}
+                     </Button>
+                     {activeTeam.teamLogoUrl && (
+                       <Button
+                         variant="ghost"
+                         className="h-10 px-6 rounded-2xl font-black uppercase text-[10px] tracking-widest text-red-600 hover:bg-red-50 hover:text-red-700 w-full sm:w-auto"
+                         onClick={handleLogoDelete}
+                         disabled={isUpdatingLogo}
+                       >
+                         Remove logo
+                       </Button>
+                     )}
+                  </div>
+               </div>
+            </CardContent>
+          </Card>}
+
+        </TabsContent>
+        <TabsContent value="people" className="space-y-5">
+          <Button asChild variant="outline"><Link href="/roster">View roster ({members.length})</Link></Button>
       {(assignmentError || isAssignmentsLoading) && (
         <Card className="rounded-3xl">
           <CardHeader>
@@ -434,7 +555,7 @@ export default function TeamProfilePage() {
                 <ClipboardList className="h-6 w-6" />
               </div>
               <div>
-                <CardTitle className="text-2xl font-black uppercase tracking-tight">Pending Recruitment</CardTitle>
+                <CardTitle className="text-2xl font-black uppercase tracking-tight">Pending invitations</CardTitle>
                 <CardDescription className="font-bold text-primary text-[10px] uppercase tracking-widest">Coach Approval Required</CardDescription>
               </div>
             </div>
@@ -464,245 +585,13 @@ export default function TeamProfilePage() {
         </Card>
       )}
 
-      <section className="relative">
-        <div className="h-40 sm:h-56 w-full hero-gradient rounded-[2.5rem] shadow-2xl overflow-hidden relative">
-          {activeTeam.heroImageUrl ? (
-            <img src={activeTeam.heroImageUrl} alt="Team Cover" className="w-full h-full object-cover opacity-30" />
-          ) : (
-            <div className="absolute inset-0 bg-primary/20" />
-          )}
-          <div className="absolute inset-0 bg-black/20" />
-        </div>
-        
-        <div className="container px-6 -mt-20 flex flex-col sm:flex-row items-center sm:items-end gap-6 pb-2">
-          <div className="relative group">
-            <input type="file" ref={logoInputRef} className="hidden" accept="image/*" onChange={handleLogoChange} />
-            <Avatar className="h-40 w-40 border-0 bg-transparent shadow-none rounded-none">
-              <AvatarImage src={activeTeam.teamLogoUrl} className="object-contain" />
-              <AvatarFallback className="hero-gradient text-white text-4xl font-black rounded-3xl">{activeTeam.name ? activeTeam.name[0] : 'T'}</AvatarFallback>
-            </Avatar>
-            {isAdmin && (
-              <Button size="icon" variant="secondary" className="absolute bottom-2 right-2 h-10 w-10 rounded-2xl shadow-xl bg-white text-primary" onClick={() => logoInputRef.current?.click()} disabled={isUpdatingLogo}>
-                {isUpdatingLogo ? <Loader2 className="h-5 w-5 animate-spin" /> : <Camera className="h-5 w-5" />}
-              </Button>
-            )}
-          </div>
-          
-          <div className="flex-1 text-center sm:text-left space-y-2 mb-2">
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
-              <h1 className="text-4xl font-black tracking-tight">{activeTeam.name}</h1>
-              <Badge variant="secondary" className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[10px] h-6">
-                {activeTeam.sport || 'General'}
-              </Badge>
-              {activeTeam.isPro && <Badge className="bg-amber-500 text-white border-none font-black uppercase text-[10px] h-6 shadow-lg shadow-amber-500/20">Elite Squad</Badge>}
-            </div>
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-6 text-[10px] font-black text-muted-foreground uppercase tracking-widest">
-              <div className="flex items-center gap-2 px-3 py-1 bg-muted/20 rounded-full border border-black/5" title="Human-readable code for athlete enrollment">
-                <Hash className="h-3 w-3 text-primary opacity-60" /> Squad: {activeTeam.code}
-              </div>
-              <div className="flex items-center gap-2 px-3 py-1 bg-muted/20 rounded-full border border-black/5" title="Immutable internal database reference">
-                <Globe className="h-3 w-3 text-primary opacity-60" /> Active ID: {activeTeam.id.slice(-6).toUpperCase()}
-              </div>
-            </div>
-          </div>
-
-          {isAdmin && (
-            <div className="mb-2 flex gap-2">
-              {isSuperAdmin && (
-                <Button variant="outline" onClick={() => setIsPlanOpen(true)} className="rounded-full h-12 px-6 border-black font-black uppercase text-[10px] tracking-widest gap-2">
-                  <Zap className="h-4 w-4" /> Override Tier
-                </Button>
-              )}
-              <Button onClick={() => setIsEditOpen(true)} className="rounded-full px-8 h-12 font-black shadow-lg shadow-primary/20">
-                <Edit3 className="h-4 w-4 mr-2" /> Edit Squad
-              </Button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2 space-y-8">
-          {isStaff && (
-            <Card className="rounded-[2.5rem] border-none shadow-xl ring-4 ring-primary/5 bg-white overflow-hidden">
-              <CardHeader className="bg-primary/5 border-b flex flex-row items-center justify-between p-8">
-                <div className="flex items-center gap-4">
-                  <div className="bg-primary p-3 rounded-2xl text-white shadow-lg shadow-primary/20">
-                    <ShieldAlert className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-2xl font-black uppercase tracking-tight">Squad Governance</CardTitle>
-                    <CardDescription className="font-bold text-primary text-[10px] uppercase tracking-widest">Staff Authority & Permissions</CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="p-8 space-y-6">
-                <div className="flex items-center justify-between p-6 bg-muted/20 rounded-3xl border-2 border-dashed">
-                  <div className="flex items-center gap-4">
-                    <div className="bg-white p-3 rounded-2xl shadow-sm border"><MessageSquare className="h-5 w-5 text-primary" /></div>
-                    <div>
-                      <p className="text-sm font-black uppercase leading-tight">Parent Feed Comments</p>
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">Allow parents to participate in live feed discussions</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={activeTeam.parentCommentsEnabled}
-                    onCheckedChange={(v) => updateParentAccess({ parentCommentsEnabled: v })}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between p-6 bg-muted/20 rounded-3xl border-2 border-dashed">
-                  <div className="flex items-center gap-4">
-                    <div className="bg-white p-3 rounded-2xl shadow-sm border"><Globe className="h-5 w-5 text-primary" /></div>
-                    <div>
-                      <p className="text-sm font-black uppercase leading-tight">Parent Live Feed Access</p>
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">Allow parents to open the squad live feed</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={activeTeam.parentFeedEnabled !== false}
-                    onCheckedChange={(v) => updateParentAccess({ parentFeedEnabled: v })}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between p-6 bg-muted/20 rounded-3xl border-2 border-dashed">
-                  <div className="flex items-center gap-4">
-                    <div className="bg-white p-3 rounded-2xl shadow-sm border"><Users className="h-5 w-5 text-primary" /></div>
-                    <div>
-                      <p className="text-sm font-black uppercase leading-tight">Parent-to-Parent Chat</p>
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">Allow parents to start private chats with other parents</p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={activeTeam.parentChatEnabled}
-                    onCheckedChange={(v) => updateParentAccess({ parentChatEnabled: v })}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {isAdmin && <Card className="rounded-[2.5rem] border-none shadow-xl ring-1 ring-black/5 overflow-hidden">
-            <CardHeader className="bg-primary p-8 text-white">
-              <div className="flex items-center gap-4">
-                 <div className="bg-white/20 p-3 rounded-2xl"><Camera className="h-6 w-6" /></div>
-                 <div>
-                    <CardTitle className="text-2xl font-black uppercase tracking-tight">Squad Branding</CardTitle>
-                    <CardDescription className="text-white/60 font-bold text-[10px] uppercase tracking-widest">Architectural Team Identity</CardDescription>
-                 </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-8 space-y-8">
-               <div className="flex flex-col md:flex-row gap-8 items-center">
-                  <div className="relative group shrink-0">
-                    <input type="file" ref={logoInputRef} className="hidden" accept="image/*" onChange={handleLogoChange} />
-                    <div 
-                      onClick={() => logoInputRef.current?.click()}
-                      className={cn(
-                        "h-48 w-48 rounded-[2.5rem] border-4 border-dashed border-primary/20 flex flex-col items-center justify-center cursor-pointer hover:border-primary hover:bg-primary/5 transition-all relative overflow-hidden group",
-                        activeTeam.teamLogoUrl ? "border-solid border-primary/40" : ""
-                      )}
-                    >
-                      {activeTeam.teamLogoUrl ? (
-                        <>
-                          <img src={activeTeam.teamLogoUrl} className="w-full h-full object-contain p-4" alt="Squad Logo" />
-                          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white p-4 text-center">
-                             <Camera className="h-8 w-8 mb-2" />
-                             <p className="text-[10px] font-black uppercase tracking-wider">Replace Logo</p>
-                          </div>
-                        </>
-                      ) : (
-                        <div data-testid="team-logo-fallback" className="text-center p-6 space-y-3">
-                           <div className="bg-primary/10 h-16 w-16 rounded-3xl flex items-center justify-center mx-auto text-primary">
-                             {isUpdatingLogo ? <Loader2 className="h-8 w-8 animate-spin" /> : <Plus className="h-8 w-8" />}
-                           </div>
-                           <div>
-                              <p className="font-black text-xs uppercase tracking-tight text-primary">Upload Official Logo</p>
-                              <p className="text-[8px] font-bold text-muted-foreground uppercase mt-1">PNG, JPG up to 1MB</p>
-                           </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  
-                  <div className="flex-1 space-y-4">
-                     <div className="space-y-1">
-                        <h4 className="text-xl font-black uppercase tracking-tight">Identity Synchronization</h4>
-                        <p className="text-xs font-bold text-muted-foreground uppercase leading-relaxed">Your squad logo is the primary identifier across the entire platform. It will appear on match schedules, tournament brackets, and parent communications.</p>
-                     </div>
-                     <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-2 text-emerald-600">
-                           <CheckCircle2 className="h-4 w-4" />
-                           <span className="text-[10px] font-black uppercase tracking-widest">Optimized for Brackets</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-emerald-600">
-                           <CheckCircle2 className="h-4 w-4" />
-                           <span className="text-[10px] font-black uppercase tracking-widest">Spectator Mode Analytics</span>
-                        </div>
-                     </div>
-                     <Button 
-                       variant="outline" 
-                       className="h-12 px-6 rounded-2xl border-2 font-black uppercase text-[10px] tracking-widest w-full sm:w-auto"
-                       onClick={() => logoInputRef.current?.click()}
-                       disabled={isUpdatingLogo}
-                     >
-                       {activeTeam.teamLogoUrl ? "Update Identity Asset" : "Initialize Branding"}
-                     </Button>
-                     {activeTeam.teamLogoUrl && (
-                       <Button
-                         variant="ghost"
-                         className="h-10 px-6 rounded-2xl font-black uppercase text-[10px] tracking-widest text-red-600 hover:bg-red-50 hover:text-red-700 w-full sm:w-auto"
-                         onClick={handleLogoDelete}
-                         disabled={isUpdatingLogo}
-                       >
-                         Remove Identity Asset
-                       </Button>
-                     )}
-                  </div>
-               </div>
-            </CardContent>
-          </Card>}
-
-          <Card className="rounded-[2.5rem] border-none shadow-xl ring-1 ring-black/5 overflow-hidden">
-            <CardHeader className="bg-primary/5 border-b border-primary/5">
-              <CardTitle className="text-xl font-black uppercase tracking-tight">Official Squad Details</CardTitle>
-              <CardDescription className="text-xs font-bold uppercase tracking-widest text-primary/60">Tier: {plans.find(p => p.id === activeTeam.planId)?.name || (activeTeam.planId === 'squad_organization' ? 'Squad Organization' : 'Starter')}</CardDescription>
-            </CardHeader>
-            <CardContent className="pt-8 space-y-8">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">
-                <div className="space-y-2">
-                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Official Name</Label>
-                  <p className="text-xl font-extrabold px-1 uppercase tracking-tight">{activeTeam.name}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Sanctioned Sport</Label>
-                  <p className="text-xl font-extrabold px-1 uppercase tracking-tight">{activeTeam.sport || 'General Squad'}</p>
-                </div>
-                <div className="space-y-2 col-span-full">
-                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Squad Bio</Label>
-                  <p className="text-base font-bold px-1 text-foreground/80 leading-relaxed italic">
-                    {activeTeam.description || 'No squad biography has been established.'}
-                  </p>
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Contact Email</Label>
-                  <p className="text-sm font-bold px-1 flex items-center gap-2 text-primary lowercase"><Mail className="h-4 w-4" />{activeTeam.contactEmail || 'No email registered'}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Contact Phone</Label>
-                  <p className="text-sm font-bold px-1 flex items-center gap-2 text-primary"><Phone className="h-4 w-4" />{activeTeam.contactPhone || 'No phone registered'}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <aside className="space-y-8">
-          <Card className="rounded-[2rem] border-none shadow-xl bg-primary text-primary-foreground overflow-hidden group">
+        <div className="grid max-w-6xl items-start gap-5 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+        <aside className="min-w-0">
+          <Card className="rounded-4xl border-none shadow-xl bg-primary text-primary-foreground overflow-hidden group">
             <CardContent className="p-8 space-y-6">
               <div className="space-y-1">
-                <Badge className="bg-white/20 text-white border-none font-black uppercase tracking-widest text-[8px] h-5 px-2">Recruitment Hub</Badge>
-                <h3 className="text-2xl font-black tracking-tight uppercase">Recruit Teammates</h3>
+                <Badge className="bg-white/20 text-white border-none font-black uppercase tracking-widest text-[8px] h-5 px-2">Team invitations</Badge>
+                <h3 className="text-2xl font-black tracking-tight uppercase">Invitations &amp; Onboarding</h3>
                 <p className="text-xs font-bold text-white/60 uppercase tracking-widest">Growth & Enrollment</p>
               </div>
               
@@ -721,7 +610,7 @@ export default function TeamProfilePage() {
                 </div>
                 {!isLocked && isAdmin && (
                   <Button variant="ghost" className="h-8 px-4 rounded-lg bg-white/10 text-white font-black text-[8px] uppercase hover:bg-white hover:text-primary mt-2" onClick={() => { setNewCode(activeTeam.code || ""); setIsCodeEditOpen(true); }}>
-                    Customize Identity
+                    Change join code
                   </Button>
                 )}
                 {isLocked && (
@@ -730,9 +619,10 @@ export default function TeamProfilePage() {
               </div>
 
               <div className="space-y-3">
-                <p className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 px-1">Recruitment Pipeline</p>
-                <Button variant="secondary" className="w-full h-12 rounded-xl font-black bg-white text-primary flex items-center justify-between px-6" onClick={handleCopyRecruitmentUrl}>
-                  <span className="text-[10px] uppercase tracking-widest">Copy Recruitment Link</span>
+                {(isSuperAdmin || activeTeam.ownerUserId === firebaseUser?.uid) && <CoachInvites key={activeTeam.id} teamId={activeTeam.id} />}
+                {isAdmin && recruitmentUrl && (activeTeam.code || activeTeam.teamCode || activeTeam.inviteCode) && <TeamWelcomeBuilder color={activeTeam.primaryColor} season={activeTeam.seasonName} key={activeTeam.id} teamId={activeTeam.id} roster={members.filter(member=>member.teamId===activeTeam.id)} logo={activeTeam.teamLogoUrl} name={activeTeam.name} sport={activeTeam.sport || ''} contact={[activeTeam.coachName || user?.name,activeTeam.contactEmail || activeTeam.contactPhone || user?.email].filter(Boolean).join(' · ')} invitation={recruitmentUrl} />}
+                <Button variant="secondary" className="w-full h-12 rounded-xl font-black bg-white text-primary flex items-center justify-between px-6" disabled={!recruitmentUrl} onClick={handleCopyRecruitmentUrl}>
+                  <span className="text-[10px] uppercase tracking-widest">Copy invite link</span>
                   <ExternalLink className="h-4 w-4" />
                 </Button>
                 <div className="bg-black/20 p-4 rounded-xl border border-white/5 flex items-start gap-3">
@@ -750,10 +640,10 @@ export default function TeamProfilePage() {
           <Dialog open={isCodeEditOpen} onOpenChange={setIsCodeEditOpen}>
             <DialogContent className="rounded-[2.5rem] sm:max-w-md border-none shadow-2xl p-0 overflow-hidden text-foreground">
               <DialogTitle className="sr-only">Customize Squad Identity</DialogTitle>
-              <div className="h-2 bg-primary w-full" />
+
               <div className="p-8 space-y-8">
                 <DialogHeader>
-                  <DialogTitle className="text-2xl font-black uppercase tracking-tight text-foreground">Finalize Identity</DialogTitle>
+                  <DialogTitle className="text-2xl font-black uppercase tracking-tight text-foreground">Change team join code</DialogTitle>
                   <DialogDescription className="font-bold text-primary uppercase text-[10px] tracking-widest">Customize once every 24 hours</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
@@ -772,6 +662,7 @@ export default function TeamProfilePage() {
                       maxLength={20}
                       onChange={e => setNewCode(e.target.value.toUpperCase().replace(/\s+/g, ''))}
                     />
+                    <Button variant="outline" onClick={()=>setNewCode(generateTeamJoinCode())}>Generate a new code</Button>
                     {newCode.length > 0 && newCode.length < 8 && (
                       <p className="text-[10px] text-destructive font-bold ml-1">Minimum 8 characters ({8 - newCode.length} more needed)</p>
                     )}
@@ -785,37 +676,152 @@ export default function TeamProfilePage() {
                 </div>
                 <DialogFooter>
                   <Button className="w-full h-14 rounded-full text-sm font-black uppercase tracking-widest shadow-xl shadow-primary/20 active:scale-95 transition-all" onClick={handleCodeUpdate} disabled={isProcessing || newCode.length < 8}>
-                    {isProcessing ? <Loader2 className="h-5 w-5 animate-spin" /> : "Authorize Identity Update"}
+                    {isProcessing ? <Loader2 className="h-5 w-5 animate-spin" /> : "Save team code"}
                   </Button>
                 </DialogFooter>
               </div>
             </DialogContent>
           </Dialog>
         </aside>
-      </div>
+          {isStaff && (
+            <Card className="rounded-[2.5rem] border-none shadow-xl ring-4 ring-primary/5 bg-white overflow-hidden">
+              <CardHeader className="bg-primary/5 border-b flex flex-row items-center justify-between p-8">
+                <div className="flex items-center gap-4">
+                  <div className="bg-primary p-3 rounded-2xl text-white shadow-lg shadow-primary/20">
+                    <ShieldAlert className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-2xl font-black uppercase tracking-tight">Communication permissions</CardTitle>
+                    <CardDescription className="font-bold text-primary text-[10px] uppercase tracking-widest">Staff Authority & Permissions</CardDescription>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-6 space-y-3">
+                <div className="flex items-center justify-between gap-3 p-4 bg-muted/30 rounded-2xl border">
+                  <div className="flex items-center gap-4">
+                    <div className="bg-white p-3 rounded-2xl shadow-sm border"><MessageSquare className="h-5 w-5 text-primary" /></div>
+                    <div>
+                      <p className="text-sm font-black uppercase leading-tight">Parent Feed Comments</p>
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">Allow parents to participate in live feed discussions</p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={activeTeam.parentCommentsEnabled}
+                    onCheckedChange={(v) => updateParentAccess({ parentCommentsEnabled: v })}
+                  />
+                </div>
 
-      {/* ── Squad Roster Card ── visible to all members ────────────── */}
-      <Link href="/roster">
-        <Card className="rounded-[2.5rem] border-none shadow-xl bg-white overflow-hidden group hover:shadow-2xl transition-all cursor-pointer ring-1 ring-black/5">
-          <CardContent className="p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-6">
-            <div className="bg-primary/10 p-5 rounded-[1.5rem] text-primary shadow-inner shrink-0">
-              <Users className="h-10 w-10" />
+                <div className="flex items-center justify-between gap-3 p-4 bg-muted/30 rounded-2xl border">
+                  <div className="flex items-center gap-4">
+                    <div className="bg-white p-3 rounded-2xl shadow-sm border"><Globe className="h-5 w-5 text-primary" /></div>
+                    <div>
+                      <p className="text-sm font-black uppercase leading-tight">Parent Live Feed Access</p>
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">Allow parents to open the squad live feed</p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={activeTeam.parentFeedEnabled !== false}
+                    onCheckedChange={(v) => updateParentAccess({ parentFeedEnabled: v })}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 p-4 bg-muted/30 rounded-2xl border">
+                  <div className="flex items-center gap-4">
+                    <div className="bg-white p-3 rounded-2xl shadow-sm border"><Users className="h-5 w-5 text-primary" /></div>
+                    <div>
+                      <p className="text-sm font-black uppercase leading-tight">Parent-to-Parent Chat</p>
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-tighter">Allow parents to start private chats with other parents</p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={activeTeam.parentChatEnabled}
+                    onCheckedChange={(v) => updateParentAccess({ parentChatEnabled: v })}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+         </div>
+        </TabsContent>
+        {(isStaff || isAdmin) && <TabsContent value="tools" className="space-y-5">
+      {isAdmin && <GameStatSettings key={activeTeam.id} teamId={activeTeam.id} />}
+
+      {isStaff && (
+        <Card className="rounded-[2.5rem] border-primary/15 shadow-sm bg-card text-card-foreground overflow-hidden relative group">
+          <div className="absolute top-0 right-0 p-8 opacity-10 -rotate-12 pointer-events-none group-hover:scale-110 transition-transform duration-700">
+            <ShieldAlert className="h-48 w-48" />
+          </div>
+          <CardHeader className="p-8 lg:p-10 relative z-10 border-b border-primary/10 bg-primary/5">
+            <div className="flex items-center gap-4">
+              <div className="bg-primary p-3 rounded-2xl text-white shadow-lg">
+                <Terminal className="h-6 w-6" />
+              </div>
+              <div>
+                <CardTitle className="text-2xl font-black uppercase tracking-tight">Team shortcuts</CardTitle>
+                <CardDescription className="text-primary font-bold text-[10px] uppercase tracking-widest">Team management</CardDescription>
+              </div>
             </div>
-            <div className="flex-1 min-w-0 text-center sm:text-left">
-              <Badge className="bg-primary/10 text-primary border-none font-black uppercase text-[9px] h-6 px-3 mb-2">Personnel Database</Badge>
-              <h3 className="text-2xl font-black uppercase tracking-tight group-hover:text-primary transition-colors">Squad Roster</h3>
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest mt-1">
-                {members.length} Active Members • View Profiles & Intelligence
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Button className="rounded-2xl h-11 px-6 font-black uppercase text-xs shadow-lg shadow-primary/20">
-                Open Roster <ChevronRight className="ml-2 h-4 w-4" />
+          </CardHeader>
+          <CardContent className="p-8 lg:p-10 relative z-10">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              {canAccessCoachesCorner && (
+                <Button asChild variant="outline" className="h-20 rounded-2xl bg-background border-border hover:border-primary/40 hover:bg-primary/5 text-foreground font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
+                  <Link href="/coaches-corner" className="flex items-center w-full">
+                    <PenTool className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
+                    <div className="flex flex-col items-start min-w-0 ml-3">
+                      <span>Coaches Corner</span>
+                      <span className="text-[10px] normal-case tracking-normal text-muted-foreground">Docs & Waivers</span>
+                    </div>
+                  </Link>
+                </Button>
+              )}
+              <Button asChild variant="outline" className="h-20 rounded-2xl bg-background border-border hover:border-primary/40 hover:bg-primary/5 text-foreground font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
+                <Link href="/leagues" className="flex items-center w-full">
+                  <Shield className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
+                  <div className="flex flex-col items-start min-w-0 ml-3">
+                    <span>Leagues Hub</span>
+                    <span className="text-[10px] normal-case tracking-normal text-muted-foreground">Standings & Invites</span>
+                  </div>
+                </Link>
+              </Button>
+              {(isSuperAdmin || activeTeam?.ownerUserId === firebaseUser?.uid) && (
+                <Button asChild variant="outline" className="h-20 rounded-2xl bg-background border-border hover:border-primary/40 hover:bg-primary/5 text-foreground font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
+                  <Link href="/facilities" className="flex items-center w-full">
+                    <MapPin className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
+                    <div className="flex flex-col items-start min-w-0 ml-3">
+                      <span>Facilities</span>
+                      <span className="text-[10px] normal-case tracking-normal text-muted-foreground">Venue Control</span>
+                    </div>
+                  </Link>
+                </Button>
+              )}
+              <Button asChild variant="outline" className="h-20 rounded-2xl bg-background border-border hover:border-primary/40 hover:bg-primary/5 text-foreground font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
+                <Link href="/roster" className="flex items-center w-full">
+                  <Users className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
+                  <div className="flex flex-col items-start min-w-0 ml-3">
+                    <span>Squad Roster</span>
+                    <span className="text-[10px] normal-case tracking-normal text-muted-foreground">Members & Profiles</span>
+                  </div>
+                </Link>
+              </Button>
+              <Button asChild variant="outline" className="h-20 rounded-2xl bg-background border-border hover:border-primary/40 hover:bg-primary/5 text-foreground font-black uppercase text-[10px] tracking-widest justify-start gap-4 px-6 group/btn">
+                <Link href="/equipment" className="flex items-center w-full">
+                  <Package className="h-6 w-6 text-primary group-hover/btn:scale-110 transition-transform" />
+                  <div className="flex flex-col items-start min-w-0 ml-3">
+                    <span>Equipment</span>
+                    <span className="text-[10px] normal-case tracking-normal text-muted-foreground">Inventory Vault</span>
+                  </div>
+                </Link>
               </Button>
             </div>
           </CardContent>
         </Card>
-      </Link>
+      )}
+
+        </TabsContent>}
+      </Tabs>
+      <OrganizerGuide kind="team" />
 
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
         <DialogContent className="rounded-[2.5rem] sm:max-w-lg overflow-hidden p-0 border-none shadow-2xl">
@@ -869,19 +875,29 @@ export default function TeamProfilePage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isPlanOpen} onOpenChange={setIsPlanOpen}>
-        <DialogContent className="rounded-[2.5rem] sm:max-w-md">
-          <DialogHeader><DialogTitle className="text-2xl font-black uppercase">Admin Plan Override</DialogTitle></DialogHeader>
-          <div className="py-6 space-y-4">
-            <div className="space-y-2">
-              <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Select Tier</Label>
-              <Select value={selectedPlanId} onValueChange={setSelectedPlanId}>
-                <SelectTrigger className="h-14 rounded-xl border-2 font-bold"><SelectValue /></SelectTrigger>
-                <SelectContent className="rounded-xl">{plans.map(p => (<SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>))}</SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter><Button className="w-full h-14 rounded-2xl text-lg font-black bg-black" onClick={handleUpdatePlan}>Assign Tier</Button></DialogFooter>
+      <Dialog open={isPlanOpen} onOpenChange={open => { if (!savingPlan) setIsPlanOpen(open); }}>
+        <DialogContent className="left-1/2 top-1/2 h-auto w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-3xl sm:max-w-md sm:rounded-3xl">
+          <DialogHeader className="border-b bg-muted/30 px-6 py-5 pr-16 text-left">
+            <DialogTitle className="text-xl font-bold">Change team plan</DialogTitle>
+            <DialogDescription>Choose the level of access for {activeTeam.name}.</DialogDescription>
+          </DialogHeader>
+          <fieldset disabled={savingPlan} className="space-y-2 px-6 py-5">
+            <legend className="sr-only">Team plan</legend>
+            {[{ id: 'free', name: 'Starter (free)' }, { id: 'team', name: 'Pro' }].map(plan => (
+              <label key={plan.id} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 focus-within:ring-2 focus-within:ring-primary ${selectedPlanId === plan.id ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                <input type="radio" name="team-plan" value={plan.id} checked={selectedPlanId === plan.id}
+                  onChange={() => setSelectedPlanId(plan.id)} className="h-4 w-4 accent-primary" />
+                <span className="font-semibold">{plan.name}</span>
+                {plan.id === currentTeamTier && <span className="ml-auto text-xs text-muted-foreground">Current</span>}
+              </label>
+            ))}
+          </fieldset>
+          <DialogFooter className="gap-2 border-t px-6 py-4">
+            <Button variant="outline" disabled={savingPlan} onClick={() => setIsPlanOpen(false)}>Cancel</Button>
+            <Button disabled={savingPlan || selectedPlanId === currentTeamTier} onClick={handleUpdatePlan}>
+              {savingPlan ? 'Saving…' : 'Save team plan'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

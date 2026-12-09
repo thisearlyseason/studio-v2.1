@@ -1,3 +1,5 @@
+import { checkSeasonWrite, seasonDataScope, SeasonClosed } from '@/lib/server-season-access';
+import { blockRef } from '@/lib/server-moderation';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { verifyFirebaseToken } from '@/lib/api-auth';
@@ -36,10 +38,12 @@ export async function POST(req: NextRequest) {
     if (rateLimit) return rateLimit;
     await awaitLocalCertificationRequestBarrier(req.headers);
 
-    const teamRef = adminDb.collection('teams').doc(teamId);
-    const chatRef = teamRef.collection('groupChats').doc(chatId);
-    const messageRef = teamRef.collection('groupChats').doc(chatId).collection('messages').doc(messageId);
+    const scope = await seasonDataScope(teamId, req.headers);
+    const teamRef = scope.stableTeamRef;
+    const chatRef = scope.collection('groupChats').doc(chatId);
+    const messageRef = scope.collection('groupChats').doc(chatId).collection(scope.seasonId === 'original' ? 'messages' : 'seasonMessages').doc(messageId);
     await adminDb.runTransaction(async (transaction) => {
+      await checkSeasonWrite(transaction,scope);
       const [team, chat, message] = await Promise.all([
         transaction.get(teamRef),
         transaction.get(chatRef),
@@ -52,7 +56,7 @@ export async function POST(req: NextRequest) {
       const sourceMemberId = typeof memberAuthority?.memberId === 'string' ? memberAuthority.memberId : auth.uid;
       const hasActiveMembership = isPrivileged
         ? true
-        : await transaction.get(adminDb.collection('teams').doc(sourceTeamId).collection('members').doc(sourceMemberId)).then(member => {
+        : await transaction.get((sourceTeamId === teamId ? scope : await seasonDataScope(sourceTeamId,req.headers)).collection('members').doc(sourceMemberId)).then(member => {
           const data = member.data();
           return member.exists && data?.status !== 'removed' && data?.isDeleted !== true &&
             (data?.userId === auth.uid || sourceMemberId === auth.uid);
@@ -63,13 +67,17 @@ export async function POST(req: NextRequest) {
         chat.data()?.isDeleted === true ||
         team.data()?.features?.tacticalChat === false ||
         (
-          !isPrivileged &&
-          (!chatMembers.includes(auth.uid) || !hasActiveMembership)
+          !chatMembers.includes(auth.uid) || !hasActiveMembership
         )
       ) {
         throw new Error('FORBIDDEN');
       }
       if (!message.exists) throw new Error('NOT_FOUND');
+      const authorId = message.data()?.authorId || message.data()?.senderId;
+      if (typeof authorId === 'string' && authorId && authorId !== auth.uid) {
+        const blocks = await Promise.all([transaction.get(blockRef(auth.uid, authorId)), transaction.get(blockRef(authorId, auth.uid))]);
+        if (blocks.some(block => block.exists)) throw new Error('FORBIDDEN');
+      }
 
       const poll = message.data()?.poll;
       if (message.data()?.isDeleted === true) throw new Error('NOT_FOUND');
@@ -78,6 +86,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ success: true });
   } catch (err: any) {
+    if(err instanceof SeasonClosed)return NextResponse.json({error:err.message},{status:409});
     if (err instanceof RequestBodyError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

@@ -1,5 +1,7 @@
 "use client";
 
+import { calendarEventDate } from '@/lib/calendar-event-date';
+import { useActionReady } from '@/hooks/use-action-ready';
 import React, { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
@@ -27,7 +29,7 @@ import {
   Lock
 } from 'lucide-react';
 import { format, isBefore, startOfDay } from 'date-fns';
-import { useTeam, TeamEvent, Member } from '@/components/providers/team-provider';
+import { useTeam } from '@/components/providers/team-provider';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -64,25 +66,20 @@ const RSVP_STATUSES = [
   { id: 'no_response', label: 'No Response', icon: AlertCircle, color: 'text-muted-foreground', bg: 'bg-muted/10' }
 ];
 
+function formatAttendanceDate(value: unknown, pattern: string) {
+  const date = calendarEventDate(value);
+  return date ? format(date, pattern) : 'Date unavailable';
+}
+
 export default function AttendanceTrackingPage() {
   const router = useRouter();
-  const { members, activeTeamEvents, activeTeam, updateRSVP, isStaff, isSuperAdmin } = useTeam();
+  const { user, members, isMembersLoading, membersReadFailed, retryAttendance, homeDataStatus, activeTeamEvents, activeTeam, updateRSVP, isStaff, isSuperAdmin, isTeamAccessLoading } = useTeam();
   const canAccessCoachesCorner = hasCoachesCornerEntitlement(activeTeam, isSuperAdmin);
   
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'name' | 'attendance'>('name');
   const [filterType, setFilterType] = useState<'all' | 'game' | 'practice'>('all');
-  type AthleteWithStats = Member & {
-    stats: {
-      going: number;
-      maybe: number;
-      declined: number;
-      noResponse: number;
-      rate: number;
-    }
-  };
-
-  const [selectedAthlete, setSelectedAthlete] = useState<AthleteWithStats | null>(null);
+  const [selectedAthleteId, setSelectedAthleteId] = useState<string | null>(null);
   const [includePast, setIncludePast] = useState(false);
 
   // Tactical data pipeline: Filter events to games only (or all if selected) and sort by proximity
@@ -96,41 +93,49 @@ export default function AttendanceTrackingPage() {
     }
     
     if (!includePast) {
-      filtered = filtered.filter(e => !isBefore(new Date(e.date), startOfDay(new Date())));
+      const today = startOfDay(new Date());
+      filtered = filtered.filter(event => {
+        const end = calendarEventDate(event.endDate || event.date);
+        return end && !isBefore(end, today);
+      });
     }
     
-    return filtered.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    return [...filtered].sort((a, b) => (calendarEventDate(a.date)?.getTime() || 0) - (calendarEventDate(b.date)?.getTime() || 0));
   }, [activeTeamEvents, filterType, includePast]);
 
-  // Player roster pipeline
-  const athletes = useMemo(() => {
-    return members.filter(m => !hasStaffRole(m))
-      .filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase()))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [members, searchTerm]);
+  const responseCounts = useMemo(() => {
+    const counts = new Map<string, { going: number; maybe: number; declined: number }>();
+    for (const event of trackedEvents) {
+      for (const [id, status] of Object.entries(event.userRsvps || {})) {
+        const row = counts.get(id) || { going: 0, maybe: 0, declined: 0 };
+        if (status === 'going') row.going++;
+        else if (status === 'maybe') row.maybe++;
+        else if (status === 'declined' || status === 'no') row.declined++;
+        counts.set(id, row);
+      }
+    }
+    return counts;
+  }, [trackedEvents]);
 
-  // Attendance analytics pipeline
+  const athletes = useMemo(() => members.filter(member =>
+    !hasStaffRole(member) || responseCounts.has(member.id)
+  ), [members, responseCounts]);
+
   const athletesWithStats = useMemo(() => {
+    const total = trackedEvents.length;
     return athletes.map(athlete => {
-      let going = 0, maybe = 0, declined = 0, noResponse = 0;
-      
-      trackedEvents.forEach(event => {
-        const rsvp = event.userRsvps?.[athlete.id] || 'no_response';
-        if (rsvp === 'going') going++;
-        else if (rsvp === 'maybe') maybe++;
-        else if (rsvp === 'declined' || rsvp === 'no') declined++;
-        else noResponse++;
-      });
-      
-      const total = trackedEvents.length;
+      const { going, maybe, declined } = responseCounts.get(athlete.id) || { going: 0, maybe: 0, declined: 0 };
+      const noResponse = total - going - maybe - declined;
       const rate = total > 0 ? (going / total) * 100 : 0;
-      
       return { ...athlete, stats: { going, maybe, declined, noResponse, rate } };
     }).sort((a, b) => {
-      if (sortBy === 'attendance') return b.stats.rate - a.stats.rate;
+      if (sortBy === 'attendance' && b.stats.rate !== a.stats.rate) return b.stats.rate - a.stats.rate;
       return a.name.localeCompare(b.name);
     });
-  }, [athletes, trackedEvents, sortBy]);
+  }, [athletes, responseCounts, trackedEvents.length, sortBy]);
+
+  const visibleAthletes = athletesWithStats.filter(athlete => athlete.name.toLowerCase().includes(searchTerm.trim().toLowerCase()));
+  const selectedAthlete = athletesWithStats.find(athlete => athlete.id === selectedAthleteId);
 
   const handleOverrideRSVP = async (athleteId: string, eventId: string, status: string) => {
     try {
@@ -148,10 +153,22 @@ export default function AttendanceTrackingPage() {
     }
   };
 
+  useActionReady('attendance', user?.role, activeTeam?.id, isStaff && canAccessCoachesCorner && !homeDataStatus.eventsLoading && !homeDataStatus.eventsError && !isMembersLoading && !membersReadFailed);
+  const failedReads = [membersReadFailed && 'roster', homeDataStatus.eventsError && 'schedule'].filter(Boolean).join(' and ');
+  const pendingReads = [isMembersLoading && 'roster', homeDataStatus.eventsLoading && 'schedule'].filter(Boolean).join(' and ');
+  if (activeTeam && (membersReadFailed || isMembersLoading || (isStaff && canAccessCoachesCorner && (failedReads || pendingReads)))) {
+    return <div className="space-y-3 p-6">
+      <p role={failedReads ? 'alert' : 'status'}>{failedReads ? `Could not load the ${failedReads}.` : `Loading the ${pendingReads}…`}</p>
+      <Button variant="outline" onClick={retryAttendance}>Retry attendance</Button>
+    </div>;
+  }
+  if (isTeamAccessLoading && (!isStaff || !activeTeam)) {
+    return <div role="status" className="p-6">Loading squad access…</div>;
+  }
   if (!isStaff || !canAccessCoachesCorner) {
     return (
       <div className="flex min-h-[55vh] items-center justify-center p-6">
-        <Card className="w-full max-w-xl rounded-[2rem] border-2 border-dashed p-10 text-center">
+        <Card className="w-full max-w-xl rounded-4xl border-2 border-dashed p-10 text-center">
           <Lock className="mx-auto mb-5 h-12 w-12 text-primary" />
           <h1 className="text-2xl font-black uppercase">Pro Squad Required</h1>
           <p className="mt-3 text-sm font-semibold text-muted-foreground">
@@ -176,7 +193,7 @@ export default function AttendanceTrackingPage() {
             </Button>
             <div>
               <div className="flex items-center gap-2">
-                <Badge className="bg-primary/10 text-primary border-none font-black uppercase text-[9px] h-6 px-3 tracking-widest">Attendance Intel</Badge>
+                <Badge className="bg-primary/10 text-primary border-none font-black uppercase text-[9px] h-6 px-3 tracking-widest">Attendance details</Badge>
                 <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               </div>
               <h1 className="text-4xl font-black uppercase tracking-tighter text-foreground mt-1">RSVP Matrix</h1>
@@ -228,7 +245,7 @@ export default function AttendanceTrackingPage() {
           <div className="relative z-10 space-y-2">
             <p className="text-[10px] font-black uppercase text-primary tracking-widest leading-none">Total Events</p>
             <p className="text-5xl font-black tracking-tighter leading-none italic">{trackedEvents.length}</p>
-            <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest pt-2">Active Intelligence Log</p>
+            <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest pt-2">Activity log</p>
           </div>
         </Card>
 
@@ -267,7 +284,7 @@ export default function AttendanceTrackingPage() {
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                            <Users className="h-3 w-3 text-primary" />
-                           <span className="text-[10px] font-black uppercase text-primary tracking-widest">Team Deployment</span>
+                           <span className="text-[10px] font-black uppercase text-primary tracking-widest">Team attendance</span>
                         </div>
                         <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg" onClick={() => setSortBy(s => s === 'name' ? 'attendance' : 'name')}>
                           <ArrowUpDown className="h-3 w-3 text-muted-foreground" />
@@ -281,7 +298,7 @@ export default function AttendanceTrackingPage() {
                              <Badge variant="outline" className={cn("text-[7px] font-black uppercase px-2 h-4 border-none text-white", event.eventType === 'game' ? 'bg-primary shadow-lg shadow-primary/20' : 'bg-emerald-600 shadow-lg shadow-emerald-600/20')}>{event.eventType}</Badge>
                           </div>
                           <h4 className="font-black text-xs uppercase italic tracking-tighter truncate leading-none max-w-[200px] mx-auto">{event.title}</h4>
-                          <p className="text-[9px] font-bold text-muted-foreground uppercase">{format(new Date(event.date), 'MMM dd')}</p>
+                          <p className="text-[9px] font-bold text-muted-foreground uppercase">{formatAttendanceDate(event.date, 'MMM dd')}</p>
                         </div>
                       </th>
                     ))}
@@ -291,7 +308,7 @@ export default function AttendanceTrackingPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-primary/5">
-                  {athletesWithStats.map((athlete) => (
+                  {visibleAthletes.map((athlete) => (
                     <tr key={athlete.id} className="group hover:bg-muted/5 transition-all">
                       <td className="p-6 sticky left-0 bg-white group-hover:bg-muted/5 z-20 transition-all border-r border-primary/5 shadow-[10px_0_15px_-10px_rgba(0,0,0,0.1)]">
                         <div className="flex items-center gap-4">
@@ -319,43 +336,21 @@ export default function AttendanceTrackingPage() {
 
                         return (
                           <td key={event.id} className="p-4 text-center border-l border-primary/5">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <button className={cn(
-                                  "w-[240px] h-[60px] mx-auto rounded-2xl flex flex-col items-center justify-center gap-1.5 border-2 border-transparent transition-all hover:bg-white hover:shadow-xl hover:border-primary/20 hover:scale-[1.02] active:scale-95 group/cell px-4",
-                                  statusObj.bg
-                                )}>
-                                  <div className="flex items-center gap-2">
-                                    <Icon className={cn("h-4 w-4 transition-transform group-hover/cell:scale-110", statusObj.color)} />
-                                    <span className={cn("text-[9px] font-black uppercase tracking-widest", statusObj.color)}>{statusObj.label}</span>
-                                  </div>
-                                  <div className="w-12 h-0.5 rounded-full bg-current opacity-20" />
-                                </button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="center" className="rounded-2xl border-none shadow-2xl p-2 min-w-[180px]">
-                                <DropdownMenuLabel className="text-[9px] font-black uppercase text-muted-foreground px-3 mb-2 tracking-widest flex items-center gap-2">
-                                  <Zap className="h-3 w-3 text-primary" /> Tactical Override
-                                </DropdownMenuLabel>
-                                {RSVP_STATUSES.slice(0, 3).map(s => {
-                                   const SIcon = s.icon;
-                                   return (
-                                     <DropdownMenuItem key={s.id} onClick={() => handleOverrideRSVP(athlete.id, event.id, s.id)} className="rounded-xl font-black text-[10px] uppercase px-3 h-11 gap-3 cursor-pointer">
-                                       <div className={cn("p-1.5 rounded-lg", s.bg)}>
-                                         <SIcon className={cn("h-3.5 w-3.5", s.color)} />
-                                       </div>
-                                       {s.label}
-                                     </DropdownMenuItem>
-                                   );
-                                })}
-                                <DropdownMenuSeparator className="bg-primary/5 mx-2 my-2" />
-                                <DropdownMenuItem onClick={() => handleOverrideRSVP(athlete.id, event.id, 'no_response')} className="rounded-xl font-black text-[10px] uppercase px-3 h-11 gap-3 cursor-pointer text-muted-foreground opacity-60">
-                                   <div className="p-1.5 rounded-lg bg-muted">
-                                     <AlertCircle className="h-3.5 w-3.5" />
-                                   </div>
-                                   Reset Intel
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
+                            <label className={cn(
+                              "relative mx-auto flex h-[60px] w-[240px] items-center justify-center gap-2 rounded-2xl focus-within:ring-2 focus-within:ring-primary",
+                              statusObj.bg
+                            )}>
+                              <Icon aria-hidden="true" className={cn("h-4 w-4", statusObj.color)} />
+                              <span aria-hidden="true" className={cn("text-[9px] font-black uppercase tracking-widest", statusObj.color)}>{statusObj.label}</span>
+                              <select
+                                aria-label={`Attendance for ${athlete.name} at ${event.title}`}
+                                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                                value={statusObj.id}
+                                onChange={change => handleOverrideRSVP(athlete.id, event.id, change.currentTarget.value)}
+                              >
+                                {RSVP_STATUSES.map(status => <option key={status.id} value={status.id}>{status.label}</option>)}
+                              </select>
+                            </label>
                           </td>
                         );
                       })}
@@ -388,7 +383,7 @@ export default function AttendanceTrackingPage() {
             <ArrowUpDown className="h-3 w-3 mr-2" /> {sortBy}
           </Button>
         </div>
-        {athletesWithStats.map((athlete) => {
+        {visibleAthletes.map((athlete) => {
           const nextEvent = trackedEvents[0];
           const rsvp = nextEvent?.userRsvps?.[athlete.id] || 'no_response';
           const statusObj = RSVP_STATUSES.find(s => (s.id === 'declined' && rsvp === 'no') || s.id === rsvp) || RSVP_STATUSES[3];
@@ -397,7 +392,7 @@ export default function AttendanceTrackingPage() {
             <Card 
               key={athlete.id} 
               className="rounded-3xl border-none shadow-md ring-1 ring-black/5 overflow-hidden bg-white active:scale-95 transition-all"
-              onClick={() => setSelectedAthlete(athlete)}
+              onClick={() => setSelectedAthleteId(athlete.id)}
             >
               <div className="p-5 flex items-center gap-4">
                 <div className="relative">
@@ -430,7 +425,7 @@ export default function AttendanceTrackingPage() {
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-white rounded-xl shadow-sm"><Calendar className="h-3.5 w-3.5 text-primary" /></div>
                       <div className="min-w-0">
-                        <p className="text-[8px] font-black text-primary uppercase tracking-[0.2em] leading-none mb-1">Next Deployment</p>
+                        <p className="text-[8px] font-black text-primary uppercase tracking-[0.2em] leading-none mb-1">Next event</p>
                         <p className="text-[10px] font-black uppercase truncate max-w-[150px]">{nextEvent.title}</p>
                       </div>
                     </div>
@@ -444,7 +439,7 @@ export default function AttendanceTrackingPage() {
       </div>
 
       {/* Athlete History Dialog */}
-      <Dialog open={!!selectedAthlete} onOpenChange={(open: boolean) => !open && setSelectedAthlete(null)}>
+      <Dialog open={!!selectedAthlete} onOpenChange={(open: boolean) => !open && setSelectedAthleteId(null)}>
         <DialogContent className="sm:max-w-2xl p-0 sm:rounded-[2.5rem] border-none shadow-2xl bg-white overflow-hidden flex flex-col max-h-[90vh]">
           <DialogTitle className="sr-only">Athlete Attendance History</DialogTitle>
           {selectedAthlete && (
@@ -453,7 +448,7 @@ export default function AttendanceTrackingPage() {
                 <div className="absolute top-0 right-0 p-8 opacity-10 -rotate-12 pointer-events-none">
                   <HistoryIcon className="h-32 w-32" />
                 </div>
-                <Avatar className="h-20 w-20 rounded-[2rem] border-2 border-primary ring-4 ring-primary/20">
+                <Avatar className="h-20 w-20 rounded-4xl border-2 border-primary ring-4 ring-primary/20">
                   <AvatarImage src={selectedAthlete.avatar} />
                   <AvatarFallback className="text-xl font-black">{selectedAthlete.name[0]}</AvatarFallback>
                 </Avatar>
@@ -481,7 +476,7 @@ export default function AttendanceTrackingPage() {
                   </div>
                   
                   <div className="space-y-4 pt-4">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-primary">Deployment Records</p>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-primary">Attendance records</p>
                     <div className="space-y-3">
                       {trackedEvents.map(event => {
                         const rsvp = event.userRsvps?.[selectedAthlete.id] || 'no_response';
@@ -494,7 +489,7 @@ export default function AttendanceTrackingPage() {
                               </div>
                               <div>
                                 <p className="text-[11px] font-black uppercase leading-none mb-1">{event.title}</p>
-                                <p className="text-[8px] font-bold text-muted-foreground uppercase">{format(new Date(event.date), 'MMM dd, yyyy')}</p>
+                                <p className="text-[8px] font-bold text-muted-foreground uppercase">{formatAttendanceDate(event.date, 'MMM dd, yyyy')}</p>
                               </div>
                             </div>
                             <Badge className={cn("text-[8px] font-black uppercase border-none px-3 h-6", statusObj.bg, statusObj.color)}>
@@ -508,7 +503,7 @@ export default function AttendanceTrackingPage() {
                 </div>
               </ScrollArea>
               <div className="p-6 border-t bg-muted/10 flex justify-end">
-                <Button className="rounded-xl font-black uppercase text-[10px] h-10 px-8" onClick={() => setSelectedAthlete(null)}>Close Intel</Button>
+                <Button className="rounded-xl font-black uppercase text-[10px] h-10 px-8" onClick={() => setSelectedAthleteId(null)}>Close details</Button>
               </div>
             </>
           )}
@@ -519,7 +514,7 @@ export default function AttendanceTrackingPage() {
       <div className="flex justify-center">
         <Button 
           variant="outline" 
-          className="rounded-[2rem] border-2 h-16 px-10 font-black uppercase text-xs tracking-[0.2em] shadow-xl group overflow-hidden relative"
+          className="rounded-4xl border-2 h-16 px-10 font-black uppercase text-xs tracking-[0.2em] shadow-xl group overflow-hidden relative"
           onClick={() => {
             const getCSVData = () => {
               const headers = ['Athlete', 'Jersey', 'Position', 'Attendance Rate', ...trackedEvents.map(e => `"${e.title}"`)];
@@ -566,7 +561,7 @@ export default function AttendanceTrackingPage() {
         <div className="py-32 text-center space-y-4 opacity-40 bg-muted/10 rounded-[4rem] border-4 border-dashed mx-auto max-w-2xl">
           <Calendar className="h-20 w-20 mx-auto" />
           <div>
-            <h3 className="text-2xl font-black uppercase">No Intel Found</h3>
+            <h3 className="text-2xl font-black uppercase">No details found</h3>
             <p className="text-[10px] font-bold uppercase tracking-widest mt-2">{includePast ? "Select a valid event filter." : "No upcoming events matched the current filter criteria."}</p>
           </div>
           <Button variant="outline" className="rounded-xl font-black uppercase text-[10px] h-10 px-6 border-2 mt-4" onClick={() => setIncludePast(true)}>

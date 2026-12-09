@@ -1,6 +1,17 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@config "../../tailwind.config.ts";
+
+/* Preserve v3 defaults during the dependency migration. */
+@theme {
+  --default-ring-width: 3px;
+  --default-ring-color: var(--color-blue-500);
+}
+@layer base {
+  input::placeholder, textarea::placeholder { color: var(--color-gray-400); }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+  dialog { margin: auto; }
+}
+
 
 @layer base {
   :root {
@@ -366,3 +377,146 @@
 .pdf-light-mode .font-bold {
   letter-spacing: 0.025em !important;
 }
+
+/* Keep v3 sibling-margin behavior while moving the compiler to v4. */
+@layer utilities {
+  .space-x-1 > :not(:last-child) { margin-left: 0; margin-right: 0; }
+  .space-x-1 > :not([hidden]) ~ :not([hidden]) { --tw-space-x-reverse: 0; margin-left: calc(0.25rem * calc(1 - var(--tw-space-x-reverse))); margin-right: calc(0.25rem * var(--tw-space-x-reverse)); }
+  .space-x-2 > :not(:last-child) { margin-left: 0; margin-right: 0; }
+  .space-x-2 > :not([hidden]) ~ :not([hidden]) { --tw-space-x-reverse: 0; margin-left: calc(0.5rem * calc(1 - var(--tw-space-x-reverse))); margin-right: calc(0.5rem * var(--tw-space-x-reverse)); }
+  .space-x-3 > :not(:last-child) { margin-left: 0; margin-right: 0; }
+  .space-x-3 > :not([hidden]) ~ :not([hidden]) { --tw-space-x-reverse: 0; margin-left: calc(0.75rem * calc(1 - var(--tw-space-x-reverse))); margin-right: calc(0.75rem * var(--tw-space-x-reverse)); }
+  .space-x-4 > :not(:last-child) { margin-left: 0; margin-right: 0; }
+  .space-x-4 > :not([hidden]) ~ :not([hidden]) { --tw-space-x-reverse: 0; margin-left: calc(1rem * calc(1 - var(--tw-space-x-reverse))); margin-right: calc(1rem * var(--tw-space-x-reverse)); }
+  .space-y-0 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-0 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0rem * var(--tw-space-y-reverse)); }
+  .space-y-0\.5 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-0\.5 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.125rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.125rem * var(--tw-space-y-reverse)); }
+  .space-y-1 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-1 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.25rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.25rem * var(--tw-space-y-reverse)); }
+  .space-y-1\.5 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-1\.5 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.375rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.375rem * var(--tw-space-y-reverse)); }
+  .space-y-10 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-10 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(2.5rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(2.5rem * var(--tw-space-y-reverse)); }
+  .space-y-12 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-12 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(3rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(3rem * var(--tw-space-y-reverse)); }
+  .space-y-14 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-14 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(3.5rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(3.5rem * var(--tw-space-y-reverse)); }
+  .space-y-16 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-16 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(4rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(4rem * var(--tw-space-y-reverse)); }
+  .space-y-2 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-2 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.5rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.5rem * var(--tw-space-y-reverse)); }
+  .space-y-2\.5 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-2\.5 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.625rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.625rem * var(--tw-space-y-reverse)); }
+  .space-y-3 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-3 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.75rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.75rem * var(--tw-space-y-reverse)); }
+  .space-y-3\.5 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-3\.5 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.875rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.875rem * var(--tw-space-y-reverse)); }
+  .space-y-4 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-4 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1rem * var(--tw-space-y-reverse)); }
+  .space-y-5 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-5 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1.25rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1.25rem * var(--tw-space-y-reverse)); }
+  .space-y-6 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-6 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1.5rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1.5rem * var(--tw-space-y-reverse)); }
+  .space-y-7 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-7 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1.75rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1.75rem * var(--tw-space-y-reverse)); }
+  .space-y-8 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .space-y-8 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(2rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(2rem * var(--tw-space-y-reverse)); }
+  @media (min-width: 640px) {
+  .sm\:space-x-2 > :not(:last-child) { margin-left: 0; margin-right: 0; }
+  .sm\:space-x-2 > :not([hidden]) ~ :not([hidden]) { --tw-space-x-reverse: 0; margin-left: calc(0.5rem * calc(1 - var(--tw-space-x-reverse))); margin-right: calc(0.5rem * var(--tw-space-x-reverse)); }
+  }
+  @media (min-width: 640px) {
+  .sm\:space-x-4 > :not(:last-child) { margin-left: 0; margin-right: 0; }
+  .sm\:space-x-4 > :not([hidden]) ~ :not([hidden]) { --tw-space-x-reverse: 0; margin-left: calc(1rem * calc(1 - var(--tw-space-x-reverse))); margin-right: calc(1rem * var(--tw-space-x-reverse)); }
+  }
+  @media (min-width: 640px) {
+  .sm\:space-y-0 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .sm\:space-y-0 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 640px) {
+  .sm\:space-y-6 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .sm\:space-y-6 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1.5rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1.5rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 640px) {
+  .sm\:space-y-8 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .sm\:space-y-8 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(2rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(2rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 768px) {
+  .md\:space-y-8 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .md\:space-y-8 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(2rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(2rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 1024px) {
+  .lg\:space-y-12 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .lg\:space-y-12 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(3rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(3rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 1024px) {
+  .lg\:space-y-3 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .lg\:space-y-3 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(0.75rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(0.75rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 1024px) {
+  .lg\:space-y-6 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .lg\:space-y-6 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1.5rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1.5rem * var(--tw-space-y-reverse)); }
+  }
+  @media (min-width: 1024px) {
+  .lg\:space-y-8 > :not(:last-child) { margin-top: 0; margin-bottom: 0; }
+  .lg\:space-y-8 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(2rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(2rem * var(--tw-space-y-reverse)); }
+  }
+}
+
+/* The phone conversation is portaled above the workspace, including its navigation. */
+body:has(> [data-mobile-chat-screen]) [data-workspace-shell] {
+  display: none;
+}
+
+.team-cover-frame { width: 100%; aspect-ratio: 2 / 1; }
+@media (max-width: 640px) { .team-cover-frame { aspect-ratio: 4 / 3; } }
+
+.team-cover-frame { container-type: inline-size; }
+.team-cover-caption { position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 4%; color: white; pointer-events: none; text-shadow: 0 1px 5px #000b; }
+.team-cover-caption[data-position^="top"] { align-items: flex-start; }
+.team-cover-caption[data-position^="middle"] { align-items: center; }
+.team-cover-caption[data-position$="center"] { justify-content: center; text-align: center; }
+.team-cover-caption[data-position$="right"] { justify-content: flex-end; text-align: right; }
+.team-cover-caption > div { max-width: 100%; overflow-wrap: anywhere; }
+.team-cover-caption img { display: inline-block; width: 9cqw; height: 9cqw; object-fit: contain; vertical-align: middle; margin-inline-end: 1.5cqw; }
+.team-cover-caption span { display: inline-block; font-size: clamp(9px, 1.5cqw, 12px); font-weight: 800; text-transform: uppercase; border: 1px solid #fff8; border-radius: 2em; padding: .2em .8em; }
+.team-cover-title { font-size: clamp(20px, 6cqw, 64px); font-weight: 900; line-height: 1.02; letter-spacing: -.04em; margin: .15em 0; }
+.team-cover-name { font-size: clamp(14px, 3cqw, 28px); line-height: 1.15; font-weight: 750; }
+
+.activity-dialog-close {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #64748b;
+  border-radius: 50%;
+  background: #fff;
+  color: #111827;
+  box-shadow: 0 1px 4px #0003;
+}
+.activity-dialog-close svg { stroke: #111827; }
+.activity-dialog-close:hover { background: #e2e8f0; }
+.activity-dialog-close:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+@media (forced-colors: active) { .activity-dialog-close svg { stroke: ButtonText; } }
+
+button.activity-series-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: .5rem 1rem;
+  border: 1px solid #a30c1b;
+  border-radius: .75rem;
+  background: #bf0c1b;
+  color: #fff;
+  font-size: .875rem;
+  font-weight: 700;
+}
+button.activity-series-delete:hover { background: #980b19; }
+.activity-series-confirm { background: #fff; color: #061b3b; border-radius: 1.5rem; padding: 1.5rem; }
+.activity-series-confirm p { color: #475569; }
+.activity-series-confirm .activity-series-cancel { background: #fff; color: #061b3b; border: 1px solid #94a3b8; border-radius: .75rem; min-height: 44px; }
+.activity-series-confirm .activity-series-cancel:hover { background: #f1f5f9; }
+button.activity-series-delete:focus-visible, .activity-series-cancel:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }

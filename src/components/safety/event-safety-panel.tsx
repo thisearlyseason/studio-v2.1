@@ -1,7 +1,9 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
 import React, { useMemo, useState } from 'react';
-import { collection, orderBy, query } from 'firebase/firestore';
+import { collection, orderBy, query } from '@/firebase/season-firestore';
 import { format } from 'date-fns';
 import { AlertTriangle, CheckCircle2, Plus } from 'lucide-react';
 import { useTeam, TeamIncident } from '@/components/providers/team-provider';
@@ -22,6 +24,7 @@ import {downloadIncidentAttachment} from '@/lib/incident-client';
 type Props = { kind: 'league' | 'tournament'; eventId: string; eventName: string; divisions?: string[] };
 
 export function EventSafetyPanel({ kind, eventId, eventName, divisions = [] }: Props) {
+  const clockMode = useClockFormat();
   const { activeTeam, db, isStaff, user, firebaseUser, addIncident, updateIncident } = useTeam();
   const [attachment,setAttachment] = useState<File | undefined>();
   const [requestId,setRequestId] = useState(() => crypto.randomUUID());
@@ -75,7 +78,7 @@ export function EventSafetyPanel({ kind, eventId, eventName, divisions = [] }: P
       <Input aria-label="Filter incidents by date" type="date" value={dateFilter} onChange={event => setDateFilter(event.target.value)} />
     </div>
     <div className="grid gap-3">
-      {incidents.map(incident => <Card key={incident.id}><CardHeader className="pb-3"><div className="flex items-start justify-between gap-4"><div><CardTitle className="text-base">{incident.participantName || incident.involvedPeople || incident.title}</CardTitle><p className="text-xs text-muted-foreground">{incident.participantTeamName || incident.teamName} • {incident.division || 'No division'} • {incident.date} {incident.time || ''}</p></div><Badge>{(incident.status || 'open').replaceAll('_',' ')}</Badge></div></CardHeader><CardContent className="space-y-3"><p className="text-sm">{incident.description}</p><div className="flex flex-wrap gap-2">{incident.followUpRequired && <Badge variant="outline"><AlertTriangle className="h-3 w-3 mr-1" />Follow-up required</Badge>}{incident.emergencyServicesCalled && <Badge variant="destructive">Emergency services</Badge>}</div>{incident.attachment && !incident.attachmentDeletedAt && <Button variant="outline" onClick={async()=>{try{await downloadIncidentAttachment(incident.teamId,incident.id,await firebaseUser.getIdToken(),incident.attachment!.name);}catch(error){toast({title:'Attachment unavailable',description:error instanceof Error?error.message:'Download failed.',variant:'destructive'});}}}>Supporting document</Button>}{incident.status !== 'resolved' && <Button size="sm" variant="outline" onClick={() => activeTeam?.id && updateIncident(activeTeam.id, incident.id, { status: 'resolved' }).catch(error=>toast({title:'Status not saved',description:error.message,variant:'destructive'}))}><CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />Mark Resolved</Button>}</CardContent></Card>)}
+      {incidents.map(incident => <Card key={incident.id}><CardHeader className="pb-3"><div className="flex items-start justify-between gap-4"><div><CardTitle className="text-base">{incident.participantName || incident.involvedPeople || incident.title}</CardTitle><p className="text-xs text-muted-foreground">{incident.participantTeamName || incident.teamName} • {incident.division || 'No division'} • {incident.date} {incident.time && formatActivityTime(incident.time, clockMode)}</p></div><Badge>{(incident.status || 'open').replaceAll('_',' ')}</Badge></div></CardHeader><CardContent className="space-y-3"><p className="text-sm">{incident.description}</p><div className="flex flex-wrap gap-2">{incident.followUpRequired && <Badge variant="outline"><AlertTriangle className="h-3 w-3 mr-1" />Follow-up required</Badge>}{incident.emergencyServicesCalled && <Badge variant="destructive">Emergency services</Badge>}</div>{incident.attachment && !incident.attachmentDeletedAt && <Button variant="outline" onClick={async()=>{try{await downloadIncidentAttachment(incident.teamId,incident.id,await firebaseUser.getIdToken(),incident.attachment!.name);}catch(error){toast({title:'Attachment unavailable',description:error instanceof Error?error.message:'Download failed.',variant:'destructive'});}}}>Supporting document</Button>}{incident.status !== 'resolved' && <Button size="sm" variant="outline" onClick={() => activeTeam?.id && updateIncident(activeTeam.id, incident.id, { status: 'resolved' }).catch(error=>toast({title:'Status not saved',description:error.message,variant:'destructive'}))}><CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />Mark Resolved</Button>}</CardContent></Card>)}
       {incidents.length === 0 && <div className="rounded-3xl border-2 border-dashed p-16 text-center text-sm text-muted-foreground">No incidents match these filters.</div>}
     </div>
     <Dialog open={isOpen} onOpenChange={setIsOpen}><DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>Log Safety Incident</DialogTitle></DialogHeader><div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

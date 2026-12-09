@@ -64,14 +64,14 @@ test('institution hub stats resolve authoritative squads and stay team-scoped', 
   assert.match(hub, /const resolvedOrganizationTeams = useMemo/);
   assert.match(hub, /organizationTeams\.filter\(team => team\.isPro === true\)/);
   assert.doesNotMatch(hub, /if \(!firebaseAuth \|\| !organizationOwnerId \|\| isHubDataLoading\) return/);
-  assert.match(hub, /const clubTeams = useMemo\(\(\) => organizationSquadCandidates\.filter/);
-  assert.match(hub, /isBillableSquadSeat\(t\)/);
+  assert.match(hub, /const allocatedTeams = useMemo\(\(\) => organizationSquadCandidates\.filter/);
+  assert.match(hub, /isBillableSquadSeat\(team\) && squadBelongsToHub\(team, schoolHub\)/);
   assert.doesNotMatch(hub, /t\.ownerUserId === organizationOwnerId/);
-  assert.match(hub, /const allocatedSquadCount = clubTeams\.length/);
+  assert.match(hub, /const allocatedSquadCount = allocatedTeams\.length/);
   assert.match(hub, /Math\.max\(0, organizationSeatLimit - allocatedSquadCount\)/);
   assert.match(hub, /new Set\(teams\.filter\(team => team\.isPro === true\)\.map\(team => team\.id\)\)/);
   assert.match(hub, /if \(!allocatedMembershipIds\.has\(team\.id\)\) return false/);
-  assert.match(hub, /for \(const team of organizationSquadCandidates\)/);
+  assert.match(hub, /for \(const team of privateSquads\)/);
   assert.match(hub, /Promise\.allSettled/);
   assert.match(hub, /fetch\('\/api\/teams\/incidents\?teamId='/);
   assert.match(hub, /Safety Oversights[\s\S]*clubIncidents\.length/);
@@ -103,7 +103,7 @@ test('scouting pack content is constrained to printable page width', () => {
   const roster = read('../src/app/(dashboard)/roster/page.tsx');
   const pdf = read('../src/lib/pdf-utils.ts');
 
-  assert.match(pdf, /fitText\(fullTitle, pageWidth - 102/);
+  assert.match(pdf, /doc\.getTextWidth\(title\.toUpperCase\(\)\) > width - 40/);
   assert.match(roster, /truncateToWidth/);
   assert.match(roster, /splitTextToSize\(evaluationHeading/);
   assert.doesNotMatch(roster, /drawField\('Recruit Status'.*, 185, y\)/);

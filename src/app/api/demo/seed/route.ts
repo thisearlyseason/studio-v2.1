@@ -1,3 +1,10 @@
+import { populateDemoWorkspace } from '@/lib/demo-workspace-blueprint';
+import { demoTeamResources } from '@/lib/demo-team-resources';
+import { venueKey, surfaceLabel } from '@/lib/competition/venues';
+import { createDemoCompetition } from '@/lib/competition/demo';
+import { tournamentGames, activeReservations } from '@/lib/competition/document';
+import { reachability } from '@/lib/competition/reachability';
+import { minutes } from '@/lib/competition/schedule';
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { verifyFirebaseToken } from '@/lib/api-auth';
@@ -31,42 +38,29 @@ function ownsDemoTeam(data: Record<string, unknown>, uid: string, planId: string
   return data.isDemo === true && data.demoSessionOwnerId === uid && data.demoPlanId === planId;
 }
 
-function demoTournamentBlueprint(teamId: string, teamName: string, timestamp: string) {
-  const start = new Date();
-  start.setUTCHours(12, 0, 0, 0);
-  start.setUTCDate(start.getUTCDate() + 1);
-  const end = new Date(start.getTime() + (2 * 86400000));
-  const teams = [
-    { id: teamId, name: teamName, source: 'demo', complianceStatus: 'verified' },
-    { id: `demo_tournament_thunder_${teamId}`, name: 'Thunder', source: 'demo', complianceStatus: 'verified' },
-    { id: `demo_tournament_storm_${teamId}`, name: 'Storm', source: 'demo', complianceStatus: 'pending' },
-    { id: `demo_tournament_shadows_${teamId}`, name: 'Shadows', source: 'demo', complianceStatus: 'verified' },
-  ];
-  const games = [
-    { id: `demo_tournament_game_1_${teamId}`, team1Id: teams[0].id, team1: teams[0].name, team2Id: teams[1].id, team2: teams[1].name, score1: 5, score2: 2, isCompleted: true, status: 'completed', date: start.toISOString(), time: '10:00', location: 'Main Arena', matchTeamIds: [teams[0].id, teams[1].id] },
-    { id: `demo_tournament_game_2_${teamId}`, team1Id: teams[2].id, team1: teams[2].name, team2Id: teams[3].id, team2: teams[3].name, score1: 4, score2: 6, isCompleted: true, status: 'completed', date: start.toISOString(), time: '12:00', location: 'Court B', matchTeamIds: [teams[2].id, teams[3].id] },
-    { id: `demo_tournament_game_3_${teamId}`, team1Id: teams[0].id, team1: teams[0].name, team2Id: teams[3].id, team2: teams[3].name, score1: 0, score2: 0, isCompleted: false, status: 'scheduled', date: end.toISOString(), time: '14:00', location: 'Main Arena', matchTeamIds: [teams[0].id, teams[3].id] },
-  ];
+function demoTournamentBlueprint(teamId: string, teamName: string, timestamp: string, advanced: boolean) {
+  const competition = createDemoCompetition(advanced ? 'pool_play_knockout' : 'single_elimination', {
+    namespace: teamId, hostTeamId: teamId, teamName, count: 4,
+  });
+  competition.title = `${teamName} Championship Tournament`;
+  const teams = competition.topology.teams;
   return {
-    id: `tourn_${teamId}`,
-    teamId,
-    title: `${teamName} Championship Tournament`,
-    sport: 'Multi-Sport',
-    eventType: 'tournament',
-    isTournament: true,
-    isDemo: true,
-    date: start.toISOString(),
-    endDate: end.toISOString(),
-    location: 'Apex Performance Center',
-    description: 'A three-day championship event for the live demo workspace.',
-    tournamentTeams: teams.map(team => team.name),
-    tournamentTeamsData: teams,
-    tournamentGames: games,
-    status: 'active',
-    lifecycleVersion: 0,
-    credentialVersion: 0,
-    createdAt: timestamp,
-    updatedAt: timestamp,
+    id: `tourn_${teamId}`, teamId, title: competition.title,
+    sport: 'Multi-Sport', eventType: 'tournament', isTournament: true, isDemo: true,
+    competition: JSON.parse(JSON.stringify(competition)) as typeof competition,
+    tournamentType: competition.topology.rules.format,
+    date: competition.options.windows[0].date,
+    endDate: competition.options.windows.at(-1)!.date,
+    location: competition.options.resources.map(surfaceLabel).join(', '),
+    description: 'Fictional sample tournament using the complete tournament workspace.',
+    tournamentTeams: teams.map(team => team.name), tournamentTeamsData: teams,
+    tournamentGames: JSON.parse(JSON.stringify(tournamentGames(competition))),
+    gameLength: competition.options.duration, breakLength: competition.options.rest,
+    maxDailyGamesPerTeam: competition.options.maxGamesPerDay,
+    selectedFields: competition.options.resources.map(resource => resource.id),
+    dailyWindows: competition.options.windows,
+    scheduleStatus: 'ready', deploymentStatus: 'deployed', status: 'active',
+    lifecycleVersion: 0, credentialVersion: 0, createdAt: timestamp, updatedAt: timestamp,
   };
 }
 
@@ -217,13 +211,7 @@ export async function POST(req: NextRequest) {
 
     const uid = auth.uid;
     const userRef = adminDb.collection('users').doc(uid);
-    const existingProfile = await userRef.get();
     const isAnonymousDemo = auth.signInProvider === 'anonymous';
-    const isBetaTester = existingProfile.data()?.isBetaTester === true;
-    if (!isAnonymousDemo && !isBetaTester) {
-      return NextResponse.json({ error: 'Demo setup is limited to anonymous demos and approved beta testers.' }, { status: 403 });
-    }
-
     const now = admin.firestore.FieldValue.serverTimestamp();
     const messageTimestamp = new Date().toISOString();
     const demoNamespace = demoNamespaceForUid(uid);
@@ -231,14 +219,17 @@ export async function POST(req: NextRequest) {
     const facilities = demoFacilityBlueprints(uid, demoNamespace, planId, plan);
     const leagueId = `demo_league_${demoNamespace}`;
     const isElite = ['elite_teams', 'elite', 'league'].includes(planId);
+    const prepareFullWorkspace = isAnonymousDemo && ['parent_demo', 'squad_pro', 'player_demo'].includes(planId);
     const name = plan.role === 'admin' ? 'Guest Admin' : `Guest ${plan.position}`;
 
-    await adminDb.runTransaction(async transaction => {
+    const completedWorkspace = await adminDb.runTransaction(async transaction => {
       const leagueRef = adminDb.collection('leagues').doc(leagueId);
-      const profile = await transaction.get(userRef);
-      const league = await transaction.get(leagueRef);
-      const shellSnapshots = await Promise.all(shells.map(shell => transaction.get(adminDb.collection('teams').doc(shell.id))));
-      const facilitySnapshots = await Promise.all(facilities.map(({ facility }) => transaction.get(adminDb.collection('facilities').doc(facility.id))));
+      const [profile, league, shellSnapshots, facilitySnapshots] = await Promise.all([
+        transaction.get(userRef),
+        transaction.get(leagueRef),
+        Promise.all(shells.map(shell => transaction.get(adminDb.collection('teams').doc(shell.id)))),
+        Promise.all(facilities.map(({ facility }) => transaction.get(adminDb.collection('facilities').doc(facility.id)))),
+      ]);
       const currentProfile = profile.data() || {};
       if (auth.signInProvider !== 'anonymous' && currentProfile.isBetaTester !== true) throw new Error('DEMO_SETUP_FORBIDDEN');
       if (league.exists && !ownsDemoLeague(league.data() || {}, uid, planId)) throw new Error('DEMO_TARGET_OWNERSHIP_CONFLICT');
@@ -317,9 +308,27 @@ export async function POST(req: NextRequest) {
         demoSessionOwnerId: uid,
         demoSeeded: true,
         status: 'active',
+        ...(isAnonymousDemo ? demoLeagueBlueprint(uid, demoNamespace, planId, plan) : {}),
         createdAt: now,
         updatedAt: now,
       }, { merge: true });
+
+      // Only initialize a new anonymous namespace. All paths are generated here,
+      // and create preconditions protect existing records, including player IDs.
+      const fresh = !league.exists && shellSnapshots.every(s => !s.exists)
+        && facilitySnapshots.every(s => !s.exists) && !currentProfile.demoNamespace;
+      if (!fresh || !(prepareFullWorkspace || (isAnonymousDemo && planId === 'school_demo')) || req.headers.get('x-demo-workspace') !== 'complete') return;
+      const roots = new Set(shells.map(shell => `teams/${shell.id}`));
+      const done = async () => {};
+      return populateDemoWorkspace(uid, planId, demoNamespace, prepareFullWorkspace, false,
+        (collection, ...segments) => adminDb.doc([collection, ...segments].join('/')),
+        () => ({
+          set(ref, data) {
+            if (roots.has(ref.path)) transaction.set(ref, data, { merge: true });
+            else transaction.create(ref, data);
+          },
+          flush: done, flushIndependent: done, commit: done,
+        }));
     });
 
     const bookingSnapshots = await Promise.all([
@@ -338,9 +347,25 @@ export async function POST(req: NextRequest) {
     }
 
     const batch = adminDb.batch();
+    const seedTeamResources = prepareFullWorkspace;
 
-    for (const shell of shells) {
+    for (const [index, shell] of shells.entries()) {
       const teamRef = adminDb.collection('teams').doc(shell.id);
+      if (seedTeamResources) {
+        const resources = demoTeamResources(shell.id, uid, index, new Date(messageTimestamp));
+        const flags = planId === 'squad_pro' ? { isDemo: true } : {};
+        for (const collection of ['drills', 'practice_templates', 'alerts', 'volunteers', 'equipment'] as const) {
+          for (const row of resources[collection]) batch.set(teamRef.collection(collection).doc(row.id), { ...row, ...flags });
+        }
+        for (const row of resources.documents) {
+          batch.set(teamRef.collection('documents').doc(row.id), { ...row, ownerUserId: uid, ...flags });
+        }
+        for (const { donations, ...fund } of resources.fundraising) {
+          const fundRef = teamRef.collection('fundraising').doc(fund.id);
+          batch.set(fundRef, { ...fund, ...flags });
+          for (const donation of donations) batch.set(fundRef.collection('donations').doc(donation.id), { ...donation, ...flags });
+        }
+      }
       // These collections are server-authored in production. Seed deterministic
       // demo records here so the browser never has to bypass their protected rules.
       const demoChats = [
@@ -423,8 +448,28 @@ export async function POST(req: NextRequest) {
         });
       }
       if (shell.type !== 'school') {
-        const tournament = demoTournamentBlueprint(shell.id, shell.name, messageTimestamp);
+        const tournament = demoTournamentBlueprint(shell.id, shell.name, messageTimestamp, plan.isPro);
         batch.set(teamRef.collection('events').doc(tournament.id), tournament, { merge: true });
+        const sourceId = `tournament:${shell.id}:${tournament.id}`;
+        const paths = reachability(tournament.competition.topology);
+        for (const game of activeReservations(tournament.competition)) {
+          const id = `competition_${createHash('sha256').update(`${sourceId}:${game.id}`).digest('hex').slice(0, 40)}`;
+          const options = tournament.competition.options;
+          batch.set(adminDb.collection('scheduleBookings').doc(id), {
+            id, sourceType: 'tournament', sourceId, sourceGameId: game.id,
+            hostTeamId: shell.id, eventId: tournament.id, isDemo: true,
+            teamIds: [...paths.get(game.matchId)!.keys()], resourceId: game.resourceId,
+            location: options.resources.find(resource => resource.id === game.resourceId)!.name,
+            date: game.date, startMinute: minutes(game.time),
+            endMinute: minutes(game.time) + options.duration,
+            startMs: game.start, endMs: game.end,
+            timezone: tournament.competition.topology.rules.timezone,
+            restMinutes: options.rest, turnaroundMinutes: options.turnaround,
+            venueKey: venueKey(options.resources.find(resource => resource.id === game.resourceId)), travelMinutes: options.travel || 0,
+            updatedAt: messageTimestamp,
+          });
+        }
+
       }
     }
 
@@ -476,6 +521,9 @@ export async function POST(req: NextRequest) {
       planId,
       demoNamespace,
       leagueId,
+      ...(completedWorkspace ? { completedWorkspace } : {}),
+      leagueBlueprintReady: isAnonymousDemo,
+      ...(seedTeamResources ? { teamResourcesCommitted: true } : {}),
       teamIds: shells.map((shell) => shell.id),
       primaryTeamId: shells.find((shell) => shell.type !== 'school')?.id || null,
     });

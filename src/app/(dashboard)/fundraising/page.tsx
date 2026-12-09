@@ -1,9 +1,10 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
 import React, { useState, useMemo, useCallback } from 'react';
 import { useTeam, FundraisingOpportunity, DonationEntry } from '@/components/providers/team-provider';
 import { useAuth, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy, doc, getDocs, increment, writeBatch } from 'firebase/firestore';
+import { collection, query, orderBy, doc, getDocs, increment, writeBatch } from '@/firebase/season-firestore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -38,6 +39,7 @@ import {
   Filter,
   ExternalLink
 } from 'lucide-react';
+import {useTeamDuty,TeamAreaSummary} from '@/components/team/team-roles';
 import { AccessRestricted } from '@/components/layout/AccessRestricted';
 import { 
   Dialog, 
@@ -55,6 +57,7 @@ import { Lock as LockIcon } from 'lucide-react';
 import { DatePicker } from "@/components/ui/date-picker";
 import { StripeConnectSetup } from '@/components/finance/StripeConnectSetup';
 import { authHeader, getAuthToken } from '@/lib/client-auth';
+import { isStoreDistribution } from '@/lib/app-distribution';
 
 // ── View All Donations Modal ─────────────────────────────────────────────────
 function ViewAllDonationsModal({ fund, isOpen, onOpenChange }: { 
@@ -62,6 +65,7 @@ function ViewAllDonationsModal({ fund, isOpen, onOpenChange }: {
   isOpen: boolean; 
   onOpenChange: (o: boolean) => void;
 }) {
+  const clockMode = useClockFormat();
   const { activeTeam, confirmExternalDonation } = useTeam();
   const db = useFirestore();
   const q = useMemoFirebase(() => (db && activeTeam?.id && fund?.id) 
@@ -105,7 +109,7 @@ function ViewAllDonationsModal({ fund, isOpen, onOpenChange }: {
       d.amount?.toString() || '0',
       d.method === 'external' ? 'Digital Hub' : 'E-Transfer',
       d.status || 'pending',
-      format(new Date(d.createdAt), 'MMM d yyyy h:mm a')
+      format(new Date(d.createdAt), (clockMode === '24' ? 'MMM d yyyy HH:mm' : 'MMM d yyyy h:mm a'))
     ]);
     const csv = [header, ...rows].map(r => r.map(v => `"${v.replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
@@ -122,7 +126,7 @@ function ViewAllDonationsModal({ fund, isOpen, onOpenChange }: {
     <Dialog open={isOpen} onOpenChange={(o) => { onOpenChange(o); if (!o) { setSearchTerm(''); setDateFrom(''); setDateTo(''); setPage(0); } }}>
       <DialogContent className="rounded-[2.5rem] sm:max-w-3xl p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
         <DialogTitle className="sr-only">All Donations — {fund?.title}</DialogTitle>
-        <div className="h-2 bg-primary w-full" />
+
         <div className="p-8 space-y-6">
           <DialogHeader>
             <div className="flex items-center justify-between">
@@ -187,7 +191,7 @@ function ViewAllDonationsModal({ fund, isOpen, onOpenChange }: {
                     <div className="min-w-0 flex-1">
                       <p className="font-black text-sm uppercase truncate">{don.donorName}</p>
                       <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">
-                        {don.donorEmail || '—'} • {don.method === 'external' ? 'Digital Hub' : 'E-Transfer'} • {format(new Date(don.createdAt), 'MMM d, yyyy h:mm a')}
+                        {don.donorEmail || '—'} • {don.method === 'external' ? 'Digital Hub' : 'E-Transfer'} • {format(new Date(don.createdAt), (clockMode === '24' ? 'MMM d, yyyy HH:mm' : 'MMM d, yyyy h:mm a'))}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
@@ -219,6 +223,7 @@ function ViewAllDonationsModal({ fund, isOpen, onOpenChange }: {
 }
 
 function DonationAuditLedger({ fundId }: { fundId: string }) {
+  const clockMode = useClockFormat();
   const { activeTeam, confirmExternalDonation } = useTeam();
   const db = useFirestore();
   const q = useMemoFirebase(() => (db && activeTeam?.id && fundId) ? query(collection(db, 'teams', activeTeam.id, 'fundraising', fundId, 'donations'), orderBy('createdAt', 'desc')) : null, [db, activeTeam?.id, fundId]);
@@ -233,7 +238,7 @@ function DonationAuditLedger({ fundId }: { fundId: string }) {
         <div key={don.id} className="p-4 bg-muted/20 rounded-2xl border flex items-center justify-between group">
           <div className="min-w-0">
             <p className="font-black text-sm uppercase truncate">{don.donorName}</p>
-            <p className="text-[8px] font-bold text-muted-foreground uppercase">{don.method === 'external' ? 'Digital Hub' : 'E-Transfer/Offline'} • {format(new Date(don.createdAt), 'MMM d, h:mm a')}</p>
+            <p className="text-[8px] font-bold text-muted-foreground uppercase">{don.method === 'external' ? 'Digital Hub' : 'E-Transfer/Offline'} • {format(new Date(don.createdAt), (clockMode === '24' ? 'MMM d, HH:mm' : 'MMM d, h:mm a'))}</p>
           </div>
           <div className="flex items-center gap-4">
             <span className="font-black text-sm text-primary">${don.amount.toLocaleString()}</span>
@@ -250,15 +255,19 @@ function DonationAuditLedger({ fundId }: { fundId: string }) {
 }
 
 export default function FundraisingPage() {
-  const { isStaff } = useTeam();
-  if (!isStaff) {
+  const { isStaff,activeTeam } = useTeam();
+  const delegated=useTeamDuty(activeTeam?.id,'fundraising');
+  if (!isStaff && !delegated) {
+    if(activeTeam)return <TeamAreaSummary area="fundraising" teamId={activeTeam.id}/>;
     return <AccessRestricted type="role" title="Fundraising Access Restricted" description="Campaign management is reserved for authorized squad staff." />;
   }
   return <AuthorizedFundraisingPage />;
 }
 
 function AuthorizedFundraisingPage() {
-  const { activeTeam, user, isStaff, isParent, isPlayer, recordDonation, addFundraisingOpportunity, updateFundraisingOpportunity, deleteFundraisingOpportunity, isPro, purchasePro } = useTeam();
+  const { activeTeam, user, isStaff:staff, isParent, isPlayer, recordDonation, addFundraisingOpportunity, updateFundraisingOpportunity, deleteFundraisingOpportunity, isPro, purchasePro } = useTeam();
+  const delegate=useTeamDuty(activeTeam?.id,'fundraising');
+  const isStaff=staff||delegate;
   const db = useFirestore();
   const auth = useAuth();
   
@@ -388,7 +397,7 @@ function AuthorizedFundraisingPage() {
     if (!editingFund) return;
     setIsProcessing(true);
     await updateFundraisingOpportunity(editingFund.id, {
-      ...editingFund,
+      ...(staff?editingFund:{title:editingFund.title,description:editingFund.description,deadline:editingFund.deadline,isShareable:editingFund.isShareable}),
       goalAmount: parseFloat(String(editingFund.goalAmount))
     });
     setIsEditOpen(false);
@@ -437,34 +446,36 @@ function AuthorizedFundraisingPage() {
     <div className="relative min-h-[calc(100vh-10rem)]">
       {!isPro && (
         <div 
-          className="absolute inset-x-[-2rem] inset-y-[-2rem] z-50 flex items-center justify-center p-6 sm:p-10 animate-in fade-in zoom-in duration-500"
+          className="absolute -inset-x-8 -inset-y-8 z-50 flex items-center justify-center p-6 sm:p-10 animate-in fade-in zoom-in duration-500"
           style={{ 
             background: 'radial-gradient(circle at center, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.8) 100%)',
             backdropFilter: 'blur(12px)'
           }}
         >
           <Card className="max-w-md w-full rounded-[3.5rem] border-none shadow-[0_40px_80px_-15px_rgba(0,0,0,0.15)] bg-white overflow-hidden ring-1 ring-black/5">
-            <div className="h-2 bg-primary w-full" />
+
             <CardHeader className="p-10 lg:p-12 text-center space-y-6">
-              <div className="bg-primary/10 w-20 h-20 rounded-[2rem] flex items-center justify-center mx-auto shadow-inner ring-8 ring-primary/5">
+              <div className="bg-primary/10 w-20 h-20 rounded-4xl flex items-center justify-center mx-auto shadow-inner ring-8 ring-primary/5">
                 <LockIcon className="h-10 w-10 text-primary" />
               </div>
               <div className="space-y-2">
-                <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[9px] h-6 px-4 mb-2 mx-auto">Fiscal Access Protocol</Badge>
+                <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[9px] h-6 px-4 mb-2 mx-auto">Payment access</Badge>
                 <CardTitle className="text-3xl font-black uppercase tracking-tight leading-none">Fundraising Locked</CardTitle>
-                <CardDescription className="font-bold uppercase tracking-widest text-[10px] text-muted-foreground/60">Institutional Capital Mobilization Hub</CardDescription>
+                <CardDescription className="font-bold uppercase tracking-widest text-[10px] text-muted-foreground/60">Fundraising</CardDescription>
               </div>
               <p className="text-xs font-medium text-muted-foreground leading-relaxed">
-                Unlock the <span className="text-primary font-black uppercase tracking-tighter">Elite Pro</span> fundraising suite. Manage multi-channel campaigns, automated audit ledgers, and institutional donor portals.
+                {isStoreDistribution
+                  ? 'This account does not currently include fundraising. Existing access is managed by your organization.'
+                  : <>Unlock the <span className="text-primary font-black uppercase tracking-tighter">Elite Pro</span> fundraising suite. Manage multi-channel campaigns, automated audit ledgers, and institutional donor portals.</>}
               </p>
             </CardHeader>
             <CardFooter className="p-10 lg:p-12 pt-0">
-              <Button 
+              {!isStoreDistribution && <Button
                 onClick={purchasePro}
-                className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-95 transition-all bg-primary"
+                className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-95 transition-all bg-primary"
               >
                 Unlock Pro Capital Hub
-              </Button>
+              </Button>}
             </CardFooter>
           </Card>
         </div>
@@ -475,9 +486,9 @@ function AuthorizedFundraisingPage() {
         <div className="space-y-1">
           <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[9px] h-6 px-3">Squad Capital</Badge>
           <h1 className="text-4xl md:text-5xl font-black tracking-tighter uppercase leading-none text-foreground">Fundraising</h1>
-          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">Institutional Capital Mobilization</p>
+          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">Fundraising</p>
         </div>
-        {isStaff && (
+        {!isStoreDistribution && staff && (
           <Button 
             onClick={() => isLimitReached ? null : setIsAddOpen(true)} 
             className={cn("h-14 px-8 rounded-2xl text-lg font-black shadow-xl transition-all", isLimitReached ? "bg-muted text-muted-foreground cursor-not-allowed" : "shadow-primary/20 active:scale-95")}
@@ -540,14 +551,14 @@ function AuthorizedFundraisingPage() {
           
           return (
             <Card key={fund.id} className="rounded-[3rem] border-none shadow-xl overflow-hidden bg-white flex flex-col group transition-all hover:shadow-2xl hover:ring-2 hover:ring-primary/10">
-              <div className={cn("h-2 w-full", isArchive ? "bg-muted" : "bg-primary")} />
+
               <CardContent className="p-8 lg:p-10 space-y-8 flex-1">
                 <div className="flex justify-between items-start">
-                  <div className="bg-primary/5 p-5 rounded-[1.5rem] text-primary group-hover:text-black shadow-inner transition-colors">
+                  <div className="bg-primary/5 p-5 rounded-3xl text-primary group-hover:text-black shadow-inner transition-colors">
                     <PiggyBank className="h-10 w-10" />
                   </div>
                   <div className="flex gap-1">
-                    {fund.isShareable && (
+                    {!isStoreDistribution && fund.isShareable && (
                       <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/5 rounded-lg" onClick={() => handleCopyLink(fund.id)}>
                         <Share2 className="h-4 w-4" />
                       </Button>
@@ -579,14 +590,14 @@ function AuthorizedFundraisingPage() {
                 {isStaff ? (
                   <div className="flex flex-col gap-2 pt-4">
                     <div className="flex gap-2">
-                      <Button variant="outline" className="flex-1 rounded-xl h-12 font-black uppercase text-[10px] border-2 group-hover:border-primary hover:text-black transition-all" onClick={() => { setSelectedFundId(fund.id); setIsAuditOpen(true); }}>
+                      <Button disabled={!staff} variant="outline" className="flex-1 rounded-xl h-12 font-black uppercase text-[10px] border-2 group-hover:border-primary hover:text-black transition-all" onClick={() => { setSelectedFundId(fund.id); setIsAuditOpen(true); }}>
                         <DollarSign className="h-4 w-4 mr-2" /> Audit Hub
                       </Button>
                       <div className="flex gap-1">
                         <Button variant="ghost" size="icon" className="h-12 w-12 rounded-xl text-primary hover:bg-primary/5" onClick={() => { setEditingFund(fund); setIsEditOpen(true); }}>
                           <Zap className="h-4 w-4" />
                         </Button>
-                        <Button variant="ghost" size="icon" className="h-12 w-12 rounded-xl text-destructive hover:bg-destructive/5" onClick={() => deleteFundraisingOpportunity(fund.id)}>
+                        <Button disabled={!staff} variant="ghost" size="icon" className="h-12 w-12 rounded-xl text-destructive hover:bg-destructive/5" onClick={() => deleteFundraisingOpportunity(fund.id)}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
@@ -599,7 +610,7 @@ function AuthorizedFundraisingPage() {
                       <ExternalLink className="h-4 w-4 mr-2" /> View All Donations
                     </Button>
                   </div>
-                ) : (
+                ) : !isStoreDistribution ? (
                   <div className="pt-4">
                     <Button 
                       className="w-full h-12 rounded-xl font-black uppercase text-xs shadow-lg shadow-primary/20 hover:scale-[1.02] transition-all bg-primary"
@@ -608,7 +619,7 @@ function AuthorizedFundraisingPage() {
                       <DollarSign className="h-4 w-4 mr-2" /> Contribute to Goal
                     </Button>
                   </div>
-                )}
+                ) : null}
               </CardContent>
             </Card>
           );
@@ -630,16 +641,16 @@ function AuthorizedFundraisingPage() {
 
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
         <DialogContent className="rounded-[3.5rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
-          <DialogTitle className="sr-only">Campaign Deployment Strategy</DialogTitle>
-          <DialogDescription className="sr-only">Configure multi-channel payment protocols for fundraising</DialogDescription>
-          <div className="h-2 bg-primary w-full" />
+          <DialogTitle className="sr-only">Campaign plan</DialogTitle>
+          <DialogDescription className="sr-only">Choose how people can contribute</DialogDescription>
+
           <div className="p-8 lg:p-12 space-y-10 overflow-y-auto max-h-[90vh] custom-scrollbar text-foreground">
             <DialogHeader>
               <div className="flex items-center gap-4 mb-2">
                 <div className="bg-primary/10 p-3 rounded-2xl text-primary"><Zap className="h-6 w-6" /></div>
                 <div>
                   <DialogTitle className="text-3xl font-black uppercase tracking-tight text-foreground">Campaign Strategy</DialogTitle>
-                  <DialogDescription className="font-bold text-primary uppercase text-[10px] tracking-widest">Deploy a new capital mobilization strategy</DialogDescription>
+                  <DialogDescription className="font-bold text-primary uppercase text-[10px] tracking-widest">Start a fundraiser</DialogDescription>
                 </div>
               </div>
             </DialogHeader>
@@ -665,7 +676,7 @@ function AuthorizedFundraisingPage() {
               </div>
               
               <div className="space-y-4 pt-4 border-t">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-foreground">Configure Payment Protocol</Label>
+                <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-foreground">Set up payment method</Label>
                 <RadioGroup value={configMethod} onValueChange={(v: 'stripe' | 'e-transfer') => setConfigMethod(v)} className="grid grid-cols-2 gap-4">
                   <div className={cn("p-4 rounded-xl border-2 transition-all cursor-pointer", configMethod === 'stripe' ? "border-primary bg-primary/5 shadow-sm" : "border-muted")} onClick={() => setConfigMethod('stripe')}>
                     <div className="flex items-center gap-2 mb-1">
@@ -698,12 +709,12 @@ function AuthorizedFundraisingPage() {
 
                 {configMethod === 'e-transfer' && (
                   <div className="space-y-2 animate-in slide-in-from-top-2">
-                    <Label className="text-[10px] font-black uppercase ml-1 text-foreground">E-Transfer Protocol</Label>
+                    <Label className="text-[10px] font-black uppercase ml-1 text-foreground">E-transfer instructions</Label>
                     <Textarea placeholder="Recipient email and security instructions..." value={newFund.eTransferDetails} onChange={e => setNewFund({...newFund, eTransferDetails: e.target.value})} className="min-h-[80px] rounded-2xl border-2 font-medium bg-muted/10 resize-none p-4 text-foreground" />
                   </div>
                 )}
 
-                <div className="flex items-center justify-between p-5 bg-primary/5 rounded-[2rem] border-2 border-dashed border-primary/20 mt-4">
+                <div className="flex items-center justify-between p-5 bg-primary/5 rounded-4xl border-2 border-dashed border-primary/20 mt-4">
                   <div>
                     <p className="text-xs font-black uppercase leading-tight text-foreground">Public Enrollment</p>
                     <p className="text-[8px] font-bold text-muted-foreground uppercase tracking-tighter mt-1">Enable unauthenticated portal links</p>
@@ -713,7 +724,7 @@ function AuthorizedFundraisingPage() {
               </div>
             </div>
             <DialogFooter>
-              <Button className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all border-none" onClick={handleAddCampaign} disabled={isProcessing || !newFund.title || !newFund.goal || !newFund.deadline || (configMethod === 'stripe' && !stripeChargesEnabled)}>
+              <Button className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all border-none" onClick={handleAddCampaign} disabled={isProcessing || !newFund.title || !newFund.goal || !newFund.deadline || (configMethod === 'stripe' && !stripeChargesEnabled)}>
                 {isProcessing ? <Loader2 className="h-6 w-6 animate-spin mr-2" /> : "Authorize Deployment"}
               </Button>
             </DialogFooter>
@@ -724,14 +735,14 @@ function AuthorizedFundraisingPage() {
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
         <DialogContent className="rounded-[3.5rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
           <DialogTitle className="sr-only">Edit Campaign Strategy</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-8 lg:p-12 space-y-10 overflow-y-auto max-h-[90vh] custom-scrollbar text-foreground">
             <DialogHeader>
               <div className="flex items-center gap-4 mb-2">
                 <div className="bg-primary/10 p-3 rounded-2xl text-primary"><Zap className="h-6 w-6" /></div>
                 <div>
                   <DialogTitle className="text-3xl font-black uppercase tracking-tight text-foreground">Edit Strategy</DialogTitle>
-                  <DialogDescription className="font-bold text-primary uppercase text-[10px] tracking-widest">Modify existing capital mobilization protocol</DialogDescription>
+                  <DialogDescription className="font-bold text-primary uppercase text-[10px] tracking-widest">Edit this fundraiser</DialogDescription>
                 </div>
               </div>
             </DialogHeader>
@@ -757,7 +768,7 @@ function AuthorizedFundraisingPage() {
                   </div>
                 </div>
                 
-                {editingFund.externalLink && (
+                {!isStoreDistribution && editingFund.externalLink && (
                   <div className="space-y-2 animate-in slide-in-from-top-2">
                     <Label className="text-[10px] font-black uppercase ml-1 text-foreground">Managed Payment Link</Label>
                     <Input readOnly value={editingFund.externalLink} className="h-12 rounded-xl border-2 bg-muted/30 font-bold text-muted-foreground" />
@@ -765,22 +776,22 @@ function AuthorizedFundraisingPage() {
                   </div>
                 )}
 
-                <div className="space-y-2 animate-in slide-in-from-top-2">
-                  <Label className="text-[10px] font-black uppercase ml-1 text-foreground">E-Transfer Protocol</Label>
+                {!isStoreDistribution && <div className="space-y-2 animate-in slide-in-from-top-2">
+                  <Label className="text-[10px] font-black uppercase ml-1 text-foreground">E-transfer instructions</Label>
                   <Textarea placeholder="Recipient email and security instructions..." value={editingFund.eTransferDetails} onChange={e => setEditingFund({...editingFund, eTransferDetails: e.target.value})} className="min-h-[80px] rounded-2xl border-2 font-medium bg-muted/10 resize-none p-4 text-foreground" />
-                </div>
+                </div>}
 
-                <div className="flex items-center justify-between p-5 bg-primary/5 rounded-[2rem] border-2 border-dashed border-primary/20 mt-4">
+                {!isStoreDistribution && <div className="flex items-center justify-between p-5 bg-primary/5 rounded-4xl border-2 border-dashed border-primary/20 mt-4">
                   <div>
                     <p className="text-xs font-black uppercase leading-tight text-foreground">Public Enrollment</p>
                     <p className="text-[8px] font-bold text-muted-foreground uppercase tracking-tighter mt-1">Enable unauthenticated portal links</p>
                   </div>
                   <Switch checked={editingFund.isShareable} onCheckedChange={v => setEditingFund({...editingFund, isShareable: v})} />
-                </div>
+                </div>}
               </div>
             )}
             <DialogFooter>
-              <Button className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all border-none" onClick={handleEditCampaign} disabled={isProcessing || !editingFund?.title}>
+              <Button className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all border-none" onClick={handleEditCampaign} disabled={isProcessing || !editingFund?.title}>
                 {isProcessing ? <Loader2 className="h-6 w-6 animate-spin mr-2" /> : "Update Strategy"}
               </Button>
             </DialogFooter>
@@ -792,7 +803,7 @@ function AuthorizedFundraisingPage() {
         <DialogContent className="rounded-[3rem] p-0 border-none shadow-2xl overflow-hidden bg-white sm:max-w-lg text-foreground">
           <DialogTitle className="sr-only">Donation Details</DialogTitle>
           <DialogDescription className="sr-only">Verify and confirm receipt of manual or digital donations</DialogDescription>
-          <div className="h-2 bg-black w-full" />
+
           <div className="p-8 lg:p-10 space-y-8">
             <DialogHeader>
               <div className="flex items-center gap-4">
@@ -816,7 +827,7 @@ function AuthorizedFundraisingPage() {
       <Dialog open={isCommitOpen} onOpenChange={setIsCommitOpen}>
         <DialogContent className="rounded-[3.5rem] p-0 border-none shadow-2xl overflow-hidden bg-white sm:max-w-md text-foreground">
           <DialogTitle className="sr-only">Commit to Donation</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-8 lg:p-12 space-y-8">
             <DialogHeader>
               <div className="flex items-center gap-4 mb-2">
@@ -884,7 +895,7 @@ function AuthorizedFundraisingPage() {
                 <div className="p-6 bg-muted/20 border-2 border-dashed rounded-2xl animate-in fade-in slide-in-from-top-2">
                   <div className="flex items-center gap-2 mb-2 text-primary">
                     <Info className="h-3 w-3" />
-                    <p className="text-[9px] font-black uppercase tracking-widest">Protocol Instructions</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest">Instructions</p>
                   </div>
                   <p className="text-xs font-medium leading-relaxed italic text-foreground">
                     {selectedFundForCommit.eTransferDetails}
@@ -895,7 +906,7 @@ function AuthorizedFundraisingPage() {
 
             <DialogFooter>
               <Button 
-                className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all bg-primary" 
+                className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all bg-primary"
                 onClick={handleCommitDonation} 
                 disabled={isProcessing || !commitData.amount}
               >

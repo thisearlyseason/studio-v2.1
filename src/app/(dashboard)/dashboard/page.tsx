@@ -1,5 +1,13 @@
 "use client";
+import { FamilyConnections } from "@/components/family-connections";
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import { FamilyTimeline, RolePriorities } from '@/components/team-home/activity-priorities';
+import { useActionReady } from '@/hooks/use-action-ready';
+import { schoolInstitutionLandingAllowed, returningFromScorekeeper } from '@/lib/dashboard-institution-context';
 
+import { homeWinRate } from '@/lib/team-home-events';
+import { ModernTeamHome } from '@/components/team-home/modern-team-home';
 import React, { useMemo, useEffect, useState } from 'react';
 import { useTeam } from '@/components/providers/team-provider';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,10 +36,11 @@ import {
   Dumbbell,
   User
 } from 'lucide-react';
+import { isStoreDistribution } from '@/lib/app-distribution';
 import { useRouter } from 'next/navigation';
 import { format, isSameDay, isSameMonth, isValid, parseISO } from 'date-fns';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, limit } from 'firebase/firestore';
+import { collection, query, limit } from '@/firebase/season-firestore';
 import { usePendingWaivers } from '@/hooks/use-pending-waivers';
 import { cn } from '@/lib/utils';
 import { calendarEventDate, calendarEventIsUpcoming } from '@/lib/calendar-event-date';
@@ -55,13 +64,14 @@ function toDateObj(d: any): Date | null {
   try { return parseISO(d); } catch { return new Date(d); }
 }
 
-export default function UniversalAccountDashboard() {
+function UniversalAccountDashboard() {
+  const clockMode = useClockFormat();
   const { 
     user, activeTeam, activeTeamEvents, 
     householdBalance, isYouth, isParent, isPlayer,
-    householdEvents, householdGames, myChildren, teams,
-    isPrimaryClubAuthority, isSchoolMode, isEliteClubMode, isStaff,
-    alerts, seenAlertIds
+    myChildren, teams,
+    isPrimaryClubAuthority, isSchoolMode, isEliteClubMode, isStaff, isSuperAdmin, getMember,
+    alerts, seenAlertIds, isTeamsLoading, games
   } = useTeam();
   const router = useRouter();
   const db = useFirestore();
@@ -72,29 +82,23 @@ export default function UniversalAccountDashboard() {
 
   useEffect(() => { setMounted(true); }, []);
 
-  // Safety net: only redirect when the AD is in hub/institution mode (no squad selected)
-  // When a specific squad IS selected, the dashboard is valid for that squad.
+  // League creators use competition even before creating a squad.
+  // Institution admins redirect only in hub mode; a selected squad keeps its dashboard.
   useEffect(() => {
-    const isSchoolInstitutionMode = isSchoolMode && isPrimaryClubAuthority && (!activeTeam || activeTeam?.type === 'school');
+    if (isStoreDistribution || returningFromScorekeeper()) return;
+    if (user?.role === 'league_creator') {
+      router.replace('/competition');
+      return;
+    }
+    if (isTeamsLoading || teams.length === 0) return;
+    const isSchoolInstitutionMode = isSchoolMode && schoolInstitutionLandingAllowed(activeTeam, isPrimaryClubAuthority, user?.id, user, isSuperAdmin ? 'superadmin' : undefined);
     const isEliteHubMode = isEliteClubMode && !activeTeam;
     if (isSchoolInstitutionMode || isEliteHubMode) {
       router.replace('/club');
-    } else if (user?.role === 'league_creator') {
-      router.replace('/competition');
     }
-  }, [isSchoolMode, isPrimaryClubAuthority, isEliteClubMode, activeTeam, user?.role, router]);
+  }, [isSchoolMode, isPrimaryClubAuthority, isSuperAdmin, isEliteClubMode, activeTeam, user, router, isTeamsLoading, teams.length]);
 
-  const gamesQuery = useMemoFirebase(() => {
-    if (!db || !activeTeam?.id) return null;
-    return query(collection(db, 'teams', activeTeam.id, 'games'), limit(20));
-  }, [db, activeTeam?.id]);
-  const { data: games } = useCollection(gamesQuery);
-  
-  const winRate = useMemo(() => {
-    if (!games || games.length === 0) return 0;
-    const wins = games.filter((g: any) => g.result === 'Win').length;
-    return Math.round((wins / games.length) * 100);
-  }, [games]);
+  const winRate = useMemo(() => homeWinRate(games), [games]);
 
   const { pendingDocs } = usePendingWaivers();
   const pendingWaiversCount = pendingDocs.length;
@@ -144,11 +148,12 @@ export default function UniversalAccountDashboard() {
         ];
 
   const upcomingItinerary = useMemo(() => {
-    const list = isParent ? (householdEvents || []) : (activeTeamEvents || []);
-    const rawGames = isParent ? (householdGames || []) : [];
+    const list = activeTeamEvents || [];
+    const rawGames = isParent ? games : [];
     
     const synthesizedGames = rawGames.map(g => ({
        ...g,
+       teamId: activeTeam?.id,
        eventType: 'game',
        title: g.title || `Match: ${g.team1} vs ${g.team2}`,
        startTime: g.startTime || g.time,
@@ -213,8 +218,9 @@ export default function UniversalAccountDashboard() {
             return (dA?.getTime() || 0) - (dB?.getTime() || 0);
         })
         .slice(0, 6);
-  }, [isParent, householdEvents, activeTeamEvents, myChildren, teams, householdGames]);
+  }, [isParent, activeTeamEvents, activeTeam?.id, teams, games]);
 
+  useActionReady('account', user?.role, activeTeam?.id || user?.id, mounted && !isTeamsLoading);
   if (!mounted || !user) return (
     <div className="flex flex-col items-center justify-center py-20 animate-pulse">
       <div className="h-12 w-12 bg-primary/10 rounded-full mb-4" />
@@ -228,7 +234,7 @@ export default function UniversalAccountDashboard() {
         <div className="space-y-1">
           <Badge className="bg-primary/10 text-primary border-none font-black uppercase text-[9px] h-6 px-3">Overview</Badge>
           <h1 className="text-4xl md:text-5xl font-black uppercase tracking-tighter leading-none text-foreground">Dashboard</h1>
-          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">{activeTeam?.name || 'Your account'} • {user.role?.replace(/_/g, ' ')}</p>
+          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">{activeTeam?.name || 'Your account'} • {(activeTeam && isStaff && getMember(user.id)?.position) || user.role?.replace(/_/g, ' ')}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {!isYouth && (
@@ -265,23 +271,23 @@ export default function UniversalAccountDashboard() {
       </section>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-        <Card className="rounded-[2rem] sm:rounded-[2.5rem] shadow-xl bg-primary text-white p-5 sm:p-8 space-y-2 relative overflow-hidden group">
+        <Card className="rounded-4xl sm:rounded-[2.5rem] shadow-xl bg-primary text-white p-5 sm:p-8 space-y-2 relative overflow-hidden group">
           <TrendingUp className="absolute -right-4 -bottom-4 h-24 w-24 opacity-10 -rotate-12 group-hover:scale-110 transition-transform duration-700" />
           <p className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.2em] opacity-60">Win Rate</p>
           <p className="text-3xl sm:text-5xl font-black">{winRate}%</p>
         </Card>
-        <Card className="rounded-[2rem] sm:rounded-[2.5rem] shadow-xl bg-black text-white p-5 sm:p-8 space-y-2 relative overflow-hidden group">
+        <Card className="rounded-4xl sm:rounded-[2.5rem] shadow-xl bg-black text-white p-5 sm:p-8 space-y-2 relative overflow-hidden group">
           <ClipboardCheck className="absolute -right-4 -bottom-4 h-24 w-24 opacity-10 -rotate-12 group-hover:scale-110 transition-transform duration-700" />
           <p className="text-[9px] sm:text-[10px] font-black uppercase tracking-[0.2em] opacity-60">Compliance</p>
           <div className="flex items-baseline gap-1"><p className="text-3xl sm:text-5xl font-black">{pendingWaiversCount}</p><span className="text-sm font-black text-primary uppercase">Pending</span></div>
         </Card>
-        <Card className="rounded-[2rem] sm:rounded-[2.5rem] shadow-xl bg-white p-5 sm:p-8 space-y-2 ring-1 ring-black/5 relative overflow-hidden group">
+        <Card className="rounded-4xl sm:rounded-[2.5rem] shadow-xl bg-white p-5 sm:p-8 space-y-2 ring-1 ring-black/5 relative overflow-hidden group">
           <Zap className="absolute -right-4 -bottom-4 h-24 w-24 text-primary opacity-5 -rotate-12 group-hover:scale-110 transition-transform duration-700" />
           <p className="text-[9px] sm:text-[10px] font-black uppercase text-muted-foreground">Community</p>
           <div className="flex items-baseline gap-1"><p className="text-3xl sm:text-5xl font-black text-primary">{(volunteers?.length || 0) + (fundraisers?.length || 0)}</p><span className="text-sm font-black text-foreground uppercase">Open</span></div>
         </Card>
         {isYouth ? (
-          <Card className="rounded-[2rem] sm:rounded-[2.5rem] shadow-xl bg-muted/20 p-5 sm:p-8 space-y-2 relative overflow-hidden group">
+          <Card className="rounded-4xl sm:rounded-[2.5rem] shadow-xl bg-muted/20 p-5 sm:p-8 space-y-2 relative overflow-hidden group">
             <Star className="absolute -right-4 -bottom-4 h-24 w-24 text-primary opacity-5 -rotate-12 group-hover:scale-110 transition-transform duration-700" />
             <p className="text-[9px] sm:text-[10px] font-black uppercase text-muted-foreground">Portals</p>
             <div className="flex items-baseline gap-1">
@@ -290,8 +296,8 @@ export default function UniversalAccountDashboard() {
             </div>
           </Card>
         ) : (
-          <Card className="rounded-[2rem] sm:rounded-[2.5rem] shadow-xl bg-muted/20 p-5 sm:p-8 space-y-2">
-            <p className="text-[9px] sm:text-[10px] font-black uppercase text-muted-foreground">Household</p>
+          <Card className="rounded-4xl sm:rounded-[2.5rem] shadow-xl bg-muted/20 p-5 sm:p-8 space-y-2">
+            <p className="text-[9px] sm:text-[10px] font-black uppercase text-muted-foreground">Team balance</p>
             <p className="text-2xl sm:text-3xl font-black text-foreground">${householdBalance.toLocaleString()}</p>
             <Button variant="ghost" size="sm" className="h-6 px-2 text-[8px] font-black uppercase border mt-2 text-foreground" onClick={() => router.push('/family/payments')}>Payment Details</Button>
           </Card>
@@ -300,7 +306,7 @@ export default function UniversalAccountDashboard() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-8">
-          <section className="space-y-6">
+          <section data-onboarding-schedule className="space-y-6">
             <div className="flex items-center justify-between px-2">
               <div className="flex items-center gap-3">
                 <CalendarDays className="h-5 w-5 text-primary" />
@@ -328,7 +334,7 @@ export default function UniversalAccountDashboard() {
                 ] : [];
 
                 return (
-                  <Card key={event.id} className="rounded-[2rem] border-none shadow-sm ring-1 ring-black/5 hover:shadow-lg hover:-translate-y-1 transition-all group overflow-hidden bg-white cursor-pointer" onClick={() => router.push('/calendar')}>
+                  <Card key={event.id} className="rounded-4xl border-none shadow-sm ring-1 ring-black/5 hover:shadow-lg hover:-translate-y-1 transition-all group overflow-hidden bg-white cursor-pointer" onClick={() => router.push('/calendar')}>
                     <div className="flex items-stretch h-28">
                       <div className={cn(
                         "w-24 bg-muted/30 flex flex-col items-center justify-center border-r shrink-0 transition-colors group-hover:bg-primary/5",
@@ -380,7 +386,7 @@ export default function UniversalAccountDashboard() {
                           <p className="text-[10px] font-medium text-muted-foreground flex items-center gap-1 opacity-60">
                             <MapPin className="h-3 w-3" /> {event.location || 'Location TBD'}
                           </p>
-                          <span className="text-[10px] font-black tracking-tight text-foreground/80">{event.startTime || 'TBD'}</span>
+                          <span className="text-[10px] font-black tracking-tight text-foreground/80">{formatActivityTime(event.startTime, clockMode)}</span>
                         </div>
                       </div>
                     </div>
@@ -425,7 +431,7 @@ export default function UniversalAccountDashboard() {
           <section className="space-y-4">
             <div className="flex items-center gap-3 px-2"><HandHelping className="h-5 w-5 text-primary" /><h3 className="text-xl font-black uppercase text-foreground">Community Opportunities</h3></div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Card className="rounded-[2rem] border-none shadow-md bg-white p-6 space-y-4">
+              <Card className="rounded-4xl border-none shadow-md bg-white p-6 space-y-4">
                 <p className="text-[10px] font-black uppercase text-foreground">Volunteer Opportunities</p>
                 {volunteers && volunteers.length > 0 ? volunteers.slice(0, 2).map((v: any) => (
                   <div key={v.id} className="flex items-center justify-between gap-4">
@@ -436,7 +442,7 @@ export default function UniversalAccountDashboard() {
                   <div className="text-center py-4 bg-muted/10 rounded-xl border border-dashed"><p className="text-[10px] font-bold text-muted-foreground uppercase">No open opportunities</p></div>
                 )}
               </Card>
-              <Card className="rounded-[2rem] border-none shadow-md bg-white p-6 space-y-4">
+              <Card className="rounded-4xl border-none shadow-md bg-white p-6 space-y-4">
                 <p className="text-[10px] font-black uppercase text-foreground">Active Fundraising</p>
                 {fundraisers && fundraisers.length > 0 ? fundraisers.slice(0, 2).map((f: any) => (
                   <div key={f.id} className="flex items-center justify-between gap-4">
@@ -452,19 +458,19 @@ export default function UniversalAccountDashboard() {
         </div>
         <aside className="space-y-8">
           {!hasLeagueMembership && (
-            <Card className="rounded-[2rem] bg-black text-white p-8 space-y-6 relative overflow-hidden group">
+            <Card className="rounded-4xl bg-black text-white p-8 space-y-6 relative overflow-hidden group">
               <ShieldCheck className="absolute top-0 right-0 p-6 opacity-10 -rotate-12 h-32 w-32 group-hover:scale-110 transition-transform duration-700" />
               <h3 className="text-2xl font-black uppercase tracking-tight">Join a League</h3>
               <p className="text-xs text-white/60 font-medium leading-relaxed">Enter the league code from your organizer to connect your account to its schedule and standings.</p>
               <Button onClick={() => router.push('/teams/join')} className="w-full h-12 rounded-xl bg-white text-black font-black uppercase text-[10px] shadow-xl">Enter League Code <ArrowRight className="ml-2 h-5 w-5" /></Button>
             </Card>
           )}
-          <Card className="rounded-[2rem] shadow-xl bg-white p-6 space-y-4 ring-1 ring-black/5"><div className="flex items-center gap-2"><FileText className="h-4 w-4 text-primary" /><CardTitle className="text-[10px] font-black uppercase text-foreground">Waivers and Documents</CardTitle></div><p className="text-[10px] font-medium text-muted-foreground leading-relaxed">Review required liability and media-release documents before game day.</p><Button onClick={() => router.push('/files')} variant="outline" className="w-full h-10 rounded-xl font-black uppercase text-[10px] border-2">Review Documents</Button></Card>
+          <Card className="rounded-4xl shadow-xl bg-white p-6 space-y-4 ring-1 ring-black/5"><div className="flex items-center gap-2"><FileText className="h-4 w-4 text-primary" /><CardTitle className="text-[10px] font-black uppercase text-foreground">Waivers and Documents</CardTitle></div><p className="text-[10px] font-medium text-muted-foreground leading-relaxed">Review required liability and media-release documents before game day.</p><Button onClick={() => router.push('/files')} variant="outline" className="w-full h-10 rounded-xl font-black uppercase text-[10px] border-2">Review Documents</Button></Card>
         </aside>
       </div>
 
       <AlertDialog open={showWaiverModal} onOpenChange={setShowWaiverModal}>
-        <AlertDialogContent className="rounded-[2rem] border-none shadow-2xl p-8 max-w-md">
+        <AlertDialogContent className="rounded-4xl border-none shadow-2xl p-8 max-w-md">
           <AlertDialogHeader>
             <div className="mx-auto bg-red-100 p-4 rounded-full w-max mb-4">
               <ShieldCheck className="h-8 w-8 text-red-600" />
@@ -486,4 +492,18 @@ export default function UniversalAccountDashboard() {
       </AlertDialog>
     </div>
   );
+}
+
+export default function TeamHomePage() {
+  const { user, activeTeam, isParent, isStaff, isMembersLoading, homeDataStatus } = useTeam();
+  useActionReady('squad', user?.role, activeTeam?.id, isStaff && !isMembersLoading && !homeDataStatus.eventsLoading && !homeDataStatus.eventsError);
+  const modern = user?.homeScreenLayout === 'modern';
+  return <>
+    {activeTeam && isStaff && !user?.isDemo && <a className="mb-3 flex min-h-12 items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm font-semibold" href="/team">
+      <span>Open team <span className="block text-xs font-normal text-muted-foreground">{activeTeam?.name}</span></span><ChevronRight aria-hidden="true" className="h-4 w-4" />
+    </a>}
+    {user && !user.isDemo && <FamilyConnections compact key={user.id} />}
+    {modern && activeTeam ? <ModernTeamHome key={`${user?.id}:${activeTeam.id}`} /> : <UniversalAccountDashboard />}
+    {modern && activeTeam ? (isParent && <FamilyTimeline key={user?.id}/>) : <RolePriorities key={user?.id}/>}
+  </>;
 }

@@ -214,7 +214,7 @@ export default function PublicDonationPortalPage() {
         </div>
 
         <Card className="lg:col-span-7 rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5">
-          <div className="h-2 bg-primary w-full" />
+
           <form onSubmit={handleDonate}>
             <CardHeader className="p-8 lg:p-10 pb-4">
               <div className="flex items-center gap-4 mb-4">
@@ -223,7 +223,7 @@ export default function PublicDonationPortalPage() {
                 </div>
                 <div>
                   <CardTitle className="text-2xl font-black uppercase tracking-tight">Make a Contribution</CardTitle>
-                  <CardDescription className="text-[10px] font-bold uppercase tracking-widest mt-1">Support elite squad mobilization</CardDescription>
+                  <CardDescription className="text-[10px] font-bold uppercase tracking-widest mt-1">Support the team</CardDescription>
                 </div>
               </div>
             </CardHeader>
@@ -283,7 +283,7 @@ export default function PublicDonationPortalPage() {
               </div>
 
               <div className="space-y-4 pt-4 border-t">
-                <Label id="payment-protocol-label" className="text-[10px] font-black uppercase tracking-widest ml-1">Select Payment Protocol</Label>
+                <Label id="payment-protocol-label" className="text-[10px] font-black uppercase tracking-widest ml-1">Choose a payment method</Label>
                 <RadioGroup aria-labelledby="payment-protocol-label" value={method} onValueChange={(v: any) => setMethod(v)} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className={cn(
                     "p-5 rounded-2xl border-2 transition-all cursor-pointer group",
@@ -339,7 +339,7 @@ export default function PublicDonationPortalPage() {
                           </p>
                         </div>
                         <div className="bg-primary/20 p-4 rounded-xl border border-primary/20">
-                          <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-1">Audit Protocol</p>
+                          <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-1">Review process</p>
                           <p className="text-[10px] font-medium leading-relaxed italic">
                             Please ensure your E-Transfer memo matches the name provided in this form for rapid verification.
                           </p>

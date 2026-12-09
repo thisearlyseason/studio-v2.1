@@ -9,6 +9,7 @@ export const metadata: Metadata = {
     'tournament management', 'strength conditioning', 'sports nutrition',
   ],
   openGraph: {
+    images: [{ url: '/sports-hub-share.png', width: 1200, height: 630 }],
     title: 'Industry News | Sports Hub',
     description: 'Live sports industry news from trusted sources — updated every 30 minutes.',
     type: 'website',
@@ -16,6 +17,7 @@ export const metadata: Metadata = {
     siteName: 'The Squad',
   },
   twitter: {
+    images: ['/sports-hub-share.png'],
     card: 'summary_large_image',
     title: 'Industry News | Sports Hub',
     description: 'Live sports industry news from trusted sources — updated every 30 minutes.',

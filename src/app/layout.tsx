@@ -1,24 +1,23 @@
+import { gameDayLinkedIn, squadLinkedIn } from '@/lib/linkedin-pages';
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import './inter.css';
 import { Suspense } from 'react';
-import { Toaster } from "@/components/ui/toaster"
+import { SquadPageBoundary } from '@/components/squad-pages/route-boundary';
 import { FirebaseClientProvider } from '@/firebase/client-provider';
-import { TeamProvider } from '@/components/providers/team-provider';
 import { TooltipProvider } from "@/components/ui/tooltip";
-import BugReporter from '@/components/BugReporter';
-import { AppServiceWorkerRegistration } from '@/components/pwa/AppServiceWorkerRegistration';
 
 // ─── SEO Metadata ────────────────────────────────────────────────────────────
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.thesquad.pro'),
 
   title: {
-    default: 'The Squad — Elite Sports Team Management Platform',
+    default: 'Sports Team Management App for Clubs & Schools | The Squad',
     template: '%s | The Squad',
   },
 
   description:
-    'The all-in-one institutional platform for coaches, athletic directors, and club organizers. Manage rosters, automate tournament brackets, track film compliance, and recruit athletes — all in one tactical hub. Built for serious sports programs.',
+    'Manage team schedules, rosters, chat, waivers and competitions in one sports team management app. Free and paid plans for coaches, clubs, leagues and schools.',
 
   keywords: [
     // Core product
@@ -74,9 +73,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     url: 'https://www.thesquad.pro',
-    title: 'The Squad — Elite Sports Team Management Platform',
+    title: 'Sports Team Management App for Clubs & Schools | The Squad',
     description:
-      'Coordinate rosters, automate brackets, verify film compliance, and recruit athletes — the all-in-one institutional sports hub trusted by coaches, ADs, and club organizers.',
+      'Keep schedules, rosters, team chat and competitions together. Sports team management for coaches, families, clubs and schools.',
     siteName: 'The Squad',
     locale: 'en_US',
     images: [
@@ -84,7 +83,7 @@ export const metadata: Metadata = {
         url: '/og-image.png',
         width: 1376,
         height: 768,
-        alt: 'The Squad — Elite Sports Team Management Platform',
+        alt: 'Sports Team Management App for Clubs & Schools | The Squad',
         type: 'image/png',
       },
     ],
@@ -95,9 +94,9 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     site: '@TheSquadPro',
     creator: '@TheSquadPro',
-    title: 'The Squad — Elite Sports Team Management Platform',
+    title: 'Sports Team Management App for Clubs & Schools | The Squad',
     description:
-      'The all-in-one platform for elite sports organizations. Rosters, brackets, film compliance, and recruiting — all in one tactical hub.',
+      'Schedules, rosters, team chat, waivers and competitions in one sports team management app.',
     images: [{ url: '/og-image.png', alt: 'The Squad — Elite Sports Team Management' }],
   },
 
@@ -143,6 +142,8 @@ const organizationSchema = {
   '@type': 'Organization',
   name: 'The Squad',
   url: 'https://www.thesquad.pro',
+  sameAs: ['https://www.facebook.com/thesquadpro', 'https://www.instagram.com/thesquadpro', squadLinkedIn],
+  parentOrganization: { '@type': 'Organization', name: 'Game Day Sports Tech', sameAs: [gameDayLinkedIn] },
   logo: 'https://www.thesquad.pro/app-icon-512-v5.png',
   contactPoint: {
     '@type': 'ContactPoint',
@@ -155,17 +156,19 @@ const organizationSchema = {
 const softwareSchema = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
+  '@id': 'https://www.thesquad.pro/#software',
   name: 'The Squad',
   applicationCategory: 'SportsApplication',
-  operatingSystem: 'Web, iOS, Android',
+  operatingSystem: 'Web, iOS',
   url: 'https://www.thesquad.pro',
   description:
-    'The all-in-one institutional platform for elite sports organizations. Manage rosters, automate tournament brackets, verify film compliance, and recruit athletes.',
+    'Sports team management for clubs, leagues and schools. Manage schedules, rosters, team chat, waivers and competitions.',
   offers: {
     '@type': 'Offer',
     price: '0',
-    priceCurrency: 'CAD',
-    description: 'Free tier available with paid plans for advanced features',
+    priceCurrency: 'USD',
+    description: 'Starter is free. See the plans page for current paid-plan offers.',
+    url: 'https://www.thesquad.pro/plans',
   },
   provider: {
     '@type': 'Organization',
@@ -182,13 +185,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Font: preconnect for handshake, display=swap for CLS optimization */}
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-
-        {/* DNS prefetch for Firebase services */}
-        <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
+        <link rel="preconnect" href="https://firestore.googleapis.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com" />
         <link rel="dns-prefetch" href="https://storage.googleapis.com" />
         <link rel="preconnect" href="https://storage.googleapis.com" />
@@ -206,14 +203,11 @@ export default function RootLayout({
       </head>
       <body className="font-body antialiased min-h-screen bg-background text-foreground selection:bg-primary/20" suppressHydrationWarning>
         <FirebaseClientProvider>
-          <AppServiceWorkerRegistration />
           <Suspense fallback={null}>
             <TooltipProvider delayDuration={0}>
-              <TeamProvider>
+              <SquadPageBoundary>
                 {children}
-                <BugReporter />
-                <Toaster />
-              </TeamProvider>
+              </SquadPageBoundary>
             </TooltipProvider>
           </Suspense>
         </FirebaseClientProvider>

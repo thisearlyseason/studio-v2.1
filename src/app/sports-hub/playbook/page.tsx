@@ -102,9 +102,7 @@ function ResourceCard({ resource }: { resource: Resource }) {
         <div className="flex items-center justify-between mt-auto pt-3 border-t border-border/50">
           <div className="flex items-center gap-3 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
             {resource.sport !== 'General' && <span>{resource.sport}</span>}
-            <span className="flex items-center gap-1">
-              <Eye className="h-3 w-3" /> {resource.downloadCount.toLocaleString()}
-            </span>
+            
           </div>
           <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-primary group-hover:gap-2.5 transition-all">
             {resource.isVideo ? <Play className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
@@ -151,7 +149,7 @@ function PlaybookContent() {
           </div>
         </div>
         <p className="text-muted-foreground font-medium max-w-xl mt-2">
-          The Squad's resource library — practice plans, drills, templates, checklists, and guides. View, use, and coach.
+          The Playbook is a library of practice plans, drills and game-day checklists. Choose a sport or search for the job you need to do.
         </p>
       </motion.div>
 

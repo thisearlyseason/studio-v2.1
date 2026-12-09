@@ -1,16 +1,28 @@
 "use client";
+import {useTeamSeasons} from '@/hooks/use-team-seasons';
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
+import { ActivityConflictError, type ActivityPublishOptions } from '@/lib/activity-publish';
+import type { TeamEventRecurrence, TeamEventRecurrenceFrequency } from '@/lib/team-event-recurrence';
+import { analytics } from '@heycatch/sdk';
+import { createTeamEventRequestRegistry } from '@/lib/team-event-request';
 
 import React, { createContext, useContext, useState, ReactNode, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useScopedSnapshotState } from '@/firebase/firestore/use-scoped-snapshot-state';
 import { useFirestore, useMemoFirebase, useUser, useCollection, useDoc, useStorage, useAuth } from '@/firebase';
 import { clearBrowserSession, DEMO_EXIT_PENDING_KEY, getAuthToken, authHeader } from '@/lib/client-auth';
 import { leagueResolutionCommand, sendLeagueScoringCommand } from '@/lib/public-league-scoring';
 import {libraryDataUrlBlob} from '@/lib/library-client-upload';
-import { isAlertRelevantToRecipient } from '@/lib/alert-audience';
+import { fetchAlertHistory } from '@/lib/client-alert-history';
+import { alertRecipientForMembership, isAlertRelevantToRecipient } from '@/lib/alert-audience';
 import { isBillableSquadSeat } from '@/lib/team-seat-policy';
 import { calculateHouseholdPayments, type HouseholdPayment } from '@/lib/household-payments';
 import { hasStaffRole } from '@/lib/staff-position';
 import { registerPushDevice } from '@/lib/client-push-registration';
-import { normalizeTeamEvent } from '@/lib/team-event-normalization';
+import { listenForPushForegroundRefresh } from '@/lib/push-foreground-refresh';
+import { nextTeamEvent, expandTournamentMatches, eventDate } from '@/lib/team-home-events';
+import { useScheduleWindow } from '@/hooks/use-schedule-window';
+import { startSquadTiming, useActionNavigationTiming } from '@/hooks/use-action-ready';
 import { dispatchTeamNotification, shouldDispatchTeamOutbound } from '@/lib/client-team-notification';
 import { isStarterExperience } from '@/lib/plan-catalog';
 import { activeTeamMemberships } from '@/lib/team-membership-security';
@@ -22,6 +34,8 @@ import {
   where, 
   doc, 
   getDocs,
+  getAggregateFromServer,
+  sum,
   limit,
   setDoc,
   writeBatch,
@@ -38,10 +52,10 @@ import {
   deleteField,
   or,
   runTransaction
-} from 'firebase/firestore';
+} from '@/firebase/season-firestore';
 import { toast } from '@/hooks/use-toast';
 import { useRouter, usePathname } from 'next/navigation';
-import { format } from 'date-fns';
+import { addDays, format, parseISO } from 'date-fns';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 
@@ -49,11 +63,13 @@ import { FirestorePermissionError } from '@/firebase/errors';
 export type UserRole = "parent" | "adult_player" | "youth_player" | "coach" | "admin" | "superadmin" | "league_creator";
 
 export type UserProfile = {
+  sidebarOrder?: Record<string, string[]>;
   id: string;
   name: string;
   email: string;
   phone: string;
   avatar: string;
+  avatarUrl?: string;
   role: UserRole;
   createdAt?: string;
   isDemo?: boolean;
@@ -66,6 +82,8 @@ export type UserProfile = {
   billing_cycle?: 'monthly' | 'annual' | null;
   stripe_customer_id?: string | null;
   stripe_subscription_id?: string | null;
+  stripe_subscription_status?: string | null;
+  billing_provider?: 'stripe' | 'app_store' | 'play_store' | null;
   seenAlertIds?: string[];
   clubName?: string;
   clubDescription?: string;
@@ -77,8 +95,12 @@ export type UserProfile = {
   division?: string; // High-level organizational tier
   isBetaTester?: boolean;
   betaDemoSeeded?: boolean;
+  notificationInvitationPending?: boolean;
+  notificationGuideSeen?: boolean;
   notificationsEnabled?: boolean; // Push notification preference — persisted to Firestore
   upcomingEventNotificationsEnabled?: boolean;
+  homeScreenLayout?: 'classic' | 'modern';
+  homeLayoutInvitationDismissed?: boolean;
 };
 
 export type PlayerProfile = {
@@ -226,6 +248,14 @@ export type GlobalDrill = Drill & {
 };
 
 export type Team = {
+  enrollmentRole?: 'parent' | 'player';
+  rapidJoinEnabled?: boolean;
+  isActive?: boolean;
+  primaryColor?: string;
+  seasonName?: string;
+  coachName?: string;
+  organizationHubId?: string;
+  hubDisplayName?: string;
   id: string;
   name: string;
   code: string;
@@ -235,6 +265,11 @@ export type Team = {
   description?: string;
   teamLogoUrl?: string;
   heroImageUrl?: string;
+  homeCoverIdentityPosition?: import('@/lib/cover-headline-position').HeadlinePosition;
+  homeCoverHeadlinePosition?: import('@/lib/cover-headline-position').HeadlinePosition;
+  homeCoverHeadline?: string;
+  homeCoverGradient?: import("@/lib/cover-gradient").CoverGradient;
+  homeCover?: { id: string; urls: { width: number; url: string }[]; focalX: number; focalY: number };
   isPro?: boolean;
   planId?: string;
   clubId?: string;
@@ -261,21 +296,7 @@ export type Team = {
   teamName?: string; // Alias used in some contexts
   lastCodeEditedAt?: string;
   // Module visibility settings (admin-configurable)
-  features?: {
-    attendance?: boolean;
-    equipment?: boolean;
-    facilities?: boolean;
-    feed?: boolean;
-    files?: boolean;
-    fundraising?: boolean;
-    practice?: boolean;
-    volunteers?: boolean;
-    roster?: boolean;
-    playbook?: boolean;
-    volunteer?: boolean;
-    tacticalChat?: boolean;
-    library?: boolean;
-  };
+  features?: import('@/lib/team-module-visibility').TeamModuleFeatures;
 };
 
 export type Club = {
@@ -288,6 +309,7 @@ export type Club = {
 };
 
 export type Member = {
+  enrollmentRole?: 'parent' | 'player';
   id: string;
   userId: string;
   playerId: string;
@@ -349,6 +371,10 @@ export interface Feature {
 export type EventType = "game" | "practice" | "meeting" | "tournament" | "other" | string;
 
 export type EventAssignment = {
+  kind?: "equipment";
+  role?: string;
+  assignedToId?: string | null;
+  assignedToName?: string | null;
   id: string;
   title: string;
   assigneeId: string | null;
@@ -357,12 +383,14 @@ export type EventAssignment = {
 };
 
 export type TeamEvent = {
+  competition?: import("@/lib/competition/document").CompetitionDocument;
   id: string;
   teamId: string;
   title: string;
   date: string;
   endDate?: string;
   startTime: string;
+  endTime?: string | null;
   location: string;
   description: string;
   eventType: string;
@@ -379,7 +407,7 @@ export type TeamEvent = {
   tournamentGames?: any[];
   userRsvps?: Record<string, string>;
   recurrenceSeriesId?: string;
-  recurrenceFrequency?: 'weekly';
+  recurrenceFrequency?: TeamEventRecurrenceFrequency;
   recurrenceIndex?: number;
   recurrenceCount?: number;
   teamWaiverText?: string;
@@ -392,6 +420,10 @@ export type TeamEvent = {
   registrationCost?: string;
   paymentInstructions?: string;
   opponent?: string;
+  sourceGameId?: string;
+  lastScheduleChanges?: { label: string; before: string; after: string }[];
+  arrivalMinutes?: number;
+  jerseyInstructions?: string;
   assignments?: EventAssignment[];
   drillIds?: string[]; // References to drills in the playbook/library
   practiceTemplateId?: string;
@@ -431,6 +463,7 @@ export type TeamEvent = {
 };
 
 export type PracticeTemplate = {
+  formattedGoal?: import("@/lib/practice-goal").GoalLine[];
   id: string;
   teamId: string;
   title: string;
@@ -544,6 +577,7 @@ export type DonationEntry = {
 };
 
 export type TeamFile = {
+  displayName?: string;
   id: string;
   name: string;
   type: string;
@@ -642,6 +676,7 @@ export type League = {
 };
 
 export type Facility = {
+  photo?: string;
   id: string;
   name: string;
   address: string;
@@ -672,6 +707,7 @@ export type LeagueRegistrationConfig = {
   config_hash?: string;
   currency?: string;
   registration_cost?: string;
+  payment_method?: "offline" | "stripe";
   offline_payment_instructions?: string;
   require_division_selection?: boolean;
   available_divisions?: string[];
@@ -741,6 +777,7 @@ export type EquipmentItem = {
 };
 
 export type TournamentGame = {
+  winnerId?: string | null;
   gameVersion?: number;
   id: string;
   team1: string;
@@ -775,6 +812,7 @@ export type TournamentGame = {
   isResetMatch?: boolean;
   /** True for conditional matches that only occur under specific bracket outcomes */
   isConditional?: boolean;
+  isNotRequired?: boolean;
   phase?: 'preliminary' | 'playoff';
   playoffDivisionId?: string;
   playoffDivisionName?: string;
@@ -846,24 +884,31 @@ export type Message = {
   createdAt: string;
 };
 
-interface TeamContextType {
+interface TeamContextType extends ReturnType<typeof useTeamSeasons> {
   db: any;
   storage: any;
   firebaseUser: any;
   user: UserProfile | null;
   activeTeam: Team | null;
-  setActiveTeam: (team: Team) => void;
+  selectedMembershipTeamId: string | null;
+  isAccountTeamHub: boolean;
+  setActiveTeam: (team: Team | Pick<Team, 'id'>) => void;
   teams: Team[];
   isTeamsLoading: boolean;
   members: Member[];
   isMembersLoading: boolean;
+  membersReadFailed: boolean;
+  retryAttendance: () => void;
+  isTeamAccessLoading: boolean;
   currentMember: Member | null | undefined;
   isStaff: boolean;
   isPro: boolean;
   isStarter: boolean;
+  checkingFamilyAccess: boolean;
   isParent: boolean;
   isPlayer: boolean;
   isYouth: boolean;
+  isRoleResolved: boolean;
   isSuperAdmin: boolean;
   isClubManager: boolean;
   isPrimaryClubAuthority: boolean;
@@ -871,12 +916,13 @@ interface TeamContextType {
   isSchoolAdmin: boolean;
   isEliteAccount: boolean;
   isEliteClubMode: boolean;
-  householdEvents: TeamEvent[];
   activeTeamEvents: TeamEvent[];
+  homeDataStatus: { childrenLoading: boolean; childrenReady: boolean; gamesReady: boolean; eventsLoading: boolean; eventsError: boolean; alertsLoading: boolean; alertsError: boolean };
   games: any[];
-  householdGames: any[];
   householdBalance: number;
   alerts: TeamAlert[];
+  alertHistoryError: string | null;
+  refreshAlertHistory: () => Promise<void>;
   unreadAlertsCount: number;
   markAlertAsSeen: (id: string) => void;
   markAllAlertsAsSeen: () => void;
@@ -890,7 +936,6 @@ interface TeamContextType {
   hasFeature: (id: string) => boolean;
   isSeedingDemo: boolean;
   setIsSeedingDemo: (seeding: boolean) => void;
-  totalStorageUsed: number;
 
   
   getRecruitingProfile: (playerId: string) => Promise<RecruitingProfile | null>;
@@ -913,7 +958,7 @@ interface TeamContextType {
   updateStaffEvaluation: (memberId: string, notes: string) => Promise<void>;
   getStaffEvaluation: (memberId: string) => Promise<string>;
 
-  createNewTeam: (name: string, type: string, pos: string, description?: string, planId?: string, customWaiverTitle?: string, customWaiverContent?: string, schoolId?: string, coachName?: string, coachEmail?: string, overrideOwnerId?: string) => Promise<string>;
+  createNewTeam: (name: string, type: string, pos: string, description?: string, planId?: string, customWaiverTitle?: string, customWaiverContent?: string, schoolId?: string, coachName?: string, coachEmail?: string, overrideOwnerId?: string, sport?: string) => Promise<{ teamId: string; isPro: boolean }>;
   joinTeamWithCode: (code: string, playerId: string, position: string) => Promise<boolean>;
   updateUser: (updates: Partial<UserProfile>) => Promise<void>;
   updateTeam: (id: string, data: Partial<Team>) => Promise<void>;
@@ -925,8 +970,8 @@ interface TeamContextType {
   createTeamDocument: (data: any) => Promise<void>;
   updateTeamDocument: (docId: string, data: any) => Promise<void>;
   deleteTeamDocument: (docId: string, expectedVersion?: number, expectedTextHash?: string) => Promise<void>;
-  addEvent: (data: any) => Promise<boolean>;
-  createEventSeries: (data: any, recurrence: { frequency: 'weekly'; count: number }) => Promise<boolean>;
+  addEvent: (data: any, publishOptions?: ActivityPublishOptions) => Promise<boolean>;
+  createEventSeries: (data: any, recurrence: TeamEventRecurrence, publishOptions?: ActivityPublishOptions) => Promise<boolean>;
   updateEvent: (id: string, data: any) => Promise<boolean>;
   updateEventSeries: (id: string, data: any) => Promise<boolean>;
   deleteEvent: (id: string) => Promise<void>;
@@ -970,7 +1015,7 @@ interface TeamContextType {
   addPracticeTemplate: (data: any) => Promise<void>;
   updatePracticeTemplate: (templateId: string, data: any) => Promise<void>;
   deletePracticeTemplate: (templateId: string) => Promise<void>;
-  addFile: (name: string, type: string, sizeBytes: number, url: string, category: string, description?: string) => Promise<void>;
+  addFile: (name: string, type: string, sizeBytes: number, url: string, category: string, description?: string, displayName?: string) => Promise<void>;
   deleteFile: (id: string) => Promise<void>;
   addFacility: (data: any) => Promise<void>;
   updateFacility: (id: string, data: Partial<Facility>) => Promise<void>;
@@ -1020,7 +1065,7 @@ interface TeamContextType {
    * in teams/{teamId}/coachWaiverSignatures/{waiverDocId} and archives it. */
   signGlobalWaiverAsCoach: (waiver: Pick<TeamDocument, 'id' | 'title' | 'version' | 'textHash'>) => Promise<boolean>;
   removeMember: (memberId: string, reason?: string) => Promise<void>;
-  reinstateMember: (memberId: string) => Promise<void>;
+  reinstateMember: (memberId: string, teamId?: string) => Promise<void>;
   upgradeChildToLogin: (childId: string) => Promise<void>;
   registerChild: (first: string, last: string, dob: string, email?: string) => Promise<string | null>;
   updateChild: (childId: string, updates: Partial<PlayerProfile>) => Promise<void>;
@@ -1036,7 +1081,6 @@ interface TeamContextType {
   propagateLogoToLeagues: (teamId: string, logoUrl: string) => Promise<void>;
   // Team code management
   updateTeamCode: (teamId: string, newCode: string) => Promise<void>;
-  checkCodeUniqueness: (code: string) => Promise<boolean>;
   // Calendar feed URL generator
   getCalendarFeedUrl: (type: 'user' | 'team' | 'multi', targetId?: string, teamIds?: string[], action?: 'create' | 'rotate' | 'revoke') => Promise<string | null>;
   // Inline member update handler (used in coaches-corner)
@@ -1065,34 +1109,42 @@ const clean = (obj: any): any => {
 };
 
 export function TeamProvider({ children }: { children: ReactNode }) {
+  const clockMode = useClockFormat();
+  const eventRequestRegistry = useRef(createTeamEventRequestRegistry());
   const { user: firebaseUser, isAuthResolved } = useUser();
   const firebaseAuth = useAuth();
   const db = useFirestore();
   const storage = useStorage();
   const router = useRouter();
   const pathname = usePathname();
+  useActionNavigationTiming();
   const isAuthGatePath = pathname === '/login' || pathname === '/verify-email' || pathname === '/onboarding';
   
   const [activeTeamId, setManualActiveTeamId] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
-  const [userRole, setUserRole] = useState<string | null>(null);
+  const [roleResolution, setRoleResolution] = useState<{ uid: string; role: string | null } | null>(null);
+  const isRoleResolved = !!firebaseUser && roleResolution?.uid === firebaseUser.uid;
+  const userRole = firebaseUser && roleResolution?.uid === firebaseUser.uid ? roleResolution.role : null;
   const [claimedSchoolAdminForUid, setClaimedSchoolAdminForUid] = useState<string | null>(null);
   const pushRegistrationAttemptedForUid = useRef<string | null>(null);
+  const pushRegistrationInFlightForUid = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!firebaseUser) {
-      setUserRole(null);
-      return;
-    }
+    let cancelled = false;
+    setRoleResolution(null);
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
     firebaseUser.getIdTokenResult()
       .then((tokenResult: any) => {
-        setUserRole((tokenResult.claims.role as string) || null);
+        if (!cancelled) setRoleResolution({ uid, role: (tokenResult.claims.role as string) || null });
       })
       .catch((err: any) => {
+        if (cancelled) return;
         console.error('Error fetching ID token result:', err);
-        setUserRole(null);
+        setRoleResolution({ uid, role: null });
       });
+    return () => { cancelled = true; };
   }, [firebaseUser]);
 
   useEffect(() => {
@@ -1123,7 +1175,6 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [isSeedingDemo, setIsSeedingDemo] = useState(false);
-  const [totalStorageUsed, setTotalStorageUsed] = useState(0);
 
 
   // Restore active team from persistence.
@@ -1135,6 +1186,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setActiveTeam = useCallback((team: Team | { id: string } | null) => {
+    startSquadTiming(team?.id);
     if (team) {
       setManualActiveTeamId(team.id);
       localStorage.setItem('sf_session_team_id', team.id);
@@ -1177,7 +1229,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
           plan_type: isSuper ? 'league' : data.plan_type,
           team_limit: isSuper ? 100 : data.team_limit,
           role: isSuper ? 'superadmin' : data.role,
-          avatar: data.avatarUrl || data.avatar || `https://picsum.photos/seed/${snap.id}/150/150`
+          avatar: data.avatar || data.avatarUrl || `https://picsum.photos/seed/${snap.id}/150/150`
         } as UserProfile);
       } else {
         // Fallback if the user document hasn't been written to DB yet or is deleted
@@ -1212,26 +1264,43 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   }, [firebaseUser, db, isAuthGatePath, userRole]);
 
   useEffect(() => {
-    if (
-      !userProfile?.id ||
-      !userProfile.notificationsEnabled ||
-      typeof window === 'undefined' ||
-      !('Notification' in window) ||
-      Notification.permission !== 'granted' ||
-      pushRegistrationAttemptedForUid.current === userProfile.id
-    ) {
-      return;
-    }
+    if (!firebaseUser?.emailVerified || firebaseUser.isAnonymous || userProfile?.id !== firebaseUser.uid || !userProfile.plan_type) return;
+    analytics.setPersonProperties({ plan: userProfile.plan_type });
+  }, [firebaseUser?.uid, firebaseUser?.emailVerified, firebaseUser?.isAnonymous, userProfile?.id, userProfile?.plan_type]);
 
-    pushRegistrationAttemptedForUid.current = userProfile.id;
-    void registerPushDevice(userProfile.id).then(transport => {
-      if (!transport) pushRegistrationAttemptedForUid.current = null;
-    }).catch(error => {
-      pushRegistrationAttemptedForUid.current = null;
-      console.warn(
-        '[Web Push] Automatic device registration failed:',
-        error instanceof Error ? error.message : 'unknown error'
-      );
+  useEffect(() => {
+    if (!userProfile?.id || !userProfile.notificationsEnabled || typeof window === 'undefined') return;
+    const userId = userProfile.id;
+    const attemptRegistration = (force = false) => {
+      if (
+        !('Notification' in window) ||
+        Notification.permission !== 'granted' ||
+        pushRegistrationInFlightForUid.current === userId ||
+        (!force && pushRegistrationAttemptedForUid.current === userId)
+      ) return;
+
+      pushRegistrationAttemptedForUid.current = userId;
+      pushRegistrationInFlightForUid.current = userId;
+      void registerPushDevice(userId).then(transport => {
+        if (!transport) pushRegistrationAttemptedForUid.current = null;
+      }).catch(error => {
+        pushRegistrationAttemptedForUid.current = null;
+        console.warn(
+          '[Web Push] Automatic device registration failed:',
+          error instanceof Error ? error.message : 'unknown error'
+        );
+      }).finally(() => {
+        if (pushRegistrationInFlightForUid.current === userId) {
+          pushRegistrationInFlightForUid.current = null;
+        }
+      });
+    };
+
+    attemptRegistration();
+    return listenForPushForegroundRefresh({
+      page: window,
+      documentSurface: document,
+      onForeground: () => attemptRegistration(true),
     });
   }, [userProfile?.id, userProfile?.notificationsEnabled]);
 
@@ -1248,7 +1317,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     return Math.abs(h).toString(36).toUpperCase().padStart(8, '0');
   }, []);
 
-  const teamsRaw = useMemo(() => activeTeamMemberships(teamsData || []).map(m => {
+  const membershipTeams = useMemo(() => activeTeamMemberships(teamsData || []).map(m => {
     const tid = m.teamId || m.id;
     const storedCode = (m.code || m.teamCode || m.inviteCode || '').toString().trim().toUpperCase();
     const finalCode = storedCode || generateTeamCode(tid);
@@ -1264,6 +1333,32 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     };
   }), [teamsData, generateTeamCode]);
 
+  type TeamSummary = Partial<Pick<Team, "type" | "ownerUserId" | "organizationHubId" | "clubId" | "schoolId" | "hubDisplayName">> & { name?: string; teamName?: string; isPro: boolean; planId: string };
+  const { data: teamSummaries, setData: setSummaries } = useScopedSnapshotState<Record<string, TeamSummary | null>>(membershipTeams);
+  useEffect(() => {
+    if (!db) return;
+    const summaries: Record<string, TeamSummary | null> = {};
+    const subscriptions = membershipTeams.map(team => {
+      const publish = (data?: Record<string, any>) => {
+        if (data) {
+          const name = data.name || data.teamName;
+          summaries[team.id] = { type: data.type ?? team.type, ownerUserId: data.ownerUserId, organizationHubId: data.organizationHubId, schoolId: data.schoolId, clubId: data.clubId, hubDisplayName: data.hubDisplayName, ...(name ? { name, teamName: name } : {}), isPro: data.isPro === true, planId: data.planId || 'free' };
+        } else summaries[team.id] = null;
+        setSummaries({ ...summaries });
+      };
+      return onSnapshot(doc(db, 'teams', team.id), { includeMetadataChanges: true }, snapshot => {
+        if (snapshot.exists() || (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites)) {
+          publish(snapshot.data());
+        }
+      }, () => { /* A failed read cannot establish that a team was deleted. */ });
+    });
+    return () => subscriptions.forEach(unsubscribe => unsubscribe());
+  }, [db, membershipTeams, setSummaries]);
+  const teamsRaw = useMemo(
+    () => membershipTeams.filter(team => teamSummaries?.[team.id] !== null),
+    [membershipTeams, teamSummaries],
+  );
+
   const activeTeamMembership = useMemo(() => {
     if (teamsRaw.length === 0) return null;
 
@@ -1274,8 +1369,8 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     if (activeTeamId) {
       const found = teamsRaw.find(t => t.id === activeTeamId);
       if (found) return found;
-      // Stale ID — clear it so the institutional default takes over
-      localStorage.removeItem('sf_session_team_id');
+      // Membership snapshots can lag behind a successful join. Keep the explicit
+      // selection across navigation while the new roster subscription catches up.
     }
 
     // --- School Admin / Athletic Director ---
@@ -1298,16 +1393,31 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     // --- Default: first available team ---
     return teamsRaw[0] || null;
   }, [teamsRaw, activeTeamId]);
+
+  // A newly selected team's membership can arrive after the selection. Restore
+  // persistence only once that requested ID is confirmed in this user's teams.
+  useEffect(() => {
+    if (activeTeamId && activeTeamMembership?.id === activeTeamId) {
+      localStorage.setItem('sf_session_team_id', activeTeamId);
+    }
+  }, [activeTeamId, activeTeamMembership?.id]);
   const activeTeamDocRef = useMemoFirebase(() => (isAuthResolved && firebaseUser && db && activeTeamMembership?.id) ? doc(db, 'teams', activeTeamMembership.id) : null, [isAuthResolved, firebaseUser, db, activeTeamMembership?.id]);
   const { data: activeTeamDoc, isLoading: isActiveTeamDocLoading } = useDoc<Team>(activeTeamDocRef);
 
+  const seasonState = useTeamSeasons(firebaseUser, activeTeamMembership?.id);
   const activeTeam = useMemo(() => {
+    if (!seasonState.selectedSeasonId) return null;
+    if (!isAuthResolved || !firebaseUser?.uid || userProfile?.id !== firebaseUser.uid || isTeamsLoading) return null;
     if (!activeTeamMembership) return null;
     // Membership projections are only a discovery index. A removed member may
     // still have a legacy projection created before lifecycle cleanup became
     // server-owned, so fail closed once canonical team access is denied.
-    if (!isActiveTeamDocLoading && !activeTeamDoc) return null;
-    const combined = { ...activeTeamMembership, ...activeTeamDoc };
+    if (isActiveTeamDocLoading || !activeTeamDoc) return null;
+    if (activeTeamDoc.id !== activeTeamMembership.id) return null;
+    const name = activeTeamDoc.name || activeTeamDoc.teamName || activeTeamMembership.name;
+    const combined = { ...activeTeamMembership, ...activeTeamDoc, name, teamName: name,
+      ...(seasonState.selectedSeasonId !== 'original' ? {role:undefined,position:undefined,enrollmentRole:undefined} : {}),
+    };
     // Use the same shared fallback — NEVER 'SF' + slice which was inconsistent
     const storedCode = (combined.code || combined.teamCode || combined.inviteCode || '').toString().trim().toUpperCase();
     const finalCode = storedCode || generateTeamCode(combined.id || activeTeamMembership.id);
@@ -1317,68 +1427,110 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       teamCode: finalCode,
       inviteCode: finalCode
     } as Team;
-  }, [activeTeamMembership, activeTeamDoc, isActiveTeamDocLoading, generateTeamCode]);
+  }, [seasonState.selectedSeasonId,isAuthResolved, firebaseUser, userProfile?.id, isTeamsLoading, activeTeamMembership, activeTeamDoc, isActiveTeamDocLoading, generateTeamCode]);
 
-  const membersQuery = useMemoFirebase(() => (isAuthResolved && activeTeam?.id && db) ? query(collection(db, 'teams', activeTeam.id, 'members')) : null, [isAuthResolved, activeTeam?.id, db]);
-  const { data: membersData, isLoading: isMembersInitialLoading } = useCollection<Member>(membersQuery);
-  const [hydratedMembers, setHydratedMembers] = useState<Member[]>([]);
-  const [isHydrating, setIsHydrating] = useState(false);
-
-  const hydrateEmails = useCallback(async (membersList: Member[]): Promise<Member[]> => {
-    // Contact fields used by team staff belong on the team-scoped membership
-    // record. Firestore intentionally restricts /users/{uid} to that user (or
-    // a superadmin), so bulk-reading private user profiles here both violates
-    // the privacy boundary and always fails for normal coaches and players.
-    return membersList || [];
-  }, []);
-
-  useEffect(() => {
-    if (membersData) {
-      setHydratedMembers(membersData);
-      const doHydrate = async () => {
-        setIsHydrating(true);
-        const results = await hydrateEmails(membersData);
-        setHydratedMembers(results);
-        setIsHydrating(false);
-      };
-      doHydrate();
-    } else {
-      setHydratedMembers([]);
-    }
-  }, [membersData, hydrateEmails]);
-
-  const members = hydratedMembers;
-  const isMembersLoading = isMembersInitialLoading || isHydrating;
+  // Start the roster read alongside the canonical team document. Both reads are
+  // independently authorized by Firestore. Expose rows only for a confirmed team.
+  const viewingCurrentSeason = !!seasonState.selectedSeasonId && seasonState.selectedSeasonId === seasonState.currentSeasonId;
+  const rosterTeamId = viewingCurrentSeason && isAuthResolved && userProfile?.id === firebaseUser?.uid ? activeTeamMembership?.id : undefined;
+  const [attendanceReadAttempt, setAttendanceReadAttempt] = useState(0);
+  const retryAttendance = useCallback(() => setAttendanceReadAttempt(attempt => attempt + 1), []);
+  const membersQuery = useMemoFirebase(() => rosterTeamId && db ? collection(db, 'teams', rosterTeamId, 'members') : null, [rosterTeamId, db, attendanceReadAttempt, seasonState.selectedSeasonId]);
+  const { data: membersData, isLoading: isMembersInitialLoading, error: membersReadError } = useCollection<Member>(membersQuery);
+  const members = useMemo(() => activeTeam && activeTeam.id === rosterTeamId ? membersData || [] : [], [activeTeam, rosterTeamId, membersData]);
+  const isMembersLoading = !!rosterTeamId && (isActiveTeamDocLoading || isMembersInitialLoading);
+  const isTeamAccessLoading = seasonState.seasonsLoading || isTeamsLoading || isActiveTeamDocLoading || isMembersLoading;
 
   const getMember = useCallback((id: string | null | undefined) => {
     if (!id) return undefined;
     return members.find(m => m.id === id || m.userId === id);
   }, [members]);
 
-  const activeEventsQuery = useMemoFirebase(() => {
-    if (!db || !activeTeam?.id) return null;
-    return query(collection(db, 'teams', activeTeam.id, 'events'), orderBy('date', 'asc'));
-  }, [db, activeTeam?.id]);
-  const { data: activeEventsData } = useCollection<TeamEvent>(activeEventsQuery);
-  const activeTeamEvents = useMemo(
-    () => (activeEventsData || [])
-      .map(event => normalizeTeamEvent(event, activeTeam?.id))
-      .filter((event): event is TeamEvent => event !== null),
-    [activeEventsData, activeTeam?.id],
+  const needsEvents = viewingCurrentSeason && ['/dashboard', '/family', '/events', '/practice', '/games', '/coaches-corner/attendance'].includes(pathname || '');
+  const modernHome = pathname === '/dashboard' && userProfile?.homeScreenLayout === 'modern';
+  const [today, setToday] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+  useEffect(() => {
+    if (!modernHome) return;
+    const refresh = () => setToday(format(new Date(), 'yyyy-MM-dd'));
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    return () => window.clearInterval(timer);
+  }, [modernHome]);
+  const homeWindowEnd = useMemo(() => format(addDays(parseISO(today), 60), 'yyyy-MM-dd'), [today]);
+  const homeScope = JSON.stringify([firebaseUser?.uid, activeTeam?.id, seasonState.selectedSeasonId, today]);
+  const [expandedHomeScope, setExpandedHomeScope] = useState('');
+  const shortWindow = modernHome && expandedHomeScope !== homeScope;
+  const scheduleTeamId = pathname === '/coaches-corner/attendance' ? rosterTeamId : activeTeam?.id;
+  const { data: scheduleEvents, isLoading: homeEventsLoading, error: homeEventsError } = useScheduleWindow(
+    db, needsEvents ? scheduleTeamId : undefined, modernHome ? today : undefined, shortWindow ? homeWindowEnd : undefined, false, pathname === '/family' || pathname === '/coaches-corner/attendance', attendanceReadAttempt, seasonState.selectedSeasonId,
   );
-
+  const activeTeamEvents = useMemo(() => activeTeam && activeTeam.id === scheduleTeamId ? scheduleEvents : [], [activeTeam, scheduleTeamId, scheduleEvents]);
+  // A sparse or cancelled schedule may have its first playable event beyond the initial window.
+  useEffect(() => {
+    if (!shortWindow || !activeTeam || homeEventsLoading || homeEventsError) return;
+    const matches = expandTournamentMatches(activeTeamEvents, activeTeam);
+    const parents = new Set(matches.map(match => match.parentTournamentId));
+    const candidates = [...activeTeamEvents.filter(event => !parents.has(event.id)), ...matches];
+    const checkWindow = () => {
+      const next = nextTeamEvent(candidates, activeTeam.id);
+      const date = next && eventDate(next.date);
+      if (!date || format(date, 'yyyy-MM-dd') > homeWindowEnd) setExpandedHomeScope(homeScope);
+    };
+    checkWindow();
+    const timer = window.setInterval(checkWindow, 60000);
+    return () => window.clearInterval(timer);
+  }, [shortWindow, activeTeam, activeTeamEvents, homeEventsLoading, homeEventsError, homeWindowEnd, homeScope]);
+  const gamesScope = pathname === '/family' ? 'family' : ['/dashboard', '/practice', '/events'].includes(pathname || '') ? 'team' : 'off';
   const gamesQuery = useMemoFirebase(() => {
-    if (!db || !activeTeam?.id) return null;
-    return query(collection(db, 'teams', activeTeam.id, 'games'), orderBy('date', 'desc'));
-  }, [db, activeTeam?.id]);
-  const { data: gamesData } = useCollection(gamesQuery);
+    if (!viewingCurrentSeason || !db || !activeTeam?.id || gamesScope === 'off') return null;
+    const ledger = collection(db, 'teams', activeTeam.id, 'games');
+    return gamesScope === 'family' ? ledger : query(ledger, orderBy('date', 'desc'));
+  }, [db, activeTeam?.id, gamesScope, viewingCurrentSeason,seasonState.selectedSeasonId]);
+  const { data: gamesData, isLoading: gamesLoading, error: gamesError } = useCollection(gamesQuery);
   const games = useMemo(() => gamesData || [], [gamesData]);
 
-  // History is deliberately unbounded here: the inbox promises the member's
-  // full squad broadcast history, not an arbitrary latest-ten slice.
-  const alertsQuery = useMemoFirebase(() => (isAuthResolved && activeTeam?.id && db) ? query(collection(db, 'teams', activeTeam.id, 'alerts'), orderBy('createdAt', 'desc')) : null, [isAuthResolved, activeTeam?.id, db]);
-  const { data: alertsData } = useCollection<TeamAlert>(alertsQuery);
-  const allAlerts = useMemo(() => alertsData || [], [alertsData]);
+  // Firestore rules cannot safely row-filter an alert collection query. The
+  // authenticated route resolves team authority, target, and audience before
+  // returning history; the client still applies the same policy defensively.
+  const { data: scopedAlerts, setData: setAllAlerts } = useScopedSnapshotState<TeamAlert[]>(JSON.stringify([activeTeam?.id,seasonState.selectedSeasonId]));
+  const [alertHistoryError, setAlertHistoryError] = useState<string | null>(null);
+  const alertHistoryRequest = useRef(0);
+  const loadAlertHistory = useCallback(async (signal?: AbortSignal) => {
+    const requestId = ++alertHistoryRequest.current;
+    if (!viewingCurrentSeason || isSeedingDemo || !isAuthResolved || !firebaseUser?.uid || !activeTeam?.id || !firebaseAuth) {
+      if (!signal?.aborted) { setAllAlerts([]); setAlertHistoryError(null); }
+      return;
+    }
+    const result = await fetchAlertHistory<TeamAlert>({
+      teamId: activeTeam.id, getToken: () => getAuthToken(firebaseAuth), signal,
+    });
+    // An older refresh must never replace a newer response or another squad's inbox.
+    if (result && !signal?.aborted && requestId === alertHistoryRequest.current) {
+      setAllAlerts(result.alerts);
+      setAlertHistoryError(result.error);
+    }
+  }, [activeTeam?.id, firebaseAuth, firebaseUser?.uid, isAuthResolved, isSeedingDemo, setAllAlerts, viewingCurrentSeason]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => { void loadAlertHistory(controller.signal); };
+    setAllAlerts([]);
+    setAlertHistoryError(null);
+    refresh();
+    const interval = window.setInterval(refresh, 15_000);
+    const stopForegroundRefresh = listenForPushForegroundRefresh({
+      page: window,
+      documentSurface: document,
+      onForeground: refresh,
+    });
+    return () => {
+      ++alertHistoryRequest.current;
+      controller.abort();
+      window.clearInterval(interval);
+      stopForegroundRefresh();
+    };
+  }, [loadAlertHistory, setAllAlerts]);
+
   
   const seenAlertIds = useMemo(() => userProfile?.seenAlertIds || [], [userProfile?.seenAlertIds]);
 
@@ -1387,8 +1539,9 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   const plans = useMemo(() => plansData || [], [plansData]);
 
   const childrenQuery = useMemoFirebase(() => (db && firebaseUser?.uid) ? query(collection(db, 'players'), where('parentId', '==', firebaseUser.uid)) : null, [db, firebaseUser?.uid]);
-  const { data: myChildrenRaw } = useCollection<PlayerProfile>(childrenQuery);
+  const { data: myChildrenRaw, isLoading: childrenLoading, error: childrenError } = useCollection<PlayerProfile>(childrenQuery);
   const myChildren = useMemo(() => myChildrenRaw || [], [myChildrenRaw]);
+  const homeDataStatus = useMemo(() => ({ childrenLoading, childrenReady: !childrenLoading && !childrenError, gamesReady: !gamesLoading && !gamesError, eventsLoading: homeEventsLoading, eventsError: Boolean(homeEventsError), alertsLoading: false, alertsError: Boolean(alertHistoryError) }), [childrenLoading, childrenError, gamesLoading, gamesError, homeEventsLoading, homeEventsError, alertHistoryError]);
 
   const getLeagueMembers = useCallback(async (leagueId: string): Promise<Member[]> => {
     if (!db || !leagueId) return [];
@@ -1471,7 +1624,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
         });
       }
 
-      return await hydrateEmails(allMembers);
+      return allMembers;
     } catch (error) {
       console.error('Error fetching league members:', error);
       return [];
@@ -1486,6 +1639,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   const isStaff = useMemo(() => {
     if (!firebaseUser) return false;
     if (isSuperAdmin) return true;
+    if (viewingCurrentSeason && seasonState.selectedSeasonId !== 'original' && seasonState.canManageSeasons) return true;
     
     // Team-level authority only: a profile role must not grant staff access to
     // a team the user does not manage.
@@ -1494,15 +1648,38 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
     // Position Check: Check specific staff positions within the active team
     const currentMember = getMember(firebaseUser.uid);
-    return hasStaffRole(currentMember);
-  }, [activeTeam, firebaseUser, members, isSuperAdmin]);
+    return currentMember?.status !== 'removed' && hasStaffRole(currentMember);
+  }, [activeTeam, firebaseUser, members, isSuperAdmin, viewingCurrentSeason, seasonState.selectedSeasonId, seasonState.canManageSeasons]);
 
+  const currentMember = getMember(firebaseUser?.uid);
+  const enrollmentRole = isStaff && currentMember?.position?.trim().toLowerCase() === 'coach'
+    ? 'coach'
+    : currentMember?.enrollmentRole ?? (seasonState.selectedSeasonId === 'original' ? activeTeamMembership?.enrollmentRole : undefined);
+  // The Family Hub also serves verified guardians whose primary role is coach or player.
+  const familyAccessKey = pathname === '/family' && firebaseUser && userProfile?.id === firebaseUser.uid &&
+    !['parent', 'guardian', 'youth_player'].includes(String(userProfile.role)) && !myChildren.length
+    ? firebaseUser.uid : null;
+  const [familyAccess, setFamilyAccess] = useState<{uid: string; linked: boolean} | null>(null);
+  useEffect(() => {
+    if (!familyAccessKey || !firebaseUser) { setFamilyAccess(null); return; }
+    const controller = new AbortController();
+    void firebaseUser.getIdToken().then(token => fetch('/api/family/connections?access=1', {
+      headers: {Authorization: 'Bearer ' + token}, signal: controller.signal,
+    })).then(async response => response.ok && (await response.json()).linked === true)
+      .then(linked => { if (!controller.signal.aborted) setFamilyAccess({uid: familyAccessKey, linked}); })
+      .catch(() => { if (!controller.signal.aborted) setFamilyAccess({uid: familyAccessKey, linked: false}); });
+    return () => controller.abort();
+  }, [familyAccessKey, firebaseUser]);
+  const checkingFamilyAccess = !!familyAccessKey && familyAccess?.uid !== familyAccessKey;
+  const verifiedFamily = !!familyAccessKey && familyAccess?.uid === familyAccessKey && familyAccess.linked;
   const isParent = useMemo(() => {
+    if (verifiedFamily || (pathname === '/family' && myChildren.length)) return true;
     const role = userProfile?.role?.toLowerCase();
-    return role === 'parent' || role === 'guardian';
-  }, [userProfile]);
+    return enrollmentRole ? enrollmentRole === 'parent' : role === 'parent' || role === 'guardian';
+  }, [userProfile, enrollmentRole, verifiedFamily, pathname, myChildren.length]);
 
   const isPlayer = useMemo(() => {
+    if (enrollmentRole) return enrollmentRole === 'player';
     const role = userProfile?.role?.toLowerCase();
     if (role === 'youth_player' || role === 'adult_player' || role === 'player') return true;
     if (firebaseUser) {
@@ -1515,22 +1692,25 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     }
     
     return false;
-  }, [userProfile, firebaseUser, members]);
+  }, [userProfile, firebaseUser, members, enrollmentRole]);
 
   // Every alert surface receives this same audience-filtered collection.
   // This prevents a badge for broadcasts that the inbox must not disclose.
-  const alerts = useMemo(() => allAlerts.filter(alert => isAlertRelevantToRecipient(alert, {
-    userId: firebaseUser?.uid,
-    isStaff,
-    isPlayer,
-    isParent,
-  })), [allAlerts, firebaseUser?.uid, isStaff, isPlayer, isParent]);
+  const alerts = useMemo(() => {
+    const recipient = alertRecipientForMembership({
+      userId: firebaseUser?.uid,
+      isStaff,
+      profileRole: enrollmentRole || userProfile?.role,
+      member: getMember(firebaseUser?.uid),
+    });
+    return (scopedAlerts || []).filter(alert => isAlertRelevantToRecipient(alert, recipient));
+  }, [scopedAlerts, firebaseUser?.uid, isStaff, enrollmentRole, userProfile?.role, getMember]);
   const unreadAlertsCount = useMemo(
     () => alerts.filter(alert => !seenAlertIds.includes(alert.id)).length,
     [alerts, seenAlertIds],
   );
 
-  const teams = teamsRaw;
+  const teams = useMemo(() => teamsRaw.map(team => ({ ...team, ...teamSummaries?.[team.id] })), [teamsRaw, teamSummaries]);
 
   // Plan level check helpers
   const isEliteAccount = useMemo(() => {
@@ -1579,81 +1759,11 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   }, [teams, userProfile, isSuperAdmin, activeTeam, firebaseUser]);
 
   // --- HOUSEHOLD & GLOBAL QUERIES (Moved here to avoid initialization order errors) ---
-  const [householdEvents, setHouseholdEvents] = useState<TeamEvent[]>([]);
-  const [householdGames, setHouseholdGames] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (!db || !firebaseUser?.uid || (!isParent && !isPlayer)) return;
-
-    const myOwnTeamIds = activeTeamMemberships(teamsData || []).map(t => t.teamId).filter(Boolean);
-    const childrenTeamIds = (myChildren || []).flatMap(c => c.joinedTeamIds || []);
-    
-    const allTeamIds = Array.from(new Set([...myOwnTeamIds, ...childrenTeamIds])).filter(Boolean);
-    
-    if (allTeamIds.length === 0) {
-      setHouseholdEvents([]);
-      setHouseholdGames([]);
-      return;
-    }
-
-    const unsubscribers: (() => void)[] = [];
-    const eventMaps = new Map<string, TeamEvent[]>();
-    const gameMaps = new Map<string, any[]>();
-
-    const flattenAndSet = () => {
-       const allE: TeamEvent[] = [];
-       eventMaps.forEach(arr => allE.push(...arr));
-       setHouseholdEvents(allE);
-
-       const allG: any[] = [];
-       gameMaps.forEach(arr => allG.push(...arr));
-       setHouseholdGames(allG);
-    };
-
-    allTeamIds.forEach(tid => {
-       const eu = onSnapshot(collection(db, 'teams', tid, 'events'), (snap) => {
-          const docs: TeamEvent[] = [];
-          snap.forEach(d => {
-            const event = normalizeTeamEvent({ id: d.id, ...d.data() }, tid);
-            if (event) docs.push(event as TeamEvent);
-          });
-          eventMaps.set(tid, docs);
-          flattenAndSet();
-       }, (err) => {
-          if (!firebaseAuth?.currentUser) return;
-          if (firebaseAuth.currentUser.isAnonymous && localStorage.getItem(DEMO_EXIT_PENDING_KEY) === 'true') return;
-          console.error("Event Sync Error:", err);
-       });
-
-       const gu = onSnapshot(collection(db, 'teams', tid, 'games'), (snap) => {
-          const docs: any[] = [];
-          snap.forEach(d => {
-            const game = normalizeTeamEvent({ id: d.id, ...d.data() }, tid);
-            if (game) docs.push(game);
-          });
-          gameMaps.set(tid, docs);
-          flattenAndSet();
-       }, (err) => {
-          if (!firebaseAuth?.currentUser) return;
-          if (firebaseAuth.currentUser.isAnonymous && localStorage.getItem(DEMO_EXIT_PENDING_KEY) === 'true') return;
-          console.error("Game Sync Error:", err);
-       });
-
-       unsubscribers.push(eu, gu);
-    });
-
-    return () => {
-       unsubscribers.forEach(fn => fn());
-    };
-  }, [db, firebaseAuth, firebaseUser?.uid, isParent, isPlayer, teamsData, myChildren]);
-
-  const householdMembersQuery = useMemoFirebase(() => (db && firebaseUser?.uid && isAuthResolved && isParent) ? query(collectionGroup(db, 'members'), where('parentId', '==', firebaseUser.uid)) : null, [db, firebaseUser?.uid, isAuthResolved, isParent]);
-  const { data: householdMembersData } = useCollection<Member>(householdMembersQuery);
   const householdPaymentsQuery = useMemoFirebase(
     () => (db && firebaseUser?.uid && isAuthResolved && isParent)
-      ? query(collection(db, 'users', firebaseUser.uid, 'payments'))
+      ? activeTeam?.id ? query(collection(db, 'users', firebaseUser.uid, 'payments'), where('teamId', '==', activeTeam.id)) : null
       : null,
-    [db, firebaseUser?.uid, isAuthResolved, isParent]
+    [db, firebaseUser?.uid, isAuthResolved, isParent, pathname, activeTeam?.id]
   );
   const { data: householdPaymentsData } = useCollection<HouseholdPayment>(householdPaymentsQuery);
   const householdBalance = useMemo(
@@ -1692,7 +1802,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       return { current: 0, limit: 0, exceeded: false, remaining: 0 };
     }
 
-    const ownedProTeams = teamsRaw.filter(
+    const ownedProTeams = teams.filter(
       t => t.ownerUserId === userProfile.id && t.isPro && isBillableSquadSeat(t)
     );
 
@@ -1722,7 +1832,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     }
 
     return { current: ownedProTeams.length, limit, exceeded: ownedProTeams.length > limit && (limit > 0), remaining: Math.max(0, limit - ownedProTeams.length) };
-  }, [teamsRaw, userProfile, isSuperAdmin]);
+  }, [teams, userProfile, isSuperAdmin]);
 
   const getTeamByCode = useCallback(async (code: string, leagueId?: string) => {
     if (!db || !code) return null;
@@ -1791,24 +1901,6 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   const isEliteClubMode = useMemo(() => {
     return isEliteAccount && isPrimaryClubAuthority && !isSchoolMode;
   }, [isEliteAccount, isPrimaryClubAuthority, isSchoolMode]);
-
-  // Storage calculation for the active team
-  useEffect(() => {
-    if (!db || !activeTeam?.id || !isStaff) {
-      setTotalStorageUsed(0);
-      return;
-    }
-
-    const filesRef = collection(db, 'teams', activeTeam.id, 'files');
-    return onSnapshot(filesRef, (snapshot) => {
-      let total = 0;
-      snapshot.docs.forEach((doc) => {
-        const data = doc.data();
-        total += data.sizeBytes || 0;
-      });
-      setTotalStorageUsed(total);
-    });
-  }, [db, activeTeam?.id, isStaff]);
 
   const createTeamDocument = useCallback(async (docData: Partial<TeamDocument>) => {
     if (!firebaseAuth || !activeTeam?.id) return;
@@ -1887,15 +1979,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     return ['live_feed_read', 'basic_scheduling', 'recruit_portal', 'library_access'].includes(featureId);
   }, [activeTeam, clubData, userProfile, plans, isSuperAdmin, isPro, isSchoolAdmin, teams, isEliteAccount, isSchoolMode]);
 
-  // Parent Login Redirect: Automatically push parents to the Family Hub if they land on the main dashboard
-  useEffect(() => {
-    if (isAuthResolved && isParent && !isStaff && pathname === '/dashboard') {
-      router.push('/family');
-    }
-  }, [isAuthResolved, isParent, isStaff, pathname, router]);
-
-
-  const formatTime = useCallback((iso: string) => { try { return format(new Date(iso), 'h:mm a'); } catch (e) { return '--:--'; } }, []);
+  const formatTime = useCallback((iso: string) => { try { return format(new Date(iso), (clockMode === '24' ? 'HH:mm' : 'h:mm a')); } catch (e) { return '--:--'; } }, [clockMode]);
 
   // --- TACTICAL METHODS ---
   const getRecruitingProfile = useCallback(async (playerId: string) => { if (!db) return null; const snap = await getDoc(doc(db, 'players', playerId, 'recruitingProfile', 'profile')); return snap.exists() ? (snap.data() as RecruitingProfile) : null; }, [db]);
@@ -1941,13 +2025,13 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     }
   }, [activeTeam?.id, firebaseAuth]);
 
-  const reinstateMember = useCallback(async (memberId: string) => {
-    if (!activeTeam?.id || !firebaseAuth) return;
+  const reinstateMember = useCallback(async (memberId: string, teamId = activeTeam?.id) => {
+    if (!teamId || !firebaseAuth) return;
     try {
       const token = await getAuthToken(firebaseAuth);
       const response = await fetch('/api/teams/members/lifecycle', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-        body: JSON.stringify({ teamId: activeTeam.id, memberId, action: 'reinstate' }),
+        body: JSON.stringify({ teamId, memberId, action: 'reinstate' }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Failed to reinstate member.');
@@ -1959,8 +2043,8 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     }
   }, [activeTeam?.id, firebaseAuth]);
 
-  const createNewTeam = useCallback(async (name: string, type: any, pos: string, description?: string, planId?: string, customWaiverTitle?: string, customWaiverContent?: string, schoolId?: string, coachName?: string, coachEmail?: string, overrideOwnerId?: string) => { 
-    if (!firebaseUser || !firebaseAuth || !db || !userProfile) return '';
+  const createNewTeam = useCallback(async (name: string, type: any, pos: string, description?: string, planId?: string, customWaiverTitle?: string, customWaiverContent?: string, schoolId?: string, coachName?: string, coachEmail?: string, overrideOwnerId?: string, sport?: string) => { 
+    if (!firebaseUser || !firebaseAuth || !db || !userProfile) throw new Error('Sign in before creating a team.');
     const token = await getAuthToken(firebaseAuth);
     const response = await fetch('/api/teams/create', {
       method: 'POST',
@@ -1977,54 +2061,40 @@ export function TeamProvider({ children }: { children: ReactNode }) {
         coachName,
         coachEmail,
         overrideOwnerId,
+        sport,
+        requestPro: planId === 'team',
+        requirePro: planId === 'team' && proQuotaStatus.remaining > 0,
       }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Unable to create the team.');
     const tid = result.teamId as string;
 
-    // Paid subscriptions may automatically allocate one available seat to a
-    // newly created squad. The API derives eligibility and capacity server-side.
-    const paidPlanTypes = new Set(['team', 'elite', 'league', 'school', 'squad_pro', 'squad_pro_demo']);
-    if (paidPlanTypes.has((userProfile as any).plan_type) && proQuotaStatus.remaining > 0 && firebaseAuth) {
+    // Starter creation must not rewrite memberships on unrelated teams.
+    // Paid and legacy callers retain their existing identity synchronization.
+    if (planId !== 'free') {
+      // Identity sweep: If the user has a name/avatar, update all their memberships to match
       try {
-        const token = await getAuthToken(firebaseAuth);
-        const allocationResponse = await fetch('/api/teams/allocate-pro', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-          body: JSON.stringify({ teamId: tid }),
-        });
-        if (!allocationResponse.ok) {
-          const result = await allocationResponse.json();
-          console.warn('[Team creation] Pro seat was not allocated:', result.error);
+        const allMemberships = await getDocs(query(collectionGroup(db, 'members'), where('userId', '==', firebaseUser.uid)));
+        if (!allMemberships.empty) {
+          const sweepBatch = writeBatch(db);
+          let hasUpdates = false;
+          allMemberships.docs.forEach(mDoc => {
+            const mData = mDoc.data();
+            if (mData.name !== userProfile.name || mData.avatar !== userProfile.avatar) {
+              sweepBatch.update(mDoc.ref, { name: userProfile.name, avatar: userProfile.avatar });
+              hasUpdates = true;
+            }
+          });
+          if (hasUpdates) await sweepBatch.commit();
         }
-      } catch (err) {
-        console.warn('[Team creation] Pro seat allocation failed:', err);
+      } catch (e) {
+        console.warn("Identity sweep partial failure:", e);
       }
-    }
-
-
-    // Identity sweep: If the user has a name/avatar, update all their memberships to match
-    try {
-      const allMemberships = await getDocs(query(collectionGroup(db, 'members'), where('userId', '==', firebaseUser.uid)));
-      if (!allMemberships.empty) {
-        const sweepBatch = writeBatch(db);
-        let hasUpdates = false;
-        allMemberships.docs.forEach(mDoc => {
-          const mData = mDoc.data();
-          if (mData.name !== userProfile.name || mData.avatar !== userProfile.avatar) {
-            sweepBatch.update(mDoc.ref, { name: userProfile.name, avatar: userProfile.avatar });
-            hasUpdates = true;
-          }
-        });
-        if (hasUpdates) await sweepBatch.commit();
-      }
-    } catch (e) {
-      console.warn("Identity sweep partial failure:", e);
     }
 
     toast({ title: "Team Created Successfully!", description: `Your new ${type.replace('_', ' ')} "${name}" is ready.` });
-    return tid; 
+    return { teamId: tid, isPro: result.isPro === true };
   }, [firebaseUser, firebaseAuth, db, userProfile, proQuotaStatus, activeTeam]);
 
   const joinTeamWithCode = useCallback(async (code: string, playerId: string, position: string) => { 
@@ -2036,11 +2106,16 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({
         code,
         playerId,
-        enrollmentIntent: position === 'Player' ? 'player' : undefined,
+        enrollmentIntent: position === 'Parent' ? 'parent' : position === 'Player' ? 'player' : undefined,
       }),
     });
-    return response.ok;
-  }, [firebaseUser, firebaseAuth]);
+    const result = await response.json();
+    if (!response.ok || result.success !== true || !result.teamId) {
+      throw new Error(result.error || (result.pendingApproval ? 'Your coach must approve this request before you can join.' : 'Enrollment was not confirmed. Please try again.'));
+    }
+    setActiveTeam({ id: result.teamId });
+    return true;
+  }, [firebaseUser, firebaseAuth, setActiveTeam]);
 
 
   const updateUser = useCallback(async (u: any) => { if (firebaseUser) await updateDoc(doc(db, 'users', firebaseUser.uid), clean(u)); }, [db, firebaseUser]);
@@ -2050,7 +2125,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       toast({ title: "Strategic Restriction", description: "Only coaches and team staff can manage the squad directory.", variant: "destructive" });
       return;
     }
-    if (activeTeam?.id) await updateDoc(doc(db, 'teams', activeTeam.id, 'members', mid), clean(u)); 
+    if (activeTeam?.id) await updateDoc(doc(db, 'teams', activeTeam.id, 'members', mid), clean(u));
   }, [db, activeTeam, isStaff]);
 
   const updateTeamDetails = useCallback(async (u: any) => { 
@@ -2058,7 +2133,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       toast({ title: "Authorization Denied", description: "Only admins can modify team identity settings.", variant: "destructive" });
       return;
     }
-    if (activeTeam?.id) await updateDoc(doc(db, 'teams', activeTeam.id), clean(u)); 
+    if (activeTeam?.id) await updateDoc(doc(db, 'teams', activeTeam.id), clean({ ...u, ...(u.name ? { teamName: u.name } : {}) }));
   }, [db, activeTeam, isStaff]);
 
   const updateTeamHero = useCallback(async (url: string) => { 
@@ -2079,59 +2154,15 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     toast({ title: pid === 'free' ? 'Pro Slot Released' : 'Plan Assignment Updated' });
   }, [firebaseAuth, isSuperAdmin]);
 
-  const checkCodeUniqueness = useCallback(async (code: string) => {
-    if (!db) return true;
-    const normalized = code.toUpperCase().trim();
-    try {
-      // Rigorous verification across all identity fields to ensure absolute uniqueness
-      const q = query(
-        collection(db, 'teams'), 
-        or(
-          where('inviteCode', '==', normalized),
-          where('teamCode', '==', normalized),
-          where('code', '==', normalized)
-        ), 
-        limit(1)
-      );
-      const snap = await getDocs(q);
-      return snap.empty;
-    } catch (e: any) {
-      // Firestore rules block arbitrary queries across the 'teams' collection.
-      // Since the code is a 10-character secure random string, collision chance is ~1/10^15.
-      // It's safe to assume uniqueness if the permission is denied.
-      console.warn("Could not verify code uniqueness due to permissions, assuming unique:", e);
-      return true;
-    }
-  }, [db]);
-
-  const updateTeamCode = useCallback(async (tid: string, newCode: string) => {
-    if (!db) throw new Error('Registration form storage is unavailable.');
-    
-    // Safety check for cooldown
-    const teamDoc = await getDoc(doc(db, 'teams', tid));
-    if (teamDoc.exists()) {
-      const data = teamDoc.data();
-      const lastUpdate = data.lastCodeEditedAt ? new Date(data.lastCodeEditedAt).getTime() : 0;
-      if ((Date.now() - lastUpdate) < (24 * 60 * 60 * 1000)) {
-        throw new Error('COOLDOWN_ACTIVE: Squad identity codes can only be modified once every 24 hours.');
-      }
-    }
-
-    const code = newCode.toUpperCase();
-    
-    // Uniqueness validation
-    const isUnique = await checkCodeUniqueness(code);
-    if (!isUnique) {
-      throw new Error('CODE_TAKEN: This squad identify code is already active in another organization.');
-    }
-
-    await updateDoc(doc(db, 'teams', tid), { 
-      code, 
-      teamCode: code, 
-      inviteCode: code,
-      lastCodeEditedAt: new Date().toISOString()
+  const updateTeamCode = useCallback(async (teamId: string, code: string) => {
+    if (!firebaseAuth) throw new Error('Sign in before changing a team code.');
+    const response=await fetch('/api/teams/invitations/code',{
+      method:'POST',
+      headers:{'Content-Type':'application/json',...authHeader(await getAuthToken(firebaseAuth))},
+      body:JSON.stringify({teamId,code}),
     });
-  }, [db, checkCodeUniqueness]);
+    if (!response.ok) throw new Error((await response.json()).error || 'Could not change the team code.');
+  }, [firebaseAuth]);
 
   const resetSquadData = useCallback(async (categories: string[]) => {
     if (!activeTeam?.id || !firebaseAuth) throw new Error('Choose an active squad before resetting its season.');
@@ -2159,7 +2190,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
           teamId: activeTeam.id,
           memberId: mid,
           documentId: document.id,
-          signatureName: sig,
+          signatureName: sig, consentVersion: ESIGN_CONSENT_VERSION,
           expectedVersion: document.version,
           expectedTextHash: document.textHash,
         }),
@@ -2242,7 +2273,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     if (!response.ok) throw new Error(payload.error || 'Unable to archive this waiver.');
   }, [activeTeam?.id, firebaseAuth, isStaff]);
 
-  const addEvent = useCallback(async (data: any) => { 
+  const addEvent = useCallback(async (data: any, publishOptions?: ActivityPublishOptions) => {
     if (!isStaff) {
       toast({ title: "Scheduling Restricted", description: "Only staff members can coordinate team calendar events.", variant: "destructive" });
       return false;
@@ -2251,16 +2282,18 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       if (!firebaseAuth) throw new Error('Your session is unavailable. Refresh and try again.');
       const token = await getAuthToken(firebaseAuth);
       if (!token) throw new Error('Your session has expired. Sign in again.');
+      const request = eventRequestRegistry.current.acquire({ action: 'create', teamId: activeTeam.id, uid: firebaseAuth.currentUser?.uid, event: clean(data), ...(publishOptions ? { publishOptions } : {}) });
       const response = await fetch('/api/teams/events/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-        body: JSON.stringify({ action: 'create', teamId: activeTeam.id, event: clean(data) }),
+        body: JSON.stringify({ action: 'create', teamId: activeTeam.id, requestId: request.requestId, event: clean(data), ...(publishOptions ? { publishOptions } : {}) }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || 'Unable to create this event.');
+      eventRequestRegistry.current.complete(request);
 
       // Fire push + email to all team members
-      if (shouldDispatchTeamOutbound(activeTeam)) Promise.resolve().then(async () => {
+      if (!payload.replayed && shouldDispatchTeamOutbound(activeTeam)) Promise.resolve().then(async () => {
         try {
           const { getAuth } = await import('firebase/auth');
           const { getApp } = await import('firebase/app');
@@ -2302,17 +2335,20 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     return false;
   }, [db, activeTeam, isStaff, members, firebaseAuth]);
 
-  const createEventSeries = useCallback(async (data: any, recurrence: { frequency: 'weekly'; count: number }) => {
+  const createEventSeries = useCallback(async (data: any, recurrence: TeamEventRecurrence, publishOptions?: ActivityPublishOptions) => {
     if (!isStaff || !activeTeam?.id || !firebaseAuth) return false;
     const token = await getAuthToken(firebaseAuth);
     if (!token) throw new Error('Your session has expired. Sign in again.');
+    const request = eventRequestRegistry.current.acquire({ action: 'create-series', teamId: activeTeam.id, uid: firebaseAuth.currentUser?.uid, event: clean(data), ...(publishOptions ? { publishOptions } : {}), recurrence });
     const response = await fetch('/api/teams/events/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-      body: JSON.stringify({ action: 'create-series', teamId: activeTeam.id, event: clean(data), recurrence }),
+      body: JSON.stringify({ action: 'create-series', teamId: activeTeam.id, requestId: request.requestId, event: clean(data), ...(publishOptions ? { publishOptions } : {}), recurrence }),
     });
     const payload = await response.json().catch(() => ({}));
+    if (response.status === 409 && Array.isArray(payload.conflicts)) throw new ActivityConflictError(payload.conflicts);
     if (!response.ok) throw new Error(payload.error || 'Unable to create this recurring event.');
+    eventRequestRegistry.current.complete(request);
     return true;
   }, [activeTeam?.id, firebaseAuth, isStaff]);
 
@@ -2380,23 +2416,24 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
     // RSVP Hygiene: Parents can ONLY RSVP for their children, not their own root account
     if (isParent && !isStaff) {
-      if (!uid) return;
-      const isMyChild = (myChildren || []).some(c => c.id === uid || (c as any).userId === uid);
+      if (!uid) throw new Error('Choose a participant to save availability.');
+      const isMyChild = myChildren.some(c => c.id === uid || c.userId === uid) ||
+        (tid === activeTeam?.id && members.some(row => row.id === uid && row.parentId === firebaseUser?.uid && row.status !== 'removed'));
       if (uid === firebaseUser?.uid && !isMyChild) {
         toast({ 
           title: "Strategic Restriction", 
           description: "Guardians coordinate through athlete profiles. Use the Family Hub to manage RSVPs for your children.", 
           variant: "destructive" 
         });
-        return;
+        throw new Error('Select a member of your household to save availability.');
       }
-      if (!isMyChild && uid !== firebaseUser?.uid) {
+      if (!isMyChild && uid !== firebaseUser?.uid && tid === activeTeam?.id) {
          toast({ 
            title: "Coordination Denied", 
            description: "You can only manage RSVPs for members of your own household.", 
            variant: "destructive" 
          });
-         return;
+         throw new Error('Select a member of your household to save availability.');
       }
     }
 
@@ -2418,9 +2455,9 @@ export function TeamProvider({ children }: { children: ReactNode }) {
         throw new Error(payload.error || 'Unable to update RSVP.');
       }
     } else {
-      console.error(`[RSVP] Failed: tid=${tid}, uid=${uid}, db=${!!db}`);
+      throw new Error('Team or participant unavailable. Please try again.');
     }
-  }, [db, activeTeam, firebaseUser, firebaseAuth, isParent, isStaff, myChildren]);
+  }, [db, activeTeam, firebaseUser, firebaseAuth, isParent, isStaff, myChildren, members]);
 
   const claimAssignment = useCallback(async (eventId: string, assignmentId: string) => {
     if (!activeTeam?.id || !firebaseAuth) return false;
@@ -2827,13 +2864,13 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       await deleteDoc(doc(db, 'teams', activeTeam.id, 'practice_templates', templateId));
     }
   }, [activeTeam, db, isStaff]);
-  const addFile = useCallback(async (n: string, t: string, sb: number, u: string, c: string, d?: string) => { 
+  const addFile = useCallback(async (n: string, t: string, sb: number, u: string, c: string, d?: string, displayName?: string) => {
     if (!activeTeam?.id || !db) return;
     if (!['Game Tape','Practice Session','Highlights'].includes(c) && u.startsWith('data:')) {
       if(!firebaseAuth)throw new Error('Authentication unavailable.');
       const token=await getAuthToken(firebaseAuth);if(!token)throw new Error('Please sign in again.');
       const payload=libraryDataUrlBlob(u);
-      const params=new URLSearchParams({teamId:activeTeam.id,name:n,category:c,description:d||''});
+      const params=new URLSearchParams({teamId:activeTeam.id,name:n,category:c,description:d||'',...(displayName ? {displayName} : {})});
       const response=await fetch('/api/teams/library?'+params,{method:'POST',headers:{...authHeader(token),'Content-Type':payload.type},body:payload});
       if(!response.ok)throw new Error((await response.json()).error||'File upload failed.');
       return;
@@ -2841,7 +2878,8 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
     // Starter Plan Storage Check
     const STARTER_LIMIT = 500 * 1024 * 1024; // 500MB
-    if (isStarter && (totalStorageUsed + sb) > STARTER_LIMIT) {
+    const storageUsed = isStarter ? (await getAggregateFromServer(collection(db, 'teams', activeTeam.id, 'files'), { bytes: sum('sizeBytes') })).data().bytes : 0;
+    if (isStarter && (storageUsed + sb) > STARTER_LIMIT) {
       toast({
         title: "Storage Limit Exceeded",
         description: "Your starter plan is capped at 500MB. Please upgrade to Pro for unlimited storage.",
@@ -2851,7 +2889,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     }
 
     await addDoc(collection(db, 'teams', activeTeam.id, 'files'), clean({ name: n, type: t, sizeBytes: sb, size: `${Math.round(sb/1024)}KB`, url: u, category: c, description: d, date: new Date().toISOString() })); 
-  }, [activeTeam, db, isStarter, totalStorageUsed, firebaseAuth]);
+  }, [activeTeam, db, isStarter, firebaseAuth]);
   const deleteFile = useCallback(async (id: string) => { 
     if (!isStaff) return;
     if (activeTeam?.id && db) {
@@ -3151,7 +3189,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
   const updateLeagueTeamDetails = useCallback(async (leagueId: string, teamId: string, updates: any) => {
     const publicFields = Object.fromEntries(
-      ['origin', 'teamName', 'wins', 'losses', 'ties', 'points']
+      ['origin', 'teamName', 'wins', 'losses', 'ties', 'points', 'division']
         .filter(key => updates[key] !== undefined)
         .map(key => [key, ['wins', 'losses', 'ties', 'points'].includes(key) ? parseInt(updates[key].toString()) : updates[key]])
     );
@@ -3275,6 +3313,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeader(token) },
       body: JSON.stringify({
         requestId: data.requestId || crypto.randomUUID(),
+        hubTeamId: data.hubTeamId,
         teamIds,
         title: data.title,
         content: data.content,
@@ -3285,13 +3324,10 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     if (!response.ok) throw new Error(payload.error || 'Unable to deploy this waiver.');
   }, [firebaseAuth, firebaseUser]);
 
-  const deleteTeam = useCallback(async (tid: string) => { 
-    if (!isPrimaryClubAuthority && !isSuperAdmin) {
-      toast({ title: "Authorization Required", description: "Only the primary authority or an administrator can disband a squad.", variant: "destructive" });
-      return;
-    }
-    if(db) await deleteDoc(doc(db, 'teams', tid)); 
-  }, [db, isPrimaryClubAuthority, isSuperAdmin]);
+  const deleteTeam = useCallback(async (tid: string) => {
+    if (!db || !firebaseUser) throw new Error("Sign in to delete this team.");
+    await deleteDoc(doc(db, 'teams', tid));
+  }, [db, firebaseUser]);
 
   /**
    * Signs a hub-deployed global waiver on behalf of the current coach/staff member.
@@ -3308,7 +3344,7 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       if (!token) throw new Error('Your session has expired.');
       const response = await fetch('/api/teams/waivers/sign-coach', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-        body: JSON.stringify({ teamId: activeTeam.id, documentId: waiver.id, signatureName: coachName, expectedVersion: waiver.version, expectedTextHash: waiver.textHash }),
+        body: JSON.stringify({ teamId: activeTeam.id, documentId: waiver.id, signatureName: coachName, consentVersion: ESIGN_CONSENT_VERSION, expectedVersion: waiver.version, expectedTextHash: waiver.textHash }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || 'Unable to sign this waiver.');
@@ -3330,8 +3366,12 @@ export function TeamProvider({ children }: { children: ReactNode }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeader(idToken) },
       });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || 'Unable to schedule account deletion.');
+      let payload = await response.json();
+      if (!response.ok && payload.code === 'apple_confirmation_required') {
+        toast({ title: 'Confirm with Apple', description: 'Use the Apple account connected to this Squad account. Cancelling leaves your account in place.' });
+        const { requestNativeAppleDeletion } = await import('@/lib/apple-deletion/client');
+        payload = await requestNativeAppleDeletion(window as Parameters<typeof requestNativeAppleDeletion>[0], idToken);
+      } else if (!response.ok) throw new Error(payload.error || 'Unable to schedule account deletion.');
 
       const { signOut } = await import('firebase/auth');
       await clearBrowserSession();
@@ -3429,12 +3469,16 @@ export function TeamProvider({ children }: { children: ReactNode }) {
       createdAt: new Date().toISOString(),
       createdBy: firebaseUser.uid
     }));
-  }, [activeTeam, db, firebaseUser, isSuperAdmin]);
+    void loadAlertHistory();
+  }, [activeTeam, db, firebaseUser, isSuperAdmin, loadAlertHistory]);
 
   const deleteAlert = useCallback(async (id: string) => { 
     if (!isStaff) return;
-    if (activeTeam?.id && db) await deleteDoc(doc(db, 'teams', activeTeam.id, 'alerts', id)); 
-  }, [activeTeam, db, isStaff]);
+    if (activeTeam?.id && db) {
+      await deleteDoc(doc(db, 'teams', activeTeam.id, 'alerts', id));
+      void loadAlertHistory();
+    }
+  }, [activeTeam, db, isStaff, loadAlertHistory]);
 
   const signPublicTournamentWaiver = useCallback(async (teamId: string, eventId: string, tournamentTeamName: string, coachName: string) => { 
     if (!db) return false; 
@@ -3558,11 +3602,12 @@ export function TeamProvider({ children }: { children: ReactNode }) {
 
 
   const getCalendarFeedUrl = useCallback(async (type: 'user' | 'team' | 'multi', targetId?: string, teamIds?: string[], action: 'create' | 'rotate' | 'revoke' = 'create') => {
-    if (!firebaseUser) return null;
+    if (!firebaseUser) throw new Error('Sign in again to subscribe.');
     const finalTargetId = targetId || (type === 'team' ? activeTeam?.id : firebaseUser?.uid);
-    if (type !== 'multi' && !finalTargetId) return null;
+    if (type !== 'multi' && !finalTargetId) throw new Error('Select a squad before subscribing.');
     if (type === 'multi' && (!teamIds || teamIds.length === 0)) return null;
     const token = await getAuthToken(firebaseAuth);
+    if (!token) throw new Error('Sign in again to subscribe.');
     const response = await fetch('/api/calendar/feed', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeader(token) },
@@ -3579,25 +3624,28 @@ export function TeamProvider({ children }: { children: ReactNode }) {
   }, [activeTeam?.id, firebaseAuth, firebaseUser]);
 
   const contextValue = useMemo(() => ({
-    db, user: userProfile, userProfile, activeTeam, setActiveTeam, teams: teamsRaw, isTeamsLoading, members, isMembersLoading,
+    ...seasonState,
+    isAccountTeamHub: !!userProfile && !isTeamsLoading && !!teamsData && !activeTeamMembership,
+    db, user: userProfile, userProfile, activeTeam, selectedMembershipTeamId: activeTeamMembership?.id ?? null, setActiveTeam, teams, isTeamsLoading, members, isMembersLoading, membersReadFailed: Boolean(membersReadError), retryAttendance, isTeamAccessLoading,
     currentMember: getMember(firebaseUser?.uid),
     isStaff, isPro, isStarter, isParent, 
     isPlayer,
+    checkingFamilyAccess,
     isYouth: activeTeam?.type === 'youth',
+    isRoleResolved,
     isSuperAdmin,
     isClubManager,
     isPrimaryClubAuthority,
     isEliteAccount,
     isEliteClubMode,
     isSchoolMode,
-    isSchoolAdmin, householdEvents: householdEvents || [], householdGames: householdGames || [], activeTeamEvents, games, householdBalance, myChildren, plans, isPlansLoading, proQuotaStatus,
+    isSchoolAdmin, activeTeamEvents, homeDataStatus, games, householdBalance, myChildren, plans, isPlansLoading, proQuotaStatus,
     deleteFundraisingOpportunity, addGame, updateGame, canAddProTeam: (proQuotaStatus.remaining > 0),
     isPaywallOpen, setIsPaywallOpen, purchasePro,
-    hasFeature, alerts, unreadAlertsCount,
+    hasFeature, alerts, alertHistoryError, refreshAlertHistory: loadAlertHistory, unreadAlertsCount,
     getCalendarFeedUrl,
 
     markAlertAsSeen, markAllAlertsAsSeen, seenAlertIds, isSeedingDemo, setIsSeedingDemo,
-    totalStorageUsed,
 
     getRecruitingProfile, updateRecruitingProfile, getAthleticMetrics, updateAthleticMetrics,
     getPlayerStats, addPlayerStat, updatePlayerStat, deletePlayerStat, getEvaluations, addEvaluation,
@@ -3626,18 +3674,17 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     signGlobalWaiverAsCoach,
 
     getMember, firebaseUser, getTeamByCode, deleteMessage, getLeagueMembers, storage,
-    checkCodeUniqueness, updateTeamCode, propagateLogoToLeagues,
+    updateTeamCode, propagateLogoToLeagues,
     handleUpdateMemberField: async (memberId: string, field: string, value: any) => {
       const m = teamsRaw.length > 0 ? null : null; // just for dep tracking
       if (!db || !activeTeam) return;
       await updateMember(memberId, { [field]: value });
     },
   }), [
-    db, userProfile, activeTeam, setActiveTeam, teamsRaw, isTeamsLoading, members, isMembersLoading, firebaseUser, storage,
-    isStaff, isPro, isStarter, householdEvents, householdGames, activeTeamEvents, games, myChildren, plans, isPlansLoading, isPaywallOpen,
+    seasonState, teamsData, activeTeamMembership, db, userProfile, activeTeam, setActiveTeam, teams, isTeamsLoading, members, isMembersLoading, membersReadError, retryAttendance, isTeamAccessLoading, firebaseUser, storage,
+    checkingFamilyAccess, isParent, isStaff, isPro, isStarter, activeTeamEvents, homeDataStatus, games, householdBalance, myChildren, plans, isPlansLoading, isPaywallOpen,
     isSeedingDemo, setIsSeedingDemo, getCalendarFeedUrl,
-    seenAlertIds, alerts, unreadAlertsCount, isSuperAdmin, isClubManager, isPrimaryClubAuthority, isEliteAccount, hasFeature, proQuotaStatus,
-    totalStorageUsed,
+    seenAlertIds, alerts, alertHistoryError, loadAlertHistory, unreadAlertsCount, isRoleResolved, isSuperAdmin, isClubManager, isPrimaryClubAuthority, isEliteAccount, hasFeature, proQuotaStatus,
 
 
 
@@ -3666,11 +3713,11 @@ export function TeamProvider({ children }: { children: ReactNode }) {
     addRegistration, purchasePro, addLeaguePayment, updateLeagueGlobalFees,
     getMember, getTeamByCode, deleteMessage, getLeagueMembers,
     removeMember, reinstateMember,
-    checkCodeUniqueness, updateTeamCode, propagateLogoToLeagues,
+    updateTeamCode, propagateLogoToLeagues,
     signGlobalWaiverAsCoach,
   ]);
 
-  return <TeamContext.Provider value={contextValue}>{children}</TeamContext.Provider>;
+  return <TeamContext.Provider value={contextValue}><React.Fragment key={JSON.stringify([activeTeamMembership?.id, pathname === "/seasons" ? "season-management" : seasonState.selectedSeasonId])}>{children}</React.Fragment></TeamContext.Provider>;
 }
 
 export const useTeam = () => {

@@ -1,3 +1,4 @@
+import { currentSeasonWorkspace } from '@/lib/server-current-season';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import { adminDb } from '@/lib/firebase-admin';
@@ -129,9 +130,8 @@ export async function POST(req: NextRequest) {
     [ownedTeams, schoolTeams, clubTeams].forEach(snapshot =>
       addSnapshotDocs(ownerTeams, snapshot)
     );
-    const eventSnapshots = await Promise.all(
-      [...ownerTeams.values()].map(teamDoc => teamDoc.ref.collection('events').get())
-    );
+    const scannedSeasons = await Promise.all([...ownerTeams.values()].map(teamDoc => currentSeasonWorkspace(teamDoc.id)));
+    const eventSnapshots = await Promise.all(scannedSeasons.map(season => season.collection('events').get()));
     const eventDocs = new Map<string, any>();
     eventSnapshots.forEach(snapshot => addSnapshotDocs(eventDocs, snapshot));
     const leagueDocs = new Map<string, any>();
@@ -190,20 +190,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const batch = adminDb.batch();
-    if (targetField) {
-      batch.delete(targetField.ref);
-    } else {
-      allFields.forEach(field => batch.delete(field.ref));
-      batch.delete(facilityRef);
-    }
-    await batch.commit();
+    await adminDb.runTransaction(async tx => {
+      const current = await Promise.all(scannedSeasons.map(season => season.isCurrent(tx)));
+      if (current.includes(false)) throw new Error('SEASON_CHANGED');
+      if (targetField) tx.delete(targetField.ref);
+      else {
+        allFields.forEach(field => tx.delete(field.ref));
+        tx.delete(facilityRef);
+      }
+    });
     return NextResponse.json({
       ok: true,
       deleted: targetField ? 'field' : 'facility',
       deletedFields: targetField ? 0 : allFields.length,
     });
   } catch (error: any) {
+    if (error?.message === 'SEASON_CHANGED') return NextResponse.json({error:'The active season changed. Reload and try again.'},{status:409});
     console.error('[facilities/delete] Error:', error?.message || error);
     return NextResponse.json(
       { error: 'Unable to verify and delete this facility resource. No records were changed.' },

@@ -6,6 +6,7 @@ import {
   readJsonBodyWithLimit,
   RequestBodyError,
 } from '@/lib/server-request-guards';
+import { getSeasonAuthority, checkSeasonWrite, SeasonClosed } from '@/lib/server-season-access';
 import { hasStaffRole } from '@/lib/staff-position';
 import { buildTeamRsvpAuditRecord } from '@/lib/team-rsvp-audit';
 import { canUpdateTeamRsvp } from '@/lib/team-rsvp-policy';
@@ -52,13 +53,14 @@ export async function POST(request: NextRequest) {
     );
     if (rateLimit) return rateLimit;
 
-    const teamRef = adminDb.collection('teams').doc(teamId);
-    const eventRef = teamRef.collection('events').doc(eventId);
-    const participantRef = teamRef.collection('members').doc(participantId);
-    const directCallerRef = teamRef.collection('members').doc(auth.uid);
+    const access = await getSeasonAuthority(teamId, auth.uid, auth.role, request.headers, true, auth);
+    if (!access) return NextResponse.json({error:'Season access required.'},{status:403});
+    const eventRef = access.collection('events').doc(eventId);
+    const participantRef = access.collection('members').doc(participantId);
+    const directCallerRef = access.collection('members').doc(auth.uid);
     const [teamSnapshot, eventSnapshot, participantSnapshot, directCallerSnapshot, callerProfileSnapshot] =
       await Promise.all([
-        teamRef.get(),
+        access.stableTeamRef.get(),
         eventRef.get(),
         participantRef.get(),
         directCallerRef.get(),
@@ -76,8 +78,7 @@ export async function POST(request: NextRequest) {
     const participant = participantSnapshot.data() || {};
     let callerMembership = directCallerSnapshot.data();
     if (!isActiveMember(callerMembership)) {
-      const membershipQuery = await teamRef
-        .collection('members')
+      const membershipQuery = await access.collection('members')
         .where('userId', '==', auth.uid)
         .limit(10)
         .get();
@@ -117,6 +118,7 @@ export async function POST(request: NextRequest) {
 
     const occurredAt = new Date().toISOString();
     const result = await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction, access);
       const currentEvent = await transaction.get(eventRef);
       if (!currentEvent.exists) return 'missing' as const;
       const currentData = currentEvent.data() || {};
@@ -127,7 +129,7 @@ export async function POST(request: NextRequest) {
         [`userRsvps.${participantId}`]: status,
         updatedAt: occurredAt,
       });
-      transaction.create(eventRef.collection('rsvpAudit').doc(), buildTeamRsvpAuditRecord({
+      transaction.create(eventRef.collection(access.seasonId === 'original' ? 'rsvpAudit' : 'seasonRsvpAudit').doc(), buildTeamRsvpAuditRecord({
         actorId: auth.uid,
         participantId,
         status,

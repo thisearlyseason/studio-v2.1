@@ -1,5 +1,9 @@
 "use client";
 
+import {TeamAreaSummary} from '@/components/team/team-roles';
+import { GameTracker } from '@/components/game-stats/TeamGameStats';
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Trophy, Plus, MapPin, TrendingUp, Lock, LineChart as ChartIcon, ChevronRight, Zap, Quote, Loader2, Download } from 'lucide-react';
@@ -19,7 +23,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useTeam, League } from '@/components/providers/team-provider';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy, limit, where } from 'firebase/firestore';
+import { collection, query, orderBy, limit, where } from '@/firebase/season-firestore';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { DialogClose } from '@/components/ui/dialog';
@@ -31,7 +35,7 @@ import {
   ChartTooltip,
 } from "@/components/ui/chart";
 import { Line, LineChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { format } from 'date-fns';
+import { format, startOfDay } from 'date-fns';
 import { calendarEventDate } from '@/lib/calendar-event-date';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DatePicker } from "@/components/ui/date-picker";
@@ -45,6 +49,7 @@ const chartConfig = {
 } satisfies ChartConfig;
 
 export default function GamesPage() {
+  const clockMode = useClockFormat();
   const { activeTeam, isTeamsLoading, isSuperAdmin, purchasePro, hasFeature, isStaff, activeTeamEvents, isPro } = useTeam();
   const db = useFirestore();
   const auth = useAuth();
@@ -70,6 +75,7 @@ export default function GamesPage() {
   const [isSavingScore, setIsSavingScore] = useState(false);
   const scoreSubmissionKey = useRef<string | null>(null);
   const searchParams = useSearchParams();
+  const [gameOpen,setGameOpen] = useState(false);
 
   const scheduledMatches = useMemo(() => {
     return (activeTeamEvents || []).filter(e => e.eventType === 'game');
@@ -80,6 +86,7 @@ export default function GamesPage() {
     return new Set(games.map(g => g.eventId).filter(Boolean));
   }, [games]);
 
+  const today = startOfDay(new Date()).getTime();
   const allScheduleItems = useMemo(() => {
     const items = games.map(g => ({
       ...g,
@@ -114,17 +121,18 @@ export default function GamesPage() {
       // Tournament games are managed by the tournament engine — exclude from team scorekeeping
     });
 
-    return items.sort((a, b) => (b.displayDate?.getTime() ?? 0) - (a.displayDate?.getTime() ?? 0));
-  }, [games, activeTeamEvents, recordedEventIds, activeTeam?.id, activeTeam?.name]);
-
-  useEffect(() => {
-    const recordEventId = searchParams.get('recordEventId');
-    if (recordEventId && !recordedEventIds.has(recordEventId)) {
-      setSelectedEventId(recordEventId);
-      setIsRecordOpen(true);
-    }
-  }, [searchParams, recordedEventIds]);
-
+    return items.sort((a, b) => {
+      if (!a.displayDate) return b.displayDate ? 1 : 0;
+      if (!b.displayDate) return -1;
+      const dayA = startOfDay(a.displayDate).getTime();
+      const dayB = startOfDay(b.displayDate).getTime();
+      if ((dayA > today) !== (dayB > today)) return dayA > today ? 1 : -1;
+      if (dayA !== dayB) return dayA > today ? dayA - dayB : dayB - dayA;
+      const timeA = formatActivityTime(a.time, '24');
+      const timeB = formatActivityTime(b.time, '24');
+      return dayA >= today ? timeA.localeCompare(timeB) : timeB.localeCompare(timeA);
+    });
+  }, [games, activeTeamEvents, recordedEventIds, today]);
   useEffect(() => {
     if (selectedEventId && selectedEventId !== 'manual') {
       const event = scheduledMatches.find(e => e.id === selectedEventId);
@@ -229,20 +237,37 @@ export default function GamesPage() {
 
   const resetForm = () => { setOpponent(''); setDate(''); setMyScore(''); setOpponentScore(''); setLocation(''); setNotes(''); setEditingGame(null); setSelectedEventId('manual'); scoreSubmissionKey.current = null; };
 
+  const openGame = (game: (typeof allScheduleItems)[number]) => {
+    scoreSubmissionKey.current = null;
+    if (game.isRecorded) {
+      setEditingGame(game);
+      setOpponent(game.opponent);
+      setDate(game.displayDate ? format(game.displayDate, 'yyyy-MM-dd') : '');
+      setMyScore((game.myScore ?? 0).toString());
+      setOpponentScore((game.opponentScore ?? 0).toString());
+      setLocation(game.location || '');
+      setNotes(game.notes || '');
+      setSelectedEventId(game.eventId || 'manual');
+    } else {
+      setEditingGame(null);
+      setOpponent(game.opponent);
+      setDate(game.displayDate ? format(game.displayDate, 'yyyy-MM-dd') : '');
+      setMyScore('');
+      setOpponentScore('');
+      setLocation(game.location || '');
+      setNotes('');
+      setSelectedEventId(game.eventId); // links the created record to the schedule item
+    }
+    setIsRecordOpen(true);
+  };
+
   return (
     <div className="space-y-8 pb-20 animate-in fade-in duration-500">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-black tracking-tight uppercase">Scorekeeping</h1>
-          <p className="text-sm font-bold text-muted-foreground uppercase tracking-widest">Journey to Dominance</p>
-        </div>
-        {isAdmin && (
-          <Button onClick={() => { resetForm(); setIsRecordOpen(true); }} className="rounded-full shadow-lg h-12 px-8 font-black uppercase text-xs">
-            <Plus className="h-4 w-4 mr-2" /> Record Match
-          </Button>
-        )}
-      </div>
-
+      {!isAdmin && <TeamAreaSummary teamId={activeTeam.id} area="scores"/>}
+      <GameTracker onOpenChange={setGameOpen} key={activeTeam.id} initialGame={searchParams.get('recordEventId') || ''} teamId={activeTeam.id} recorded={recordedEventIds} />
+      {!gameOpen && <section className="rounded-2xl border bg-card p-4"><h2 className="font-semibold">Season results</h2>
+      <div className="mt-4 space-y-4">
+      {isAdmin && <Button variant="outline" onClick={() => { resetForm(); setIsRecordOpen(true); }}>Record an unscheduled game</Button>}
       {isPro ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <Card className="lg:col-span-2 rounded-3xl border-none shadow-xl ring-1 ring-black/5 overflow-hidden bg-white">
@@ -293,7 +318,7 @@ export default function GamesPage() {
         </div>
       ) : (
         <div className="bg-muted/30 p-12 rounded-[3rem] border-2 border-dashed flex flex-col items-center justify-center text-center space-y-6">
-          <div className="bg-white p-6 rounded-[2rem] shadow-sm relative"><ChartIcon className="h-12 w-12 text-primary/40" /><Lock className="absolute -top-2 -right-2 h-6 w-6 bg-black text-white p-1 rounded-full border-4 border-background" /></div>
+          <div className="bg-white p-6 rounded-4xl shadow-sm relative"><ChartIcon className="h-12 w-12 text-primary/40" /><Lock className="absolute -top-2 -right-2 h-6 w-6 bg-black text-white p-1 rounded-full border-4 border-background" /></div>
           <div className="space-y-2">
             <h3 className="text-xl font-black uppercase tracking-tight">Performance Analytics Locked</h3>
             <p className="text-sm font-bold text-muted-foreground uppercase tracking-widest max-sm:px-4 max-w-sm mx-auto">Upgrade to Pro to visualize season trajectory and win/loss metrics.</p>
@@ -302,68 +327,13 @@ export default function GamesPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-4">
-        {allScheduleItems.map((game) => (
-          <Card key={game.id} className="rounded-3xl border-none shadow-sm ring-1 ring-black/5 overflow-hidden hover:shadow-lg transition-all cursor-pointer bg-white group" onClick={() => {
-            if (isAdmin) {
-              if (game.isRecorded) {
-                setEditingGame(game);
-                setOpponent(game.opponent);
-                setDate(game.displayDate ? format(game.displayDate, 'yyyy-MM-dd') : '');
-                setMyScore((game.myScore ?? 0).toString());
-                setOpponentScore((game.opponentScore ?? 0).toString());
-                setLocation(game.location || '');
-                setNotes(game.notes || '');
-                setSelectedEventId(game.eventId || 'manual');
-              } else {
-                setEditingGame(null);
-                setOpponent(game.opponent);
-                setDate(game.displayDate ? format(game.displayDate, 'yyyy-MM-dd') : '');
-                setMyScore('');
-                setOpponentScore('');
-                setLocation(game.location || '');
-                setNotes('');
-                setSelectedEventId(game.eventId); // links the created record to the schedule item
-              }
-              setIsRecordOpen(true);
-            }
-          }}>
-            <div className={cn("h-1.5 w-full", game.isRecorded && game.result === 'Win' ? "bg-green-500" : game.isRecorded && game.result === 'Loss' ? "bg-red-600" : game.isRecorded ? "bg-muted-foreground/30" : "bg-primary/50")} />
-            <CardContent className="p-6 pb-8 space-y-4">
-              <div className="flex items-center justify-between">
-                {game.isRecorded ? (
-                  <Badge className={cn("text-[8px] font-black uppercase px-2 h-5 shadow-sm", game.result === 'Win' ? "bg-green-500" : game.result === 'Loss' ? "bg-red-600" : "bg-muted text-black")}>{game.result}</Badge>
-                ) : (
-                  <Badge className="bg-primary/20 text-primary border-none text-[8px] font-black uppercase px-2 h-5 tracking-widest text-black">UPCOMING • {game.time ? (() => { try { return format(new Date(`2000-01-01T${game.time}`), 'h:mm a'); } catch { return game.time; } })() : 'TBD'}</Badge>
-                )}
-                <span className="text-[10px] font-black text-muted-foreground uppercase">{game.displayDate ? format(game.displayDate, 'MMMM d, yyyy') : 'Date unavailable'}</span>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[8px] font-black uppercase text-muted-foreground tracking-widest">{game.isRecorded ? 'Opponent' : (game.subtitle || 'Match')}</p>
-                  <h3 className="font-black text-lg uppercase line-clamp-2 group-hover:text-primary transition-colors">{game.opponent}</h3>
-                </div>
-                {game.isRecorded ? (
-                  <div className="flex items-baseline gap-1 text-right shrink-0">
-                    <span className={cn("text-3xl font-black", game.result === 'Win' ? "text-green-600" : game.result === 'Loss' ? "text-red-600" : "text-foreground")}>{game.myScore}</span>
-                    <span className="text-muted-foreground font-black px-1">-</span>
-                    <span className="text-xl font-black opacity-40">{game.opponentScore}</span>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    {isAdmin && <Button variant="ghost" size="sm" className="h-8 text-[9px] font-black uppercase border tracking-widest">Score match</Button>}
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
+      <table className="w-full text-left text-sm"><thead><tr><th>Date</th><th>Opponent</th><th>Final</th></tr></thead>
+      <tbody>{allScheduleItems.filter(g => g.isRecorded).map(g => <tr key={g.id} className="border-t"><td className="py-2">{g.displayDate && format(g.displayDate,'MMM d, yyyy')}</td><td>{g.opponent}</td><td>{g.myScore} – {g.opponentScore}</td><td>{isAdmin && !g.eventId && <Button size="sm" variant="ghost" onClick={() => openGame(g)}>Edit</Button>}</td></tr>)}</tbody></table>
+      </div></section>}
       <Dialog open={isRecordOpen} onOpenChange={setIsRecordOpen}>
         <DialogContent className="rounded-[3rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white">
           <DialogTitle className="sr-only">Record Match Result</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-4 sm:p-8 lg:p-12 space-y-8">
             <DialogHeader>
               <DialogTitle className="text-3xl font-black uppercase tracking-tight">Record Result</DialogTitle>
@@ -420,7 +390,7 @@ export default function GamesPage() {
             </div>
             <DialogFooter>
               <Button
-                className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20"
+                className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20"
                 onClick={handleRecordGame}
                 disabled={isSavingScore}
               >

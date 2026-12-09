@@ -1,4 +1,6 @@
 "use client";
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { SignatureConsent } from '@/components/legal/signature-consent';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -16,8 +18,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useFirestore, useCollection, useMemoFirebase, useAuth } from '@/firebase';
 import {getAuthToken,authHeader} from '@/lib/client-auth';
-import {LIBRARY_FILE_LIMIT} from '@/lib/library-policy';
-import { collection, query, orderBy, where } from 'firebase/firestore';
+import {isLibraryLinkAllowed,LIBRARY_FILE_LIMIT} from '@/lib/library-policy';
+import { collection, query, orderBy, where } from '@/firebase/season-firestore';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -25,6 +27,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { LibraryPreview } from './LibraryPreview';
 import { AccessRestricted } from '@/components/layout/AccessRestricted';
 import { NoActiveTeamState } from '@/components/layout/NoActiveTeamState';
 
@@ -34,6 +37,7 @@ const MEMBER_VISIBLE_FILE_CATEGORIES = [
 ];
 
 function DocumentSigningDialog({ doc: d, onSign, members, onComplete }: { doc: TeamDocument, onSign: (document: Pick<TeamDocument, 'id' | 'version' | 'textHash'>, sig: string, mid: string) => Promise<boolean>, members: Member[], onComplete: () => void }) {
+  const [consent, setConsent] = useState(false);
   const [signature, setSignature] = useState('');
   const [targetMemberId, setTargetMemberId] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -41,20 +45,20 @@ function DocumentSigningDialog({ doc: d, onSign, members, onComplete }: { doc: T
   const [isOpen, setIsOpen] = useState(false);
   useEffect(() => { if (members.length === 1 && !targetMemberId) setTargetMemberId(members[0].id); }, [members, targetMemberId]);
   const handleSign = async () => {
-    if (!signature.trim() || !agreed || !targetMemberId) return;
+    if (!consent || !signature.trim() || !agreed || !targetMemberId) return;
     setIsProcessing(true);
     const success = await onSign(d, signature, targetMemberId);
     if (success) { setIsOpen(false); onComplete(); }
     setIsProcessing(false);
   };
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+    <Dialog open={isOpen} onOpenChange={open => { setConsent(false); setIsOpen(open); }}>
       <DialogTrigger asChild>
         <Button className="w-full h-12 rounded-2xl font-black uppercase text-xs tracking-widest shadow-lg shadow-primary/20 active:scale-95 transition-all">Execute Document <ChevronRight className="ml-2 h-4 w-4" /></Button>
       </DialogTrigger>
       <DialogContent className="rounded-[2.5rem] sm:max-w-2xl p-0 overflow-hidden border-none shadow-2xl">
         <DialogTitle className="sr-only">Execute Verified Signature</DialogTitle>
-        <div className="h-2 bg-primary w-full" />
+
         <div className="p-8 space-y-6 overflow-y-auto max-h-[90vh]">
           <DialogHeader>
             <DialogTitle className="text-2xl font-black uppercase tracking-tight">{d.title}</DialogTitle>
@@ -78,12 +82,13 @@ function DocumentSigningDialog({ doc: d, onSign, members, onComplete }: { doc: T
               <Label className="text-[10px] font-black uppercase tracking-tight cursor-pointer leading-tight">I verify that I have read and understand all terms.</Label>
             </div>
             <div className="space-y-2">
+              <SignatureConsent checked={consent} onChange={setConsent} />
               <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Digital Signature (Legal Name)</Label>
               <Input placeholder="Type your name to sign..." value={signature} onChange={e => setSignature(e.target.value)} className="h-12 rounded-2xl border-2 text-lg font-mono italic text-primary text-center" />
             </div>
           </div>
           <DialogFooter>
-            <Button className="w-full h-14 rounded-2xl text-base font-black" onClick={handleSign} disabled={!agreed || !signature.trim() || !targetMemberId || isProcessing}>
+            <Button className="w-full h-14 rounded-2xl text-base font-black" onClick={handleSign} disabled={!consent || !agreed || !signature.trim() || !targetMemberId || isProcessing}>
               {isProcessing ? <Loader2 className="h-5 w-5 animate-spin" /> : "Confirm & Verify Signature"}
             </Button>
           </DialogFooter>
@@ -120,17 +125,23 @@ function FileThumbnail({ file }: { file: any }) {
     );
   }
   if (isLink) {
-    return <div className="w-full h-36 rounded-2xl bg-gradient-to-br from-green-50 to-emerald-100 flex flex-col items-center justify-center gap-2"><LinkIcon className="h-10 w-10 text-emerald-500" /><p className="text-[10px] font-black uppercase text-emerald-600 tracking-widest">External Link</p></div>;
+    return <div className="w-full h-36 rounded-2xl bg-linear-to-br from-green-50 to-emerald-100 flex flex-col items-center justify-center gap-2"><LinkIcon className="h-10 w-10 text-emerald-500" /><p className="text-[10px] font-black uppercase text-emerald-600 tracking-widest">External Link</p></div>;
   }
-  return <div className="w-full h-36 rounded-2xl bg-gradient-to-br from-muted/30 to-muted/60 flex flex-col items-center justify-center gap-2"><FileText className="h-10 w-10 text-muted-foreground/50" /><p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">{file.category || 'Document'}</p></div>;
+  return <div className="w-full h-36 rounded-2xl bg-linear-to-br from-muted/30 to-muted/60 flex flex-col items-center justify-center gap-2"><FileText className="h-10 w-10 text-muted-foreground/50" /><p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">{file.category || 'Document'}</p></div>;
 }
 
 
 export default function FilesPage() {
+  const clockMode = useClockFormat();
   const { activeTeam, isTeamsLoading, addFile, deleteFile, user, isPro, purchasePro, isStaff, members, signTeamDocument } = useTeam();
   const db = useFirestore();
   const auth=useAuth();
   const [mounted, setMounted] = useState(false);
+  const [rename,setRename] = useState<{teamId:string;uid:string;file:TeamFile} | null>(null);
+  const [newDescription,setNewDescription] = useState('');
+  const [newName,setNewName] = useState('');
+  const [renaming,setRenaming] = useState(false);
+  const [renameError,setRenameError] = useState('');
   const [fileToDelete, setFileToDelete] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState('all');
@@ -143,6 +154,8 @@ export default function FilesPage() {
   const [isSavingLink, setIsSavingLink] = useState(false);
   const [isUploading,setIsUploading]=useState(false);
   const [isUploadOpen,setIsUploadOpen]=useState(false);
+  const [documentName,setDocumentName] = useState('');
+  const [preview,setPreview] = useState<{teamId:string;uid:string;file:TeamFile} | null>(null);
   const [viewingWaiver, setViewingWaiver] = useState<TeamDocument | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { pendingDocs, signingMembers, visibleSignedFiles, realTimeSignedDocIds, visibleWaiverDocuments } = usePendingWaivers();
@@ -165,7 +178,7 @@ export default function FilesPage() {
     const search = searchTerm.toLowerCase();
     return resourceFiles.filter(f => {
       const cat = (f.category || '').toLowerCase();
-      const matchesSearch = f.name.toLowerCase().includes(search) || cat.includes(search);
+      const matchesSearch = f.name.toLowerCase().includes(search) || f.displayName?.toLowerCase().includes(search) || cat.includes(search);
       if (!matchesSearch) return false;
       if (activeTab === 'waivers') return cat.includes('waiver') || cat.includes('cert') || cat.includes('compliance');
       if (activeTab === 'photos') return cat.includes('photo') || cat.includes('image');
@@ -196,9 +209,17 @@ export default function FilesPage() {
 
   const handleAddLink = async () => {
     if (!linkUrl.trim() || !linkTitle.trim()) return;
+    const url = linkUrl.startsWith('http') ? linkUrl : `https://${linkUrl}`;
+    if (!isLibraryLinkAllowed(url)) {
+      toast({
+        title: 'Link unavailable in app',
+        description: 'Use a reviewed team resource or a local app destination.',
+        variant: 'destructive',
+      });
+      return;
+    }
     setIsSavingLink(true);
     try {
-      const url = linkUrl.startsWith('http') ? linkUrl : `https://${linkUrl}`;
       await addFile(linkTitle, 'link', 0, url, 'Link / URL', linkDesc);
       setIsAddLinkOpen(false); setLinkUrl(''); setLinkTitle(''); setLinkDesc('');
       toast({ title: 'Link Added', description: 'Resource link archived.' });
@@ -213,8 +234,8 @@ export default function FilesPage() {
       setIsUploading(true);
       const reader = new FileReader();
       reader.onload = async (ev) => {
-        try{await addFile(file.name, file.name.split('.').pop()?.toLowerCase() || 'file', file.size, ev.target?.result as string, uploadCategory, uploadDescription);
-          toast({ title: 'File Archived' });setUploadDescription('');setIsUploadOpen(false);
+        try{await addFile(file.name, file.name.split('.').pop()?.toLowerCase() || 'file', file.size, ev.target?.result as string, uploadCategory, uploadDescription, documentName.trim());
+          toast({ title: 'File Archived' });setUploadDescription('');setDocumentName('');setIsUploadOpen(false);
         }catch(error){toast({title:'Upload failed',description:error instanceof Error?error.message:'Unable to upload.',variant:'destructive'});}
         finally{setIsUploading(false);if(fileInputRef.current)fileInputRef.current.value='';}
       };
@@ -242,7 +263,7 @@ export default function FilesPage() {
       doc.setFontSize(9); doc.setFont('helvetica','normal');
       doc.text(`Document: ${file.resolvedDocTitle || file.name}`, 20, startY+15);
       doc.text(`Member: ${file.resolvedMemberName || 'Authorized Signatory'}`, 20, startY+22);
-      doc.text(`Timestamp: ${file.date ? format(new Date(file.date),'PPPp') : 'TBD'}`, 20, startY+29);
+      doc.text(`Timestamp: ${file.date ? format(new Date(file.date),(clockMode === '24' ? 'PPP HH:mm' : 'PPPp')) : 'TBD'}`, 20, startY+29);
       return startY + 60;
     });
     toast({ title: 'Certificate Exported' });
@@ -268,7 +289,7 @@ export default function FilesPage() {
                 </Button>
               </DialogTrigger>
               <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 sm:max-w-md overflow-hidden">
-                <div className="h-2 bg-primary w-full" />
+
                 <div className="p-8 space-y-6">
                   <DialogHeader>
                     <DialogTitle className="text-2xl font-black uppercase">Archive Resource</DialogTitle>
@@ -287,10 +308,14 @@ export default function FilesPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
+                    <Label htmlFor="library-document-name">Document name</Label>
+                    <Input id="library-document-name" maxLength={120} placeholder="Defaults to the filename" value={documentName} onChange={e => setDocumentName(e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
                     <Label className="text-[10px] font-black uppercase tracking-widest">Description (Optional)</Label>
                     <Textarea placeholder="Purpose of this file..." value={uploadDescription} onChange={e => setUploadDescription(e.target.value)} className="rounded-xl min-h-[80px] border-2 font-medium resize-none" />
                   </div>
-                  <button type="button" disabled={isUploading} className="w-full p-10 border-2 border-dashed rounded-[2rem] bg-muted/20 text-center space-y-3 cursor-pointer hover:border-primary/40 transition-all" onClick={() => fileInputRef.current?.click()}>
+                  <button type="button" disabled={isUploading} className="w-full p-10 border-2 border-dashed rounded-4xl bg-muted/20 text-center space-y-3 cursor-pointer hover:border-primary/40 transition-all" onClick={() => fileInputRef.current?.click()}>
                     <div className="bg-white w-14 h-14 rounded-2xl flex items-center justify-center mx-auto shadow-sm"><FileText className="h-7 w-7 text-primary" /></div>
                     <p className="text-sm font-black uppercase tracking-widest">{isUploading?'Uploading...':'Select File'}</p>
                     <p className="text-[10px] text-muted-foreground font-bold">PDF or raster image · Maximum 10 MiB</p>
@@ -305,7 +330,7 @@ export default function FilesPage() {
                 </Button>
               </DialogTrigger>
               <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 sm:max-w-md overflow-hidden">
-                <div className="h-2 bg-emerald-500 w-full" />
+
                 <div className="p-8 space-y-6">
                   <DialogHeader>
                     <DialogTitle className="text-2xl font-black uppercase">Add URL Link</DialogTitle>
@@ -349,7 +374,7 @@ export default function FilesPage() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {pendingDocs.map(d => (
-              <Card key={d.id} className="rounded-[2rem] border-none shadow-lg ring-2 ring-red-100 bg-white overflow-hidden flex flex-col">
+              <Card key={d.id} className="rounded-4xl border-none shadow-lg ring-2 ring-red-100 bg-white overflow-hidden flex flex-col">
                 <CardHeader className="p-6 pb-3">
                   <div className="flex justify-between items-start">
                     <Badge className="bg-red-600 text-white border-none font-black text-[8px] uppercase px-2 h-5">URGENT</Badge>
@@ -392,7 +417,7 @@ export default function FilesPage() {
             <Accordion type="multiple" defaultValue={[Object.keys(waiverFolders)[0]]} className="space-y-3">
               {Object.entries(waiverFolders).map(([teamName, types]) => (
                 <AccordionItem key={teamName} value={teamName} className="border-none">
-                  <AccordionTrigger className="bg-white p-5 rounded-[1.5rem] shadow-sm hover:no-underline ring-1 ring-black/5 [&[data-state=open]]:rounded-b-none transition-all">
+                  <AccordionTrigger className="bg-white p-5 rounded-3xl shadow-sm hover:no-underline ring-1 ring-black/5 data-[state=open]:rounded-b-none transition-all">
                     <div className="flex items-center gap-3">
                       <div className="bg-primary/5 p-2.5 rounded-xl text-primary"><Users className="h-5 w-5" /></div>
                       <div className="text-left">
@@ -401,7 +426,7 @@ export default function FilesPage() {
                       </div>
                     </div>
                   </AccordionTrigger>
-                  <AccordionContent className="bg-white p-5 pt-3 rounded-b-[1.5rem] shadow-md ring-1 ring-black/5 border-t">
+                  <AccordionContent className="bg-white p-5 pt-3 rounded-b-3xl shadow-md ring-1 ring-black/5 border-t">
                     <Accordion type="single" collapsible className="space-y-2">
                       {Object.entries(types).map(([docType, files]) => (
                         <AccordionItem key={docType} value={docType} className="border-none">
@@ -423,7 +448,7 @@ export default function FilesPage() {
                                   <div>
                                     <p className="text-[10px] font-black uppercase text-primary tracking-tight truncate">{file.resolvedDocTitle || docType}</p>
                                     <p className="text-xs font-black uppercase truncate mt-0.5">{file.resolvedMemberName}</p>
-                                    <p className="text-[8px] font-bold text-muted-foreground uppercase mt-1 flex items-center gap-1"><Clock className="h-2 w-2" />{format(new Date(file.date), 'MMM d, yyyy h:mm a')}</p>
+                                    <p className="text-[8px] font-bold text-muted-foreground uppercase mt-1 flex items-center gap-1"><Clock className="h-2 w-2" />{format(new Date(file.date), (clockMode === '24' ? 'MMM d, yyyy HH:mm' : 'MMM d, yyyy h:mm a'))}</p>
                                   </div>
                                   <Button className="w-full h-8 rounded-xl font-black text-[9px] uppercase bg-black text-white hover:bg-primary" onClick={() => handleDownloadCertificate(file)}>
                                     <Download className="h-3 w-3 mr-1" />Download Cert
@@ -500,14 +525,21 @@ export default function FilesPage() {
                 })}
                 {tabFiles.map(file => {
                   const isLink = (file.category || '').toLowerCase().includes('link') || (file.category || '').toLowerCase().includes('url');
+                  const isLibraryDownload = !isLink && Boolean(file.storagePath || file.url?.startsWith('data:'));
+                  const canOpen = isLibraryDownload || isLibraryLinkAllowed(file.url || '');
+                  const title = file.displayName || file.name;
+                  const openFile = () => {
+                    if (isLibraryDownload && user) setPreview({teamId:activeTeam.id,uid:user.id,file});
+                    else if (canOpen) window.open(file.url,'_blank','noopener,noreferrer');
+                  };
                   return (
                     <Card key={file.id} className="group border-none shadow-sm hover:shadow-xl transition-all duration-300 rounded-[1.75rem] overflow-hidden ring-1 ring-black/5 flex flex-col bg-white">
                       <div className="p-3 pb-0">
-                        <FileThumbnail file={file} />
+                        <button type="button" disabled={!canOpen} aria-label={'Open '+title} onClick={openFile} className="block w-full"><FileThumbnail file={file} /></button>
                       </div>
                       <CardHeader className="p-4 pb-1 pt-3">
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-black text-sm uppercase tracking-tight truncate group-hover:text-primary transition-colors flex-1 min-w-0">{file.name}</h3>
+                          <h3 className="min-w-0 flex-1 break-words text-lg font-bold leading-tight"><button type="button" disabled={!canOpen} className="text-left hover:underline" onClick={openFile}>{title}</button></h3>
                           <FileTypeBadge category={file.category} />
                         </div>
                         <p className="text-[9px] font-bold text-muted-foreground uppercase opacity-60 mt-0.5">{file.size ? (file.size.includes('KB') || file.size.includes('MB') ? `${file.size} · ` : `${Math.round(Number(file.size)/1024)}KB · `) : ''}{format(new Date(file.date), 'MMM d, yyyy')}</p>
@@ -517,13 +549,23 @@ export default function FilesPage() {
                           <p className="text-[10px] font-medium text-muted-foreground line-clamp-2 leading-relaxed italic">"{file.description}"</p>
                         </CardContent>
                       )}
+                      {isStaff && user && isLibraryDownload && <button type="button" className="mx-4 mt-2 self-start text-sm font-semibold text-primary underline" aria-label={`Edit details for ${title}`} onClick={() => {
+                        setNewName(title); setNewDescription(file.description || ''); setRenameError(''); setRename({teamId:activeTeam.id,uid:user.id,file});
+                      }}>Edit details</button>}
                       <CardFooter className="p-4 pt-3 mt-auto flex gap-2">
-                        <Button
-                          className="flex-1 h-9 rounded-xl font-black text-[9px] uppercase tracking-widest shadow-sm transition-all active:scale-95"
-                          onClick={() => !isLink&&(file.storagePath||file.url?.startsWith('data:'))?downloadLibrary(file):window.open(file.url, '_blank','noopener,noreferrer')}
-                        >
-                          {isLink ? <><ExternalLink className="h-3 w-3 mr-1" />Open Link</> : <><Download className="h-3 w-3 mr-1" />Download</>}
-                        </Button>
+                        {canOpen ? (
+                          <Button
+                            className="flex-1 h-9 rounded-xl font-black text-[9px] uppercase tracking-widest shadow-sm transition-all active:scale-95"
+                            onClick={openFile}
+                          >
+                            {isLink ? <><ExternalLink className="h-3 w-3 mr-1" />Open Link</> : <><Eye className="h-3 w-3 mr-1" />Open</>}
+                          </Button>
+                        ) : (
+                          <div className="flex-1 h-9 rounded-xl bg-muted px-3 flex items-center justify-center text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                            Link unavailable in app
+                          </div>
+                        )}
+                        {isLibraryDownload && <Button variant="outline" size="icon" aria-label={`Download ${title}`} onClick={() => downloadLibrary(file)}><Download className="size-4"/></Button>}
                         {isStaff && (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -551,16 +593,52 @@ export default function FilesPage() {
         </Tabs>
       </section>
 
+      {rename && isStaff && rename.teamId === activeTeam.id && rename.uid === user?.id && <Dialog open onOpenChange={open => { if (!open && !renaming) setRename(null); }}>
+        <DialogContent hideClose className="left-1/2 top-1/2 h-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-3xl border-none bg-white p-0 text-slate-900 shadow-2xl sm:max-w-md">
+          <DialogClose aria-label="Close document details" disabled={renaming} className="activity-dialog-close absolute right-4 top-4 z-10"><X aria-hidden="true" size={20} strokeWidth={3}/></DialogClose>
+          <DialogHeader className="border-b px-5 py-6 pr-20 text-left sm:pl-7"><DialogTitle className="text-2xl font-black uppercase leading-tight tracking-tight">Edit document details</DialogTitle>
+            <DialogDescription className="text-sm text-slate-600">Edit the name and description shown in the team Library.</DialogDescription>
+          </DialogHeader>
+          <form className="flex flex-col" onSubmit={async event => {
+            event.preventDefault();
+            if (!newName.trim() || renaming) return;
+            setRenaming(true); setRenameError('');
+            try {
+              const token=await getAuthToken(auth);
+              if (!token || auth.currentUser?.uid !== rename.uid) throw Error('Please sign in again.');
+              const changes: {displayName?: string; description?: string} = {};
+              if (newName.trim() !== (rename.file.displayName || rename.file.name)) changes.displayName = newName.trim();
+              if (newDescription !== (rename.file.description || '')) changes.description = newDescription.trim();
+              if (!Object.keys(changes).length) { setRename(null); return; }
+              const response=await fetch('/api/teams/library?'+new URLSearchParams({teamId:rename.teamId,fileId:rename.file.id}),{
+                method:'PATCH',headers:{...authHeader(token),'Content-Type':'application/json'},body:JSON.stringify(changes),
+              });
+              if (!response.ok) throw Error((await response.json()).error || 'Could not save document details.');
+              setRename(null); toast({title:'Document details saved'});
+            } catch (error) { setRenameError(error instanceof Error ? error.message : 'Could not save document details.'); }
+            finally { setRenaming(false); }
+          }}>
+            <div className="space-y-5 px-5 py-5 sm:px-7">
+            <div className="space-y-2"><Label className="text-xs font-bold" htmlFor="rename-document">Document name</Label><Input className="h-12 rounded-xl border-2 bg-white text-base" autoFocus id="rename-document" maxLength={120} value={newName} disabled={renaming} onChange={event => setNewName(event.target.value)}/></div>
+            <div className="space-y-2"><Label className="text-xs font-bold" htmlFor="edit-document-description">Description (optional)</Label><Textarea className="min-h-24 rounded-xl border-2 bg-white text-base" id="edit-document-description" maxLength={1000} value={newDescription} disabled={renaming} onChange={event => setNewDescription(event.target.value)}/></div>
+            {renameError && <p role="alert" className="text-sm text-destructive">{renameError}</p>}
+            </div>
+            <div className="flex justify-end gap-2 border-t bg-slate-50 px-5 py-4 sm:px-7"><Button className="h-11 rounded-xl border-slate-300 bg-white px-4 font-bold text-slate-900" type="button" variant="outline" disabled={renaming} onClick={() => setRename(null)}>Cancel</Button>
+              <Button className="h-11 rounded-xl bg-[#bf0c1b] px-5 font-bold text-white hover:bg-[#980b19]" type="submit" disabled={renaming || !newName.trim()}>{renaming ? 'Saving…' : 'Save changes'}</Button></div>
+          </form>
+        </DialogContent>
+      </Dialog>}
+      {preview && preview.teamId === activeTeam.id && preview.uid === user?.id && <LibraryPreview key={preview.file.id} file={preview.file} teamId={activeTeam.id} onClose={() => setPreview(null)} onDownload={() => downloadLibrary(preview.file)} />}
       <Dialog open={!!viewingWaiver} onOpenChange={(open) => !open && setViewingWaiver(null)}>
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-xl rounded-[2rem] p-0 overflow-hidden border-none shadow-2xl bg-white">
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-xl rounded-4xl p-0 overflow-hidden border-none shadow-2xl bg-white">
           <div className="px-5 sm:px-7 pt-6 pb-4 border-b pr-14">
             <DialogHeader className="text-left space-y-2">
-              <DialogTitle className="text-xl font-black uppercase tracking-tight leading-tight break-words">{viewingWaiver?.title}</DialogTitle>
+              <DialogTitle className="text-xl font-black uppercase tracking-tight leading-tight wrap-break-word">{viewingWaiver?.title}</DialogTitle>
               <DialogDescription className="text-[10px] font-bold uppercase tracking-widest text-primary">Official waiver document</DialogDescription>
             </DialogHeader>
           </div>
           <div className="px-5 sm:px-7 py-5 max-h-[65vh] overflow-y-auto">
-            <div className="rounded-2xl border bg-muted/20 p-4 sm:p-5 whitespace-pre-wrap break-words text-sm leading-6 text-foreground/80">{viewingWaiver?.content || 'No waiver content provided.'}</div>
+            <div className="rounded-2xl border bg-muted/20 p-4 sm:p-5 whitespace-pre-wrap wrap-break-word text-sm leading-6 text-foreground/80">{viewingWaiver?.content || 'No waiver content provided.'}</div>
           </div>
           <DialogFooter className="px-5 sm:px-7 py-4 border-t bg-muted/10">
             <DialogClose asChild><Button variant="outline" className="h-11 rounded-xl font-black uppercase text-[10px]">Close</Button></DialogClose>

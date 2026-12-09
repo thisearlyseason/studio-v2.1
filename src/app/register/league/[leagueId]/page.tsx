@@ -1,5 +1,7 @@
 "use client";
 
+import { SignatureConsent } from '@/components/legal/signature-consent';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
 import { LEAGUE_DEFAULT_WAIVER } from '@/lib/registration-waiver-text';
 
 import React, { useState, useMemo, useEffect, Suspense, useCallback } from 'react';
@@ -92,6 +94,7 @@ function RegistrationForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [waiverAgreed, setWaiverAgreed] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [signature, setSignature] = useState('');
   const [requestId] = useState(() => crypto.randomUUID());
 
@@ -99,6 +102,7 @@ function RegistrationForm() {
   const [validatingCode, setValidatingCode] = useState(false);
   const [validatedTeam, setValidatedTeam] = useState<any>(null);
 
+  const requiresConsent = Boolean(config?.require_default_waiver || config?.custom_waiver_text || config?.team_waivers_content?.length || config?.form_schema?.some((field: { type: string; id: string }) => field.type === 'signature' && answers[field.id]));
   const formSchema = config?.form_schema || [];
   const registrationType = config?.type || (protocolId === 'team_config' ? 'team' : protocolId === 'waiver_config' ? 'waiver' : 'player');
 
@@ -396,6 +400,7 @@ function RegistrationForm() {
           formVersion: config.form_version || 0,
           formHash: config.config_hash || '',
           requestId,
+          consentVersion: consent ? ESIGN_CONSENT_VERSION : null,
           signature,
         }),
       });
@@ -428,7 +433,7 @@ function RegistrationForm() {
       <div className="min-h-screen flex flex-col items-center justify-center bg-muted/30 p-6 text-center space-y-6">
         <BrandLogo variant="light-background" className="h-10 w-40 mb-10" />
         <Card className="max-w-md w-full border-none shadow-2xl rounded-[2.5rem] bg-white p-12 space-y-8 overflow-hidden relative">
-          <div className="absolute top-0 left-0 w-full h-2 bg-orange-600" />
+
           <div className="flex justify-center"><AlertCircle className="h-16 w-16 text-orange-600 mb-2" /></div>
           <div className="space-y-2">
             <h2 className="text-3xl font-black uppercase tracking-tighter text-black">Registration Closed</h2>
@@ -547,7 +552,7 @@ function RegistrationForm() {
         </div>
 
         <Card className="lg:col-span-8 rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5 min-h-[600px] flex flex-col">
-          <div className="h-2 bg-primary w-full" />
+
           
           <form onSubmit={handleSubmit} className="flex-1 flex flex-col">
             <CardHeader className="p-8 lg:p-10 pb-4">
@@ -953,7 +958,7 @@ function RegistrationForm() {
                              placeholder={isUnder18 ? "Guardian's Full Legal Name" : "Participant's Full Legal Name"} 
                              value={signature} 
                              onChange={e => setSignature(e.target.value)} 
-                             className="h-20 rounded-[2rem] border-2 font-mono italic text-center text-3xl bg-muted/5 shadow-inner focus:ring-4 focus:ring-primary/10" 
+                             className="h-20 rounded-4xl border-2 font-mono italic text-center text-3xl bg-muted/5 shadow-inner focus:ring-4 focus:ring-primary/10"
                              required 
                            />
                            <Signature className="absolute right-6 top-1/2 -translate-y-1/2 h-8 w-8 opacity-20" />
@@ -968,6 +973,7 @@ function RegistrationForm() {
               )}
             </CardContent>
 
+            {currentStep === totalSteps && requiresConsent && <div className="px-6"><SignatureConsent checked={consent} onChange={setConsent} /></div>}
             <CardFooter className="p-8 lg:p-10 flex gap-4 pt-0">
                {currentStep > 1 && (
                  <Button 
@@ -983,7 +989,7 @@ function RegistrationForm() {
                 type="submit" 
                 className="flex-1 h-16 rounded-2xl text-lg font-black shadow-xl" 
                 disabled={
-                  isSubmitting || 
+                  isSubmitting || (currentStep === totalSteps && requiresConsent && !consent) ||
                   (currentStepInfo.id === 'team_code' && !!teamCode && !validatedTeam && !validatingCode) || 
                   (stepFields.some(f => f.required && !answers[f.id])) ||
                   (currentStepInfo.id === 'guardian' && isUnder18 && (!answers.guardian_name || !answers.guardian_email || !answers.guardian_phone || !answers.guardian_relationship)) ||

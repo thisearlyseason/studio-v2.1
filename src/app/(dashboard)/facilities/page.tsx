@@ -7,6 +7,7 @@ import { collection, query, where, orderBy } from 'firebase/firestore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { FacilityPhotoInput, FacilityMapLink, prepareFacilityPhoto } from '@/components/facilities/facility-photo';
 import { LocationAutocomplete } from '@/components/ui/LocationAutocomplete';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -254,11 +255,14 @@ function FacilityFieldManager({ facility }: { facility: Facility }) {
 function EditFacilityDialog({ facility }: { facility: Facility }) {
   const { updateFacility, isStaff } = useTeam();
   const [open, setOpen] = useState(false);
+  const [photo, setPhoto] = useState<File | null>(null);
   const [form, setForm] = useState({ name: facility.name, address: facility.address || '', notes: facility.notes || '' });
   const [saving, setSaving] = useState(false);
 
   // Sync form whenever dialog opens so it always reflects latest data
   const handleOpenChange = (val: boolean) => {
+    if (saving) return;
+    if (val) setPhoto(null);
     if (val) setForm({ name: facility.name, address: facility.address || '', notes: facility.notes || '' });
     setOpen(val);
   };
@@ -275,6 +279,7 @@ function EditFacilityDialog({ facility }: { facility: Facility }) {
         name: nextName,
         address: form.address.trim(),
         notes: form.notes.trim(),
+        ...(photo && { photo: await prepareFacilityPhoto(photo) }),
       });
       setOpen(false);
       toast({
@@ -306,7 +311,7 @@ function EditFacilityDialog({ facility }: { facility: Facility }) {
       </Tooltip>
       <DialogContent className="rounded-[3rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
         <DialogTitle className="sr-only">Edit Facility</DialogTitle>
-        <div className="h-2 bg-primary w-full" />
+
         <div className="p-8 lg:p-12 space-y-8">
           <DialogHeader>
             <div className="flex items-center gap-4 mb-2">
@@ -332,7 +337,9 @@ function EditFacilityDialog({ facility }: { facility: Facility }) {
                 placeholder="123 Stadium Way, City, State…"
                 inputClassName="h-14 rounded-2xl font-bold border-2"
               />
-            </div>
+                <FacilityMapLink address={form.address} />
+</div>
+              <FacilityPhotoInput currentPhoto={facility.photo} file={photo} onChange={setPhoto} disabled={saving} />
             <div className="space-y-2">
               <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Operational Notes</Label>
               <Input value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} className="h-14 rounded-2xl font-bold border-2" placeholder="Parking, gate codes, etc." />
@@ -367,6 +374,7 @@ function AuthorizedFacilityManagementPage() {
 
   const db = useFirestore();
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [newPhoto, setNewPhoto] = useState<File | null>(null);
   const [newFac, setNewFac] = useState({ name: '', address: '', notes: '' });
   const [isProcessing, setIsProcessing] = useState(false);
   const [deletingFacilityId, setDeletingFacilityId] = useState<string | null>(null);
@@ -383,11 +391,17 @@ function AuthorizedFacilityManagementPage() {
   const handleAddFacility = async () => {
     if (!newFac.name.trim() || !newFac.address.trim()) return;
     setIsProcessing(true);
-    await addFacility(newFac);
-    setNewFac({ name: '', address: '', notes: '' });
-    setIsAddOpen(false);
-    setIsProcessing(false);
-    toast({ title: "Facility Established", description: `${newFac.name} is now live.` });
+    try {
+      await addFacility({ ...newFac, ...(newPhoto && { photo: await prepareFacilityPhoto(newPhoto) }) });
+      setNewFac({ name: '', address: '', notes: '' });
+      setNewPhoto(null);
+      setIsAddOpen(false);
+      toast({ title: 'Facility added', description: newFac.name });
+    } catch (error) {
+      toast({ title: 'Could not save facility', description: error instanceof Error ? error.message : 'Please try again.', variant: 'destructive' });
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleDeleteFacility = async (facility: Facility) => {
@@ -420,7 +434,7 @@ function AuthorizedFacilityManagementPage() {
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-4">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-xs font-black uppercase tracking-widest text-muted-foreground">Opening Logistics Hub...</p>
+        <p className="text-xs font-black uppercase tracking-widest text-muted-foreground">Loading…</p>
       </div>
     );
   }
@@ -435,7 +449,7 @@ function AuthorizedFacilityManagementPage() {
         </div>
 
         {isStaff && (
-          <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
+          <Dialog open={isAddOpen} onOpenChange={open => { if (!isProcessing) { setNewPhoto(null); setIsAddOpen(open); } }}>
             <DialogTrigger asChild>
               <Button className="h-14 px-8 rounded-2xl text-lg font-black shadow-xl shadow-primary/20 transition-all active:scale-95">
                 <Plus className="h-5 w-5 mr-2" /> Enroll Facility
@@ -443,7 +457,7 @@ function AuthorizedFacilityManagementPage() {
             </DialogTrigger>
             <DialogContent className="rounded-[3rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
               <DialogTitle className="sr-only">Facility Registration</DialogTitle>
-              <div className="h-2 bg-primary w-full" />
+
               <div className="p-8 lg:p-12 space-y-10">
                 <DialogHeader>
                   <div className="flex items-center gap-4 mb-2">
@@ -459,7 +473,7 @@ function AuthorizedFacilityManagementPage() {
                 <div className="space-y-6">
                   <Alert variant="destructive" className="bg-amber-50 border-amber-200 text-amber-800">
                     <Zap className="h-4 w-4 text-amber-600" />
-                    <AlertTitle className="font-black uppercase text-[10px] tracking-widest">Protocol Notice</AlertTitle>
+                    <AlertTitle className="font-black uppercase text-[10px] tracking-widest">Notice</AlertTitle>
                     <AlertDescription className="text-[11px] font-bold">
                       After enrolling a facility, you MUST add active fields, courts, or rooms to its profile to make it available for seasonal match scheduling.
                     </AlertDescription>
@@ -476,14 +490,16 @@ function AuthorizedFacilityManagementPage() {
                       placeholder="123 Stadium Way, City, State…"
                       inputClassName="h-14 rounded-2xl font-bold border-2"
                     />
-                  </div>
+                <FacilityMapLink address={newFac.address} />
+</div>
+              <FacilityPhotoInput file={newPhoto} onChange={setNewPhoto} disabled={isProcessing} />
                   <div className="space-y-2">
                     <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-foreground">Operational Notes</Label>
                     <Input placeholder="Parking, gate codes, etc." value={newFac.notes} onChange={e => setNewFac({...newFac, notes: e.target.value})} className="h-14 rounded-2xl font-bold border-2" />
                   </div>
                 </div>
                 <DialogFooter className="pt-4">
-                  <Button className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all" onClick={handleAddFacility} disabled={isProcessing || !newFac.name.trim() || !newFac.address.trim()}>
+                  <Button className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all" onClick={handleAddFacility} disabled={isProcessing || !newFac.name.trim() || !newFac.address.trim()}>
                     {isProcessing ? <Loader2 className="h-6 w-6 animate-spin mr-2" /> : "Commit Facility Enrollment"}
                   </Button>
                 </DialogFooter>
@@ -496,10 +512,11 @@ function AuthorizedFacilityManagementPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
         {facilities?.map((facility) => (
           <Card key={facility.id} className="rounded-[3rem] border-none shadow-2xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col group">
-            <div className="h-2 hero-gradient w-full" />
+
+            {facility.photo && <img src={facility.photo} alt={facility.name} loading="lazy" className="aspect-[2/1] w-full object-cover" />}
             <CardContent className="p-8 space-y-8 flex-1">
               <div className="flex justify-between items-start">
-                <div className="bg-primary/5 p-5 rounded-[1.5rem] text-primary shadow-inner">
+                <div className="bg-primary/5 p-5 rounded-3xl text-primary shadow-inner">
                   <MapPin className="h-10 w-10" />
                 </div>
                 {isStaff && (
@@ -531,7 +548,7 @@ function AuthorizedFacilityManagementPage() {
               <div className="space-y-2">
                 <h3 className="text-3xl font-black uppercase tracking-tight group-hover:text-primary transition-colors leading-none text-foreground">{facility.name}</h3>
                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest leading-relaxed flex items-center gap-2">
-                  <Globe className="h-3 w-3" /> {facility.address || 'No address set'}
+                  <Globe className="h-3 w-3" /> {facility.address ? <FacilityMapLink address={facility.address} showAddress /> : 'No address set'}
                 </p>
               </div>
 
@@ -541,7 +558,7 @@ function AuthorizedFacilityManagementPage() {
                 <div className="bg-primary/5 p-4 rounded-2xl border-2 border-dashed border-primary/20">
                   <div className="flex items-center gap-2 mb-1">
                     <Info className="h-3 w-3 text-primary" />
-                    <span className="text-[8px] font-black uppercase tracking-[0.2em] text-primary">Logistics Memo</span>
+                    <span className="text-[8px] font-black uppercase tracking-[0.2em] text-primary">Event notes</span>
                   </div>
                   <p className="text-[10px] font-medium leading-relaxed italic text-muted-foreground">
                     {facility.notes || 'Professional athletic facility logged in organization reserves.'}

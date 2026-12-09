@@ -1,3 +1,4 @@
+import {currentSeasonWorkspace} from '@/lib/server-current-season';
 import { randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import * as admin from 'firebase-admin';
@@ -116,6 +117,7 @@ async function rollbackYouthInviteDelivery(
 }
 
 type AuthorizedMembershipBinding = {
+  seasonId?: string;
   teamId: string;
   memberId: string;
 };
@@ -127,35 +129,27 @@ function activeChildRosterBinding(
   data: Record<string, any>
 ): AuthorizedMembershipBinding | null {
   const segments = path.split('/');
-  if (
-    segments.length !== 4 ||
-    segments[0] !== 'teams' ||
-    segments[2] !== 'members' ||
-    data.parentId !== parentId ||
-    data.status === 'removed' ||
-    data.isDeleted === true ||
-    (data.playerId !== childId && segments[3] !== childId)
-  ) {
-    return null;
-  }
+  const original = segments.length === 4 && segments[0] === 'teams' && segments[2] === 'members';
+  const seasonal = segments.length === 6 && segments[0] === 'seasonWorkspaces' &&
+    segments[2] === 'seasons' && segments[4] === 'seasonMembers';
+  const memberId = cleanChildId(segments.at(-1));
   const teamId = cleanChildId(segments[1]);
-  const memberId = cleanChildId(segments[3]);
-  return teamId && memberId ? { teamId, memberId } : null;
+  if ((!original && !seasonal) || !memberId || !teamId || data.parentId !== parentId ||
+      data.status === 'removed' || data.isDeleted === true || (data.playerId !== childId && memberId !== childId)) return null;
+  return {teamId,memberId,...(seasonal ? {seasonId:segments[3]} : {})};
 }
 
 async function findAuthorizedMemberships(
   childId: string,
   parentId: string
 ): Promise<AuthorizedMembershipBinding[]> {
-  const candidates = await adminDb
-    .collectionGroup('members')
-    .where('parentId', '==', parentId)
-    .limit(200)
-    .get();
-  const bindings = candidates.docs
-    .map(snapshot => activeChildRosterBinding(childId, parentId, snapshot.ref.path, snapshot.data()))
-    .filter((binding): binding is AuthorizedMembershipBinding => binding !== null);
-  return [...new Map(bindings.map(binding => [`${binding.teamId}/${binding.memberId}`, binding])).values()];
+  const sources = [adminDb.collectionGroup('members'),adminDb.collectionGroup('seasonMembers')];
+  const candidates = await Promise.all(sources.map(source=>source.where('parentId','==',parentId).limit(200).get()));
+  const possible = candidates.flatMap(snapshot=>snapshot.docs).map(row=>activeChildRosterBinding(childId,parentId,row.ref.path,row.data()))
+    .filter((row):row is AuthorizedMembershipBinding=>row!==null);
+  const teams = [...new Set(possible.map(binding=>binding.teamId))];
+  const current = new Map(await Promise.all(teams.map(async teamId=>[teamId,(await currentSeasonWorkspace(teamId)).seasonId] as const)));
+  return possible.filter(binding=>(binding.seasonId || 'original') === current.get(binding.teamId));
 }
 
 function readAuthorizedMemberships(value: unknown): AuthorizedMembershipBinding[] | null {
@@ -169,7 +163,10 @@ function readAuthorizedMemberships(value: unknown): AuthorizedMembershipBinding[
     const teamId = cleanChildId((candidate as Record<string, unknown>).teamId);
     const memberId = cleanChildId((candidate as Record<string, unknown>).memberId);
     if (!teamId || !memberId) return null;
-    bindings.push({ teamId, memberId });
+    const storedSeason = (candidate as Record<string,unknown>).seasonId;
+    const seasonId = storedSeason === undefined ? undefined : cleanChildId(storedSeason);
+    if (storedSeason !== undefined && !seasonId) return null;
+    bindings.push({ teamId, memberId, ...(seasonId ? {seasonId} : {}) });
   }
   return [...new Map(bindings.map(binding => [`${binding.teamId}/${binding.memberId}`, binding])).values()];
 }
@@ -516,11 +513,11 @@ export async function PUT(req: NextRequest) {
       const retainedInviteSnapshot = retainedInviteRef ? await transaction.get(retainedInviteRef) : null;
 
       const boundMemberships = await Promise.all(authorizedMemberships.map(async binding => {
-        const memberRef = adminDb
-          .collection('teams')
-          .doc(binding.teamId)
-          .collection('members')
-          .doc(binding.memberId);
+        const season = await currentSeasonWorkspace(binding.teamId,transaction);
+        if ((binding.seasonId || 'original') !== season.seasonId) {
+          throw new RequestBodyError('The season changed after this invitation was created. Request a new invitation.',409);
+        }
+        const memberRef = season.collection('members').doc(binding.memberId);
         const teamRef = adminDb.collection('teams').doc(binding.teamId);
         const [memberSnapshot, teamSnapshot] = await Promise.all([
           transaction.get(memberRef),
@@ -542,7 +539,7 @@ export async function PUT(req: NextRequest) {
         ) {
           throw new RequestBodyError('The child roster membership changed after this invitation was created.', 409);
         }
-        return { binding, memberData, team: teamSnapshot.data() || {} };
+        return { binding, memberData, season, team: teamSnapshot.data() || {} };
       }));
 
       const userRef = adminDb.collection('users').doc(userRecord.uid);
@@ -558,7 +555,7 @@ export async function PUT(req: NextRequest) {
         parentId: freshInvite.parentId,
         createdAt: joinedAt,
         avatarUrl: `https://picsum.photos/seed/${userRecord.uid}/150/150`,
-        notificationsEnabled: true,
+        notificationInvitationPending: true, notificationsEnabled: true,
         upcomingEventNotificationsEnabled: true,
       });
       transaction.update(playerRef, {
@@ -570,8 +567,14 @@ export async function PUT(req: NextRequest) {
         inviteSentAt: admin.firestore.FieldValue.delete(),
         inviteExpiresAt: admin.firestore.FieldValue.delete(),
       });
-      for (const { binding, memberData, team } of boundMemberships) {
-        transaction.create(
+      // Legacy rosters may contain several active rows for one child in a squad.
+      // Every binding above is revalidated, but the new account gets one projection per squad.
+      const membershipsByTeam = new Map(boundMemberships.map(membership => [membership.binding.teamId, membership]));
+      for (const { binding, memberData, team, season } of membershipsByTeam.values()) {
+        if (!season.original) {
+          transaction.update(season.collection('members').doc(binding.memberId),{userId:userRecord.uid});
+          transaction.set(season.collection('access').doc(userRecord.uid),{memberId:binding.memberId});
+        } else transaction.create(
           adminDb.collection('teams').doc(binding.teamId).collection('members').doc(userRecord.uid),
           {
             id: userRecord.uid,

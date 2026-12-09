@@ -5,7 +5,8 @@ import ts from 'typescript';
 import { transform } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { format } from 'date-fns';
+import { format, startOfDay } from 'date-fns';
+import { formatActivityTime } from '../src/lib/format-activity-time.ts';
 import { calendarEventDate } from '../src/lib/calendar-event-date.ts';
 
 // Execute the real page calculations and JSX; only hook inputs are supplied by
@@ -20,12 +21,12 @@ function find(tree, predicate) {
   assert.ok(found, 'Production page expression must exist');
   return found;
 }
-const declarations = ['games', 'recordedEventIds', 'allScheduleItems', 'chartData'].map(name =>
+const declarations = ['games', 'recordedEventIds', 'today', 'allScheduleItems', 'chartData'].map(name =>
   find(tree, node => ts.isVariableDeclaration(node) && node.name.getText(tree) === name).parent.parent.getText(tree)).join('\n');
 const calculations = (await transform(`${declarations}\nreturn {games, allScheduleItems, chartData};`, {loader:'ts'})).code;
 function model(rawGames, activeTeamEvents = []) {
-  return new Function('rawGames', 'activeTeamEvents', 'activeTeam', 'useMemo', 'calendarEventDate', 'format', calculations)(
-    rawGames, activeTeamEvents, {id:'squad',name:'Squad'}, fn => fn(), calendarEventDate, format);
+  return new Function('rawGames', 'activeTeamEvents', 'activeTeam', 'useMemo', 'calendarEventDate', 'format', 'startOfDay', 'formatActivityTime', calculations)(
+    rawGames, activeTeamEvents, {id:'squad',name:'Squad'}, fn => fn(), calendarEventDate, format, startOfDay, formatActivityTime);
 }
 const tournament = ts.createSourceFile('tournament.tsx', await readFile(tournamentPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const timelineLabel = find(tournament, node => ts.isJsxText(node) && node.text.trim() === 'Timeline');
@@ -63,8 +64,8 @@ for (const zone of ['America/Edmonton', 'Pacific/Auckland']) {
     try {
       const result = model([{id:'recorded',date:'2026-10-01',myScore:3,opponentScore:1}],
         [{id:'scheduled',date:'2026-10-02',eventType:'game',title:'Squad vs Tigers'}]);
-      assert.equal(format(result.allScheduleItems[1].displayDate, 'yyyy-MM-dd'), '2026-10-01');
-      assert.equal(format(result.allScheduleItems[0].displayDate, 'yyyy-MM-dd'), '2026-10-02');
+      assert.equal(format(result.allScheduleItems.find(game => game.id === 'recorded').displayDate, 'yyyy-MM-dd'), '2026-10-01');
+      assert.equal(format(result.allScheduleItems.find(game => game.id === 'scheduled').displayDate, 'yyyy-MM-dd'), '2026-10-02');
       assert.equal(result.chartData[0].date, 'Oct 1');
       const markup = renderTimeline({date:'2026-10-01',endDate:'2026-10-02'});
       assert.match(markup, /Oct 1/);

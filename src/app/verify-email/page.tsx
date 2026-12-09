@@ -1,16 +1,21 @@
 "use client";
 
+import { analytics } from '@heycatch/sdk';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signOut } from 'firebase/auth';
 import { Loader2, MailCheck } from 'lucide-react';
+import Link from "next/link";
 import BrandLogo from '@/components/BrandLogo';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuth, useUser } from '@/firebase';
 import { toast } from '@/hooks/use-toast';
-import { clearBrowserSession, establishBrowserSession, sendBrandedVerificationEmail } from '@/lib/client-auth';
+import { clearBrowserSession, establishBrowserSession, sendBrandedVerificationEmail, verifiedInvitationReturn } from '@/lib/client-auth';
 import { completePendingSignupEnrollment } from '@/lib/pending-signup-enrollment';
+import { teamInvitationPath } from '@/lib/team-invitation-path';
+import { safeReturnPath } from '@/lib/app-distribution';
 
 const RESEND_COOLDOWN_MS = 60_000;
 
@@ -18,6 +23,10 @@ export default function VerifyEmailPage() {
   const auth = useAuth();
   const { user, isUserLoading } = useUser();
   const router = useRouter();
+  const [teamJoin, setTeamJoin] = useState(false);
+  useEffect(() => {
+    setTeamJoin(Boolean(teamInvitationPath(sessionStorage.getItem('squad_post_verify_path')) || teamInvitationPath(sessionStorage.getItem('squad_return_path'))));
+  }, []);
   const [checking, setChecking] = useState(false);
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const completingRef = useRef(false);
@@ -27,12 +36,20 @@ export default function VerifyEmailPage() {
     completingRef.current = true;
     try {
       await establishBrowserSession(verifiedUser);
-      const enrollment = await completePendingSignupEnrollment(verifiedUser);
+      const returnPath = sessionStorage.getItem('squad_post_verify_path') || sessionStorage.getItem('squad_return_path') || await verifiedInvitationReturn(verifiedUser);
+      const enrollment = returnPath && teamInvitationPath(returnPath)
+        ? { pendingEnrollment: false }
+        : await completePendingSignupEnrollment(verifiedUser);
       const next = enrollment.pendingEnrollment
         ? '/dashboard'
-        : sessionStorage.getItem('squad_post_verify_path') || '/dashboard';
+        : returnPath || '/dashboard';
+      if (sessionStorage.getItem('squad_post_verify_path')) {
+        analytics.setIdentity(verifiedUser.uid, { email: verifiedUser.email ?? undefined, name: verifiedUser.displayName ?? undefined }, { signup_date: verifiedUser.metadata.creationTime });
+        analytics.trackEvent('signup_completed');
+      }
       sessionStorage.removeItem('squad_post_verify_path');
-      window.location.replace(next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard');
+      sessionStorage.removeItem('squad_return_path');
+      window.location.replace(safeReturnPath(next));
     } catch (error) {
       completingRef.current = false;
       toast({
@@ -61,6 +78,8 @@ export default function VerifyEmailPage() {
         return;
       }
       await finishVerifiedSession(auth.currentUser);
+    } catch {
+      toast({ title: "Couldn’t check your email verification", description: "Check your connection and try again." });
     } finally {
       setChecking(false);
     }
@@ -86,9 +105,11 @@ export default function VerifyEmailPage() {
           <CardTitle className="text-3xl font-black uppercase tracking-tight">Verify Your Email</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 px-10 pb-10 text-center">
-          <p className="text-sm text-muted-foreground">
-            Account access stays locked until the address {user?.email ? `“${user.email}”` : ''} is verified.
-          </p>
+          <section aria-label="Verification required" className="rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-left text-amber-950">
+            <h2 className="text-lg font-bold">{teamJoin ? 'Verify your email to finish joining the team' : 'Check your inbox to finish signing in'}</h2>
+            <p className="mt-2 text-sm">Your account is saved. Open the verification email{user?.email ? <> sent to <strong className="break-all">{user.email}</strong></> : ''} and tap the verification link.</p>
+            <p className="mt-2 text-sm">{teamJoin ? 'Then return here to continue with your team invitation.' : 'Then return here to continue with your existing account.'} If the email is missing, check your spam folder or choose Resend Verification below.</p>
+          </section>
           <Button onClick={checkVerification} disabled={checking} className="w-full h-14 rounded-2xl font-black uppercase">
             {checking ? <Loader2 className="h-5 w-5 animate-spin" /> : "I've Verified My Email"}
           </Button>
@@ -106,6 +127,7 @@ export default function VerifyEmailPage() {
           >
             Use another account
           </button>
+          <Link className="block text-sm underline" href="/getting-started">Get help verifying your email or joining a team</Link>
         </CardContent>
       </Card>
     </div>

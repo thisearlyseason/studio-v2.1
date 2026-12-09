@@ -1,9 +1,14 @@
 "use client";
 
+import { SchoolToday } from '@/components/team-home/school-today';
+import dynamic from 'next/dynamic';
+import { useActionReady } from '@/hooks/use-action-ready';
+import { ClubCover } from './ClubCover';
+import OrganizerGuide from '@/components/guidance/OrganizerGuide';
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useTeam, Team, Member, TeamDocument, TeamIncident } from '@/components/providers/team-provider';
-import { HubStripeSettings } from '@/components/finance/HubStripeSettings';
+
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -73,17 +78,20 @@ import {
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { Progress } from '@/components/ui/progress';
-import { useFirestore, useCollection, useMemoFirebase, useAuth } from '@/firebase';
-import { collectionGroup, query, where, collection, getDocs, doc, getDoc, updateDoc } from 'firebase/firestore';
+import { useAuth } from '@/firebase';
+import { onSnapshot, query, where, collection, getDocs, doc, getDoc, updateDoc } from '@/firebase/season-firestore';
 import { authHeader, getAuthToken } from '@/lib/client-auth';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IncidentDetailDialog } from '@/app/(dashboard)/coaches-corner/incident-detail-dialog';
 import { format, parseISO } from 'date-fns';
+import { feedTimestampToDate } from '@/lib/feed-date';
 import { isBillableSquadSeat } from '@/lib/team-seat-policy';
+import { privateOrganizationSquads } from '@/lib/organization-private-scope';
+import { isEntitledSubscriptionStatus } from '@/lib/subscription-seat-policy';
 import {
   calculateGlobalWaiverCompletion,
   groupGlobalWaiverDeployments,
@@ -91,20 +99,38 @@ import {
   type GlobalWaiverDeployment,
 } from '@/lib/global-waiver-policy';
 
+import { hasStaffRole } from '@/lib/staff-position';
+import { isHubPlan, isHubTeamType, resolveBrandingHub, squadBelongsToHub, hubLabel } from '@/lib/hub-eligibility';
 import { AccessRestricted } from '@/components/layout/AccessRestricted';
 
-export default function ClubManagementPage() {
-  const { isPrimaryClubAuthority, isSchoolMode } = useTeam();
+const HubStripeSettings = dynamic(() => import('@/components/finance/HubStripeSettings').then(module => module.HubStripeSettings));
 
-  if (!isPrimaryClubAuthority) {
+function removalDateLabel(value: unknown): string {
+  const date = feedTimestampToDate(value);
+  return date ? format(date, 'MMM d, yyyy') : 'No Date';
+}
+
+export default function ClubManagementPage() {
+  const { isPrimaryClubAuthority, isSchoolMode, teams, user, activeTeam } = useTeam();
+
+  const ownsHub = teams.some(team => team.ownerUserId === user?.id &&
+    (isHubTeamType(team.type) ||
+      isHubPlan(user?.plan_type)));
+  if (!isPrimaryClubAuthority || !ownsHub) {
     return <AccessRestricted type="role" title={isSchoolMode ? "School Hub Locked" : "Club Hub Locked"} description={isSchoolMode ? "This command center is reserved for School Hub Administrators." : "This command center is reserved for Institutional Stakeholders and Club Hub Administrators."} />;
   }
 
-  return <AuthorizedClubManagementPage />;
+  return <React.Suspense fallback={null}><HubFromNavigation activeId={activeTeam?.id} uid={user?.id} /></React.Suspense>;
 }
 
-function AuthorizedClubManagementPage() {
-  const { teams, user, isPrimaryClubAuthority, createNewTeam, setActiveTeam, updateUser, deployClubProtocol, hasFeature, isSchoolMode, isSchoolAdmin, activeTeam, members, db, createChat, updateChat, reinstateMember, isEliteAccount, isSuperAdmin, proQuotaStatus } = useTeam();
+function HubFromNavigation({activeId, uid}: {activeId?: string; uid?: string}) {
+  const params = useSearchParams();
+  const sourceId = activeId || params?.get('from') || undefined;
+  return <AuthorizedClubManagementPage key={uid + ":" + sourceId} sourceId={sourceId} />;
+}
+
+function AuthorizedClubManagementPage({sourceId}: {sourceId?: string}) {
+  const { isTeamsLoading, isMembersLoading, teams, user, isPrimaryClubAuthority, createNewTeam, setActiveTeam, updateUser, deployClubProtocol, hasFeature, isSchoolMode: accountSchoolMode, isSchoolAdmin, activeTeam, members, db, createChat, reinstateMember, isEliteAccount, isSuperAdmin, proQuotaStatus } = useTeam();
   const [selectedCoach, setSelectedCoach] = useState<Member | null>(null);
 
   const router = useRouter();
@@ -118,7 +144,7 @@ function AuthorizedClubManagementPage() {
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [editingWaiverGuard, setEditingWaiverGuard] = useState<{ version: number; textHash: string } | null>(null);
   const [protocolRequestId, setProtocolRequestId] = useState(() => crypto.randomUUID());
-  const [clubForm, setClubForm] = useState({ name: user?.schoolName || user?.clubName || '', description: user?.clubDescription || '', schoolName: user?.schoolName || user?.clubName || '', institutionTitle: user?.institutionTitle || (isSchoolMode ? 'Athletic Director' : '') });
+
   const [protocolForm, setProtocolForm] = useState({ title: '', content: '', type: 'waiver' as any, waiverAudience: 'participant' as 'participant' | 'team' });
   const [newSquadForm, setNewSquadForm] = useState({ name: '', coachName: '', coachEmail: '' });
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
@@ -153,6 +179,18 @@ function AuthorizedClubManagementPage() {
   const [resolvedTeams, setResolvedTeams] = useState<Team[]>([]);
   const [organizationTeams, setOrganizationTeams] = useState<Team[]>([]);
   const [isHubDataLoading, setIsHubDataLoading] = useState(true);
+  useActionReady('hub', user?.role, sourceId || user?.id, !isTeamsLoading && !isMembersLoading && !isHubDataLoading && isPrimaryClubAuthority);
+
+  const brandingHub = resolveBrandingHub(resolvedTeams, sourceId, user?.id, accountSchoolMode);
+  const explicitHub = isHubTeamType(brandingHub?.type);
+  const isSchoolMode = explicitHub ? ['school', 'school_hub'].includes(brandingHub?.type || '') : accountSchoolMode;
+  const profileName = isSchoolMode ? user?.schoolName : user?.clubName;
+  const sameKindHubs = resolvedTeams.filter(team => team.ownerUserId === user?.id &&
+    (isSchoolMode ? ['school', 'school_hub'] : ['club', 'club_hub']).includes(team.type || ''));
+  const hubName = hubLabel(brandingHub, profileName, sameKindHubs.length, isSchoolMode ? 'School Hub' : 'Club Hub');
+  const formValues = {name: hubName, schoolName: hubName, description: user?.clubDescription || '',
+    institutionTitle: user?.institutionTitle || (isSchoolMode ? 'Athletic Director' : '')};
+  const [clubForm, setClubForm] = useState(formValues);
 
   useEffect(() => {
     let cancelled = false;
@@ -198,32 +236,11 @@ function AuthorizedClubManagementPage() {
     return [...merged.values()];
   }, [resolvedTeams, organizationTeams]);
 
-  const schoolHub = useMemo(() => {
-    const explicit = resolvedTeams.find(t => t.type === 'school' || t.type === 'school_hub');
-    if (explicit) return explicit;
-    
-    // If no explicit hub but user is on school plan, treat their primary owned team as the hub
-    if (isSchoolMode) {
-      return resolvedTeams.find(t => t.ownerUserId === user?.id && t.isPro) || resolvedTeams[0] || null;
-    }
-    // For elite multi-team organizers, treat their primary owned Pro team as the hub
-    if (isEliteAccount && isPrimaryClubAuthority) {
-      return resolvedTeams.find(t => t.ownerUserId === user?.id && t.isPro) || resolvedTeams[0] || null;
-    }
-    return null;
-  }, [resolvedTeams, isSchoolMode, isEliteAccount, isPrimaryClubAuthority, user?.id]);
-
-  const organizationOwnerId = schoolHub?.ownerUserId || user?.id;
-  const organizationSquadCandidates = useMemo(() => {
-    return Array.from(new Map(
-      resolvedOrganizationTeams
-        .filter(t =>
-          isBillableSquadSeat(t) &&
-          (!isSchoolMode || !schoolHub?.id || t.schoolId === schoolHub.id)
-        )
-        .map(t => [t.id, t])
-    ).values());
-  }, [resolvedOrganizationTeams, isSchoolMode, schoolHub?.id]);
+  const schoolHub = brandingHub;
+  const organizationOwnerId = schoolHub?.ownerUserId;
+  const organizationSquadCandidates = useMemo(() => resolvedOrganizationTeams.filter(team =>
+    isBillableSquadSeat(team) && squadBelongsToHub(team, schoolHub)
+  ), [resolvedOrganizationTeams, schoolHub]);
 
   // Use the organizer's membership projections for seat allocation so the Hub
   // agrees with the squad switcher. The resolved team documents still provide
@@ -233,30 +250,39 @@ function AuthorizedClubManagementPage() {
     for (const team of organizationTeams.filter(team => team.isPro === true)) allocated.add(team.id);
     return allocated;
   }, [teams, organizationTeams]);
-  const clubTeams = useMemo(() => organizationSquadCandidates.filter(team => {
+  const allocatedTeams = useMemo(() => organizationSquadCandidates.filter(team => {
     if (!allocatedMembershipIds.has(team.id)) return false;
-    if (isSchoolMode && schoolHub?.id) return team.schoolId === schoolHub.id;
+
     return true;
   }), [organizationSquadCandidates, allocatedMembershipIds, isSchoolMode, schoolHub?.id]);
+  const clubTeams = organizationSquadCandidates;
   const schoolSquads = clubTeams;
   const organizationTeamIds = useMemo(() => organizationSquadCandidates.map(t => t.id), [organizationSquadCandidates]);
+  const privateSquads = useMemo(() => privateOrganizationSquads(
+    organizationSquadCandidates, resolvedTeams, user?.id, isSuperAdmin
+  ), [organizationSquadCandidates, resolvedTeams, user?.id, isSuperAdmin]);
+  const privateSquadIds = useMemo(() => privateSquads.map(team => team.id), [privateSquads]);
   const availableStarterSquads = useMemo(
-    () => organizationSquadCandidates.filter(team => !clubTeams.some(active => active.id === team.id)),
-    [organizationSquadCandidates, clubTeams]
+    () => organizationSquadCandidates.filter(team => !allocatedTeams.some(active => active.id === team.id)),
+    [organizationSquadCandidates, allocatedTeams]
   );
   const clubTeamIds = useMemo(() => clubTeams.map(t => t.id), [clubTeams]);
+  const privateClubTeamIds = useMemo(() => clubTeamIds.filter(id => privateSquadIds.includes(id)), [clubTeamIds, privateSquadIds]);
   const organizationSeatLimit = organizationCapacity?.limit ?? proQuotaStatus.limit;
-  const allocatedSquadCount = clubTeams.length;
-  const remainingSquadSeats = Math.max(0, organizationSeatLimit - allocatedSquadCount);
+  const allocatedSquadCount = allocatedTeams.length;
+  const remainingSquadSeats = organizationCapacity?.remaining ?? Math.max(0, organizationSeatLimit - allocatedSquadCount);
 
   useEffect(() => {
     if (!firebaseAuth || !organizationOwnerId) return;
+    const hasSchoolHub = isHubTeamType(schoolHub?.type);
+    const ownsOrganizationPlan = isHubPlan(user?.plan_type) && isEntitledSubscriptionStatus(user?.subscription_status);
+    if (!hasSchoolHub && !ownsOrganizationPlan && !isSuperAdmin) return;
     let cancelled = false;
     const loadCapacity = async () => {
       try {
         const token = await getAuthToken(firebaseAuth);
         if (!token) return;
-        const hubParam = isSchoolMode && schoolHub?.type && ['school', 'school_hub'].includes(schoolHub.type)
+        const hubParam = hasSchoolHub && schoolHub
           ? `?hubTeamId=${encodeURIComponent(schoolHub.id)}`
           : '';
         const response = await fetch(`/api/organizations/squads${hubParam}`, {
@@ -280,28 +306,37 @@ function AuthorizedClubManagementPage() {
     };
     loadCapacity();
     return () => { cancelled = true; };
-  }, [firebaseAuth, organizationOwnerId, isSchoolMode, schoolHub?.id, schoolHub?.type, clubTeams.length]);
+  }, [firebaseAuth, organizationOwnerId, schoolHub, clubTeams.length, user?.plan_type, user?.subscription_status, isSuperAdmin]);
 
-  // Fetch members from ALL squad sub-collections independently so we don't
+  // Fetch members from authorized squad sub-collections independently so we don't
   // rely on a collectionGroup+in composite index (which causes partial results).
   const [allRawMembers, setAllRawMembers] = useState<Member[]>([]);
 
-  const fetchAllSquadMembers = useCallback(async () => {
-    if (!db || organizationSquadCandidates.length === 0) {
-      setAllRawMembers([]);
-      return;
-    }
-    try {
-      const results: Member[] = [];
-      for (const team of organizationSquadCandidates) {
-        const snap = await getDocs(collection(db, 'teams', team.id, 'members'));
-        snap.forEach(d => results.push({ id: d.id, ...d.data() } as Member));
+  const [loadedRoster, setLoadedRoster] = useState<Team[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    async function loadMembers() {
+      if (!db || privateSquads.length === 0) {
+        setAllRawMembers([]);
+        setLoadedRoster(db ? privateSquads : null);
+        return;
       }
-      setAllRawMembers(results);
-    } catch (e) {
-      console.warn('Failed to fetch squad members:', e);
+      try {
+        const results: Member[] = [];
+        for (const team of privateSquads) {
+          const snap = await getDocs(collection(db, 'teams', team.id, 'members'));
+          snap.forEach(d => results.push({ ...d.data(), id: d.id, teamId: team.id } as Member));
+        }
+        if (cancelled) return;
+        setAllRawMembers(results);
+        setLoadedRoster(privateSquads);
+      } catch (e) {
+        console.warn('Failed to fetch squad members:', e);
+      }
     }
-  }, [db, organizationSquadCandidates]);
+    void loadMembers();
+    return () => { cancelled = true; };
+  }, [db, privateSquads]);
 
   // Hub Broadcast Channel state
   const [hubChannel, setHubChannel] = useState<{ id: string; name: string; memberIds: string[] } | null>(null);
@@ -311,94 +346,76 @@ function AuthorizedClubManagementPage() {
   // Query for existing hub broadcast channel on mount (needs schoolHub to be resolved first)
   // For elite: the channel may be under any of the owned teams — search all of them.
   const [hubChannelTeamId, setHubChannelTeamId] = useState<string | null>(null);
+  const [hubLookupFailed, setHubLookupFailed] = useState(false);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   useEffect(() => {
-    if (!db) return;
-    // Determine candidate teams to search
-    const candidateTeamId = schoolHub?.id;
-    const candidateTeams = isEliteAccount
-      ? clubTeams.map(t => t.id)
-      : candidateTeamId ? [candidateTeamId] : [];
-    if (candidateTeams.length === 0) return;
-
-    const fetchHubChannel = async () => {
+    let cancelled = false;
+    setHubChannel(null);
+    setHubChannelTeamId(null);
+    setHubLookupFailed(false);
+    const viewer = firebaseAuth?.currentUser;
+    if (!schoolHub || !viewer || viewer.uid !== user?.id) {
+      setHubChannelLoading(false);
+      return;
+    }
+    const candidates = new Set([schoolHub.id, ...clubTeams.map(team => team.id)]);
+    const allowed = new Set([viewer.uid, ...(schoolHub.schoolAdminIds || []),
+      ...allRawMembers.filter(member => privateSquadIds.includes(member.teamId) &&
+        member.status !== 'removed' && !(member as any).isDeleted && hasStaffRole(member)).map(member => member.userId)]);
+    async function loadChannels() {
       setHubChannelLoading(true);
       try {
-        for (const tid of candidateTeams) {
-          const snap = await getDocs(query(collection(db, 'teams', tid, 'groupChats'), where('isHubChannel', '==', true)));
-          if (!snap.empty) {
-            const d = snap.docs[0];
-            setHubChannelTeamId(tid);
-            setHubChannel({ id: d.id, name: d.data().name || 'Hub Channel', memberIds: d.data().memberIds || [] });
+        const token = await viewer!.getIdToken();
+        for (const teamId of candidates) {
+          if (cancelled) return;
+          const response = await fetch('/api/teams/chat?scope=hub&teamId=' + encodeURIComponent(teamId), {
+            headers: { Authorization: 'Bearer ' + token },
+          });
+          if (!response.ok) throw new Error('Hub channel lookup failed (' + response.status + ')');
+          const { channels } = await response.json() as {
+            channels: { id: string; name: string; hubTeamId?: string; memberIds: string[] }[];
+          };
+          if (cancelled) return;
+          const channel = channels.find(chat => (!chat.hubTeamId || chat.hubTeamId === schoolHub?.id || chat.hubTeamId === teamId) &&
+            chat.memberIds.every(id => allowed.has(id)));
+          if (channel) {
+            setHubChannelTeamId(teamId);
+            setHubChannel(channel);
             return;
           }
         }
-        setHubChannelTeamId(null);
-        setHubChannel(null);
-      } catch (e) {
-        console.warn('Failed to fetch hub channel:', e);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('Failed to fetch hub channel:', error);
+          setHubLookupFailed(true);
+        }
       } finally {
-        setHubChannelLoading(false);
+        if (!cancelled) setHubChannelLoading(false);
       }
-    };
-    fetchHubChannel();
-  }, [db, schoolHub?.id, isEliteAccount, clubTeams]);
+    }
+    void loadChannels();
+    return () => { cancelled = true; };
+  }, [firebaseAuth, schoolHub, clubTeams, user?.id, lookupAttempt, allRawMembers, privateSquadIds]);
 
   // The team that actually holds the hub channel (may differ from schoolHub for elite)
   const hubTeam = useMemo(() => {
-    if (hubChannelTeamId) return resolvedTeams.find(t => t.id === hubChannelTeamId) || schoolHub;
+    if (hubChannelTeamId && hubChannelTeamId !== schoolHub?.id) return clubTeams.find(t => t.id === hubChannelTeamId);
     return schoolHub;
-  }, [hubChannelTeamId, resolvedTeams, schoolHub]);
+  }, [hubChannelTeamId, clubTeams, schoolHub]);
 
   const handleCreateHubChannel = async () => {
     // For elite, use the first owned Pro team as hub. For school, use the institution.
-    const targetHub = hubTeam || schoolHub;
-    if (!targetHub || !db || !user) return;
+    const targetHub = schoolHub;
+    if (!targetHub || !db || !user || loadedRoster !== privateSquads) return;
     setIsCreatingHubChannel(true);
     try {
-      const staffKeywords = ['coach', 'director', 'coordinator', 'staff', 'manager', 'trainer'];
-      const memberUserIds = new Set<string>();
-      const staffMetadata: Record<string, { name: string; position: string; avatar: string }> = {};
-
-      if (user.id) {
-        memberUserIds.add(user.id);
-        staffMetadata[user.id] = {
-          name: user.name || (isEliteAccount ? 'League Organizer' : 'Athletic Director'),
-          position: isEliteAccount ? 'League Organizer' : 'Athletic Director',
-          avatar: user.avatar || '',
-        };
-      }
-      (targetHub.schoolAdminIds || []).forEach((id: string) => memberUserIds.add(id));
-
-      for (const m of allRawMembers) {
-        if (m.status === 'removed' || !m.userId) continue;
-        const pos = (m.position || '').toLowerCase();
-        const role = (m.role || '').toLowerCase();
-        const isStaff = staffKeywords.some(kw => pos.includes(kw)) || role === 'admin';
-        if (isStaff) {
-          memberUserIds.add(m.userId);
-          if (!staffMetadata[m.userId]) {
-            const squadName = clubTeams.find(t => t.id === m.teamId)?.name || clubTeams.find(t => t.id === m.teamId)?.teamName || '';
-            staffMetadata[m.userId] = {
-              name: m.name || m.userId,
-              position: m.position || role,
-              avatar: m.avatar || '',
-              ...(squadName ? { squadName } : {}),
-            };
-          }
-        }
-      }
-
-      const memberIdsArray = Array.from(memberUserIds);
-      const channelName = `${user?.schoolName || user?.clubName || (isSchoolMode ? 'School Hub' : (isEliteAccount ? 'Apex Academy' : 'Club Hub'))} — Broadcast Channel`;
-      const chatId = await createChat(channelName, memberIdsArray, undefined, targetHub.id);
-      if (chatId) {
-        await updateChat(chatId, {
-          isHubChannel: true,
-          hubTeamId: targetHub.id,
-          staffMetadata,
-        }, targetHub.id);
-        setHubChannelTeamId(targetHub.id);
-      }
+      const staff = allRawMembers.filter(member => privateSquadIds.includes(member.teamId) &&
+        member.status !== 'removed' && !(member as any).isDeleted && member.userId && hasStaffRole(member));
+      const memberIdsArray = [...new Set([user.id, ...staff.map(member => member.userId!)])];
+      const channelName = hubName + ' — Broadcast Channel';
+      const chatId = await createChat(channelName, memberIdsArray, 'hub:' + targetHub.id, targetHub.id);
+      if (!chatId) throw new Error('The channel could not be created.');
+      setHubChannelTeamId(targetHub.id);
       setHubChannel({ id: chatId, name: channelName, memberIds: memberIdsArray });
       toast({ title: 'Hub Channel Created', description: `${memberIdsArray.length} staff members added to the broadcast channel.` });
     } catch (e: any) {
@@ -409,9 +426,7 @@ function AuthorizedClubManagementPage() {
     }
   };
 
-  useEffect(() => {
-    fetchAllSquadMembers();
-  }, [fetchAllSquadMembers]);
+
 
   // Aggregate all members from all school teams
   const clubMembers = useMemo(() => {
@@ -432,19 +447,29 @@ function AuthorizedClubManagementPage() {
 
 
 
-  const docsQuery = useMemoFirebase(() => (db && user?.id) ? query(collectionGroup(db, 'documents'), where('ownerUserId', '==', user.id)) : null, [db, user?.id]);
-  const { data: allDocsRaw } = useCollection<TeamDocument>(docsQuery);
-
-  // Also fetch from the global club-documents path (where deployClubProtocol always writes)
-  const globalDocsQuery = useMemoFirebase(() => (db && user?.id) ? collection(db, 'users', user.id, 'clubDocuments') : null, [db, user?.id]);
-  const { data: globalDocsRaw } = useCollection<TeamDocument>(globalDocsQuery as any);
-
-  const clubDocs = useMemo(() => {
-    const all = [...(allDocsRaw || []), ...(globalDocsRaw || [])];
-    // Deduplicate by id — global docs may overlap with team-level copies
-    const seen = new Set<string>();
-    return all.filter(d => { if (seen.has(d.id)) return false; seen.add(d.id); return true; });
-  }, [allDocsRaw, globalDocsRaw]);
+  const [waiverCopies, setWaiverCopies] = useState<{scope: string; docs: TeamDocument[]} | null>(null);
+  const waiverScope = JSON.stringify([...privateClubTeamIds].sort());
+  useEffect(() => {
+    if (!db) return;
+    const targets: string[] = JSON.parse(waiverScope);
+    const allowed = new Set(targets);
+    const copies = new Map<string, TeamDocument[]>();
+    let active = true;
+    const publish = () => {
+      if (active) setWaiverCopies({scope: waiverScope, docs: [...copies.values()].flat()});
+    };
+    const unsubscribes = targets.map(teamId => onSnapshot(query(collection(db, 'teams', teamId, 'documents'),
+      where('isClubMaster', '==', true)), snapshot => {
+      copies.set(teamId, snapshot.docs.flatMap(doc => {
+        const data = doc.data();
+        if (Array.isArray(data.targetTeamIds) && data.targetTeamIds.some(id => !allowed.has(id))) return [];
+        return [{...data, id: doc.id, teamId} as TeamDocument];
+      }));
+      publish();
+    }, () => { copies.delete(teamId); publish(); }));
+    return () => { active = false; unsubscribes.forEach(unsubscribe => unsubscribe()); };
+  }, [db, waiverScope]);
+  const clubDocs = useMemo(() => waiverCopies?.scope === waiverScope ? waiverCopies.docs : [], [waiverCopies, waiverScope]);
 
   const globalWaiverDeployments = useMemo(
     () => groupGlobalWaiverDeployments(clubDocs),
@@ -454,14 +479,14 @@ function AuthorizedClubManagementPage() {
   useEffect(() => {
     let cancelled = false;
     const loadWaiverSignatures = async () => {
-      if (!db || clubTeamIds.length === 0) {
+      if (!db || privateClubTeamIds.length === 0) {
         if (!cancelled) {
           setParticipantWaiverSignatures([]);
           setCoachWaiverSignatures([]);
         }
         return;
       }
-      const results = await Promise.all(clubTeamIds.map(async teamId => {
+      const results = await Promise.all(privateClubTeamIds.map(async teamId => {
         const [participantSnapshot, coachSnapshot] = await Promise.all([
           getDocs(collection(db, 'teams', teamId, 'protocol_signatures')),
           getDocs(collection(db, 'teams', teamId, 'coachWaiverSignatures')),
@@ -478,21 +503,21 @@ function AuthorizedClubManagementPage() {
     };
     void loadWaiverSignatures();
     return () => { cancelled = true; };
-  }, [db, clubTeamIds]);
+  }, [db, privateClubTeamIds]);
 
   const globalWaiverCompletion = useMemo(() => {
     const completion = new Map<string, GlobalWaiverCompletion>();
     globalWaiverDeployments.forEach(deployment => {
       completion.set(deployment.deploymentId, calculateGlobalWaiverCompletion({
         deployment,
-        teamIds: clubTeamIds,
+        teamIds: privateClubTeamIds,
         members: allRawMembers,
         participantSignatures: participantWaiverSignatures,
         coachSignatures: coachWaiverSignatures,
       }));
     });
     return completion;
-  }, [globalWaiverDeployments, clubTeamIds, allRawMembers, participantWaiverSignatures, coachWaiverSignatures]);
+  }, [globalWaiverDeployments, privateClubTeamIds, allRawMembers, participantWaiverSignatures, coachWaiverSignatures]);
 
   // School Logic: Universal Coach & Staff Roster
   const allCoaches = useMemo(() => {
@@ -523,14 +548,14 @@ function AuthorizedClubManagementPage() {
   useEffect(() => {
     let cancelled = false;
     const fetchClubIncidents = async () => {
-      if (!firebaseAuth?.currentUser || organizationTeamIds.length === 0) {
+      if (!firebaseAuth?.currentUser || privateSquadIds.length === 0) {
         if (!cancelled) setClubIncidents([]);
         return;
       }
       try {
         const token = await getAuthToken(firebaseAuth);
         const snapshots = await Promise.allSettled(
-          organizationTeamIds.map(async teamId => {
+          privateSquadIds.map(async teamId => {
             const response = await fetch('/api/teams/incidents?teamId='+encodeURIComponent(teamId),{headers:authHeader(token),signal:AbortSignal.timeout(20000)});
             if (!response.ok) throw new Error('Incident ledger unavailable.');
             return (await response.json()).incidents as TeamIncident[];
@@ -538,11 +563,11 @@ function AuthorizedClubManagementPage() {
         );
         const incidents = snapshots.flatMap((result, index) => {
           if (result.status !== 'fulfilled') {
-            console.warn(`Failed to load incidents for squad ${organizationTeamIds[index]}:`, result.reason);
+            console.warn(`Failed to load incidents for squad ${privateSquadIds[index]}:`, result.reason);
             return [];
           }
           const snapshot = result.value;
-          const teamId = organizationTeamIds[index];
+          const teamId = privateSquadIds[index];
           const teamName = organizationSquadCandidates.find(team => team.id === teamId)?.name || 'Unknown Squad';
 
           return snapshot.filter(incident => incident.teamId === teamId).map(incident => {
@@ -564,7 +589,7 @@ function AuthorizedClubManagementPage() {
     };
     fetchClubIncidents();
     return () => { cancelled = true; };
-  }, [firebaseAuth, firebaseAuth?.currentUser?.uid, organizationTeamIds, organizationSquadCandidates]);
+  }, [firebaseAuth, firebaseAuth?.currentUser?.uid, privateSquadIds, organizationSquadCandidates]);
 
   const stats = useMemo(() => {
     let owed = 0, total = 0, cleared = 0;
@@ -579,73 +604,49 @@ function AuthorizedClubManagementPage() {
   // ─── FISCAL PULSE: Real enrollment fee + fundraiser data ────────────────────
   const [enrollmentEntries, setEnrollmentEntries] = useState<any[]>([]);
   const [fundraiserData, setFundraiserData] = useState<any[]>([]);
+  const [financeRequested, setFinanceRequested] = useState(false);
   const [isFiscalLoading, setIsFiscalLoading] = useState(false);
 
   const fetchFiscalData = useCallback(async () => {
-    if (!db || clubTeamIds.length === 0) return;
+    if (!db || privateClubTeamIds.length === 0) {
+      setEnrollmentEntries([]);
+      setFundraiserData([]);
+      return;
+    }
     setIsFiscalLoading(true);
     try {
       const entries: any[] = [];
-      const seenLeagueIds = new Set<string>();
-
-      const creatorSnap = await getDocs(query(collection(db, 'leagues'), where('creatorId', '==', user?.id)));
-      creatorSnap.docs.forEach(d => seenLeagueIds.add(d.id));
-
-      try {
-        const ownerSnap = await getDocs(query(collection(db, 'leagues'), where('ownerUserId', '==', user?.id)));
-        ownerSnap.docs.forEach(d => seenLeagueIds.add(d.id));
-      } catch { /* field may not exist on older documents */ }
-
-      const chunkSize = 10;
-      for (let i = 0; i < clubTeamIds.length; i += chunkSize) {
-        const chunk = clubTeamIds.slice(i, i + chunkSize);
-        try {
-          const memberSnap = await getDocs(query(collection(db, 'leagues'), where('memberTeamIds', 'array-contains-any', chunk)));
-          memberSnap.docs.forEach(d => seenLeagueIds.add(d.id));
-        } catch { /* ignore */ }
-      }
-
-      for (const leagueId of seenLeagueIds) {
-        const leagueDoc = creatorSnap.docs.find(d => d.id === leagueId);
-        let leagueName = leagueDoc?.data()?.name || 'League';
-        let leagueFee = 0;
-        if (!leagueDoc) {
-          try {
-            const ld = await getDoc(doc(db, 'leagues', leagueId));
-            if (ld.exists()) {
-              leagueName = ld.data()?.name || 'League';
-              leagueFee = parseFloat(ld.data()?.registrationCost || ld.data()?.registration_cost || '0') || 0;
-            }
-          } catch { /* skip */ }
-        } else {
-          leagueFee = parseFloat(leagueDoc.data()?.registrationCost || leagueDoc.data()?.registration_cost || '0') || 0;
+      for (const hostId of privateClubTeamIds) {
+        const hosted = await getDocs(query(collection(db, 'leagues'), where('tenantId', '==', hostId)));
+        for (const league of hosted.docs) {
+          const leagueId = league.id;
+          const leagueName = league.data().name || 'League';
+          const leagueFee = parseFloat(league.data().registrationCost || '0') || 0;
+          const entriesSnap = await getDocs(collection(db, 'leagues', leagueId, 'registrationEntries'));
+          entriesSnap.forEach(e => {
+            const data = e.data();
+            const entryFee = parseFloat(data?.registrationCost ?? data?.registration_cost ?? leagueFee) || leagueFee;
+            entries.push({ ...data, id: e.id, leagueId, leagueName, registrationCost: entryFee });
+          });
         }
-
-        const entriesSnap = await getDocs(collection(db, 'leagues', leagueId, 'registrationEntries'));
-        entriesSnap.forEach(e => {
-          const data = e.data();
-          const entryFee = parseFloat(data?.registrationCost ?? data?.registration_cost ?? leagueFee) || leagueFee;
-          entries.push({ id: e.id, leagueId, leagueName, registrationCost: entryFee, ...data });
-        });
       }
-
       setEnrollmentEntries(entries);
 
       const campaigns: any[] = [];
-      for (const tid of clubTeamIds) {
+      for (const tid of privateClubTeamIds) {
         const teamSnap = clubTeams.find(t => t.id === tid);
         const fundSnap = await getDocs(collection(db, 'teams', tid, 'fundraising'));
         for (const fundDoc of fundSnap.docs) {
           const fundData = fundDoc.data();
           const donationSnap = await getDocs(collection(db, 'teams', tid, 'fundraising', fundDoc.id, 'donations'));
           const donations: any[] = [];
-          donationSnap.forEach(d => donations.push({ id: d.id, ...d.data() }));
+          donationSnap.forEach(d => donations.push({ ...d.data(), id: d.id }));
 
           if (donations.length === 0 && (fundData.raisedAmount || 0) > 0) {
             donations.push({ id: '_inline', amount: fundData.raisedAmount, status: 'verified', donorName: 'Campaign Total', note: 'Inline fundraiser total' });
           }
 
-          campaigns.push({ id: fundDoc.id, teamId: tid, teamName: teamSnap?.name || 'Unknown Squad', donations, ...fundData });
+          campaigns.push({ ...fundData, id: fundDoc.id, teamId: tid, teamName: teamSnap?.name || 'Unknown Squad', donations });
         }
       }
       setFundraiserData(campaigns);
@@ -654,9 +655,9 @@ function AuthorizedClubManagementPage() {
     } finally {
       setIsFiscalLoading(false);
     }
-  }, [db, clubTeamIds, user?.id, clubTeams]);
+  }, [db, privateClubTeamIds, user?.id, clubTeams]);
 
-  useEffect(() => { fetchFiscalData(); }, [fetchFiscalData]);
+  useEffect(() => { if (financeRequested) void fetchFiscalData(); }, [financeRequested, fetchFiscalData]);
 
   const fiscalSummary = useMemo(() => {
     const enrolled = enrollmentEntries.length;
@@ -675,7 +676,7 @@ function AuthorizedClubManagementPage() {
   const handleTogglePayment = async (leagueId: string, entryId: string, paid: boolean) => {
     if (!db) return;
     await updateDoc(doc(db, 'leagues', leagueId, 'registrationEntries', entryId), { payment_received: !paid });
-    setEnrollmentEntries(prev => prev.map(e => e.id === entryId ? { ...e, payment_received: !paid } : e));
+    setEnrollmentEntries(prev => prev.map(e => e.leagueId === leagueId && e.id === entryId ? { ...e, payment_received: !paid } : e));
     toast({ title: paid ? 'Marked as Unpaid' : 'Marked as Paid' });
   };
 
@@ -719,14 +720,22 @@ function AuthorizedClubManagementPage() {
   if (!hasSchoolHubAccess) return <AccessRestricted type="role" title="Institutional Hub Locked" description="Reserved for institutional staff and account owners." />;
 
   const handleUpdateClub = async () => {
-    const updates: any = { clubName: clubForm.name, clubDescription: clubForm.description };
-    if (isSchoolMode && isPrimaryClubAuthority) {
-      if (clubForm.schoolName) updates.schoolName = clubForm.schoolName;
-      if (clubForm.institutionTitle) updates.institutionTitle = clubForm.institutionTitle;
+    if (!brandingHub || !db) return;
+    const name = (isSchoolMode ? clubForm.schoolName : clubForm.name).trim();
+    if (!name) return;
+    try {
+      if (explicitHub) {
+        await updateDoc(doc(db, 'teams', brandingHub.id), { hubDisplayName: name });
+        setResolvedTeams(previous => previous.map(team => team.id === brandingHub.id ? {...team, hubDisplayName: name} : team));
+      }
+      await updateUser({ clubDescription: clubForm.description,
+        ...(!explicitHub || sameKindHubs.length === 1 ? (isSchoolMode ? {schoolName: name} : {clubName: name}) : {}),
+        ...(isSchoolMode ? {institutionTitle: clubForm.institutionTitle} : {}) });
+      setIsEditOpen(false);
+      toast({ title: isSchoolMode ? "School Identity Updated" : "Club Synchronized" });
+    } catch {
+      toast({title: 'Could not save all hub details. Please try again.', variant: 'destructive'});
     }
-    await updateUser(updates);
-    setIsEditOpen(false);
-    toast({ title: isSchoolMode ? "School Identity Updated" : "Club Synchronized" });
   };
 
   const handleDeployProtocol = async () => {
@@ -742,7 +751,7 @@ function AuthorizedClubManagementPage() {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json', ...authHeader(token) },
           body: JSON.stringify({
-            documentId: editingDocId,
+            documentId: editingDocId, hubTeamId: schoolHub?.id,
             expectedVersion: editingWaiverGuard.version,
             expectedTextHash: editingWaiverGuard.textHash,
             title: protocolForm.title,
@@ -753,7 +762,7 @@ function AuthorizedClubManagementPage() {
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.error || 'Unable to update this waiver.');
       } else {
-        await deployClubProtocol({ ...protocolForm, requestId: protocolRequestId, assignedTo: ['all'], isActive: true }, clubTeamIds);
+        await deployClubProtocol({ ...protocolForm, hubTeamId: schoolHub?.id, requestId: protocolRequestId, assignedTo: ['all'], isActive: true }, clubTeamIds);
       }
       setIsDeployProtocolOpen(false); setEditingDocId(null); setEditingWaiverGuard(null); setProtocolRequestId(crypto.randomUUID()); setProtocolForm({ title: '', content: '', type: 'waiver', waiverAudience: 'participant' });
       toast({ title: editingDocId ? "Protocol Updated" : "Mandate Deployed", description: `Protocol synchronized across ${clubTeamIds.length} squads.` });
@@ -773,7 +782,7 @@ function AuthorizedClubManagementPage() {
       const response = await fetch('/api/organizations/waivers', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-        body: JSON.stringify({ documentId: waiverDoc.id, isActive: waiverDoc.isActive === false, expectedVersion: waiverDoc.version, expectedTextHash: waiverDoc.textHash }),
+        body: JSON.stringify({ documentId: waiverDoc.sourceGlobalDocumentId || waiverDoc.id, hubTeamId: schoolHub?.id, isActive: waiverDoc.isActive === false, expectedVersion: waiverDoc.version, expectedTextHash: waiverDoc.textHash }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || 'Unable to update this waiver.');
@@ -791,7 +800,7 @@ function AuthorizedClubManagementPage() {
       const response = await fetch('/api/organizations/waivers', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json', ...authHeader(token) },
-        body: JSON.stringify({ documentId: waiverDoc.id, expectedVersion: waiverDoc.version, expectedTextHash: waiverDoc.textHash }),
+        body: JSON.stringify({ documentId: waiverDoc.sourceGlobalDocumentId || waiverDoc.id, hubTeamId: schoolHub?.id, expectedVersion: waiverDoc.version, expectedTextHash: waiverDoc.textHash }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || 'Unable to delete this waiver.');
@@ -858,7 +867,7 @@ function AuthorizedClubManagementPage() {
         headers: { 'Content-Type': 'application/json', ...authHeader(token) },
         body: JSON.stringify({
           teamId: team.id,
-          ...(isSchoolMode && schoolHub?.type && ['school', 'school_hub'].includes(schoolHub.type)
+          ...(schoolHub && isHubTeamType(schoolHub.type)
             ? { hubTeamId: schoolHub.id }
             : {}),
         }),
@@ -889,26 +898,29 @@ function AuthorizedClubManagementPage() {
     }
   };
 
+  const coverTeamId = brandingHub?.id;
+
   return (
     <div className="space-y-5 md:space-y-8 pb-24 animate-in fade-in duration-700 w-full" style={{maxWidth:'100%', overflowX:'hidden'}}>
 
       {/* ── HERO CARD ── */}
-      <Card className="bg-black text-white p-5 md:p-10 lg:p-14 rounded-[2rem] md:rounded-[3rem] shadow-2xl relative overflow-hidden group border-none hero-gradient">
+      <OrganizerGuide kind="organization" dismissalKey={user?.id && `organization-guide:${user.id}:${organizationOwnerId || user.id}`} />
+      <ClubCover key={user?.id + ":" + coverTeamId} teamId={coverTeamId} school={isSchoolMode} className="bg-black text-white p-5 md:p-10 lg:p-14 rounded-4xl md:rounded-[3rem] shadow-2xl relative overflow-hidden group border-none hero-gradient">
         <div className="absolute top-0 right-0 p-4 md:p-10 opacity-10 -rotate-12 pointer-events-none group-hover:scale-110 transition-transform duration-1000">
           <Building className="h-28 w-28 md:h-56 md:w-56" />
         </div>
         <div className="relative z-10 flex flex-col gap-4 md:gap-6">
           <div className="space-y-2">
             <Badge className="bg-primary text-white border-none font-black uppercase tracking-[0.2em] text-[9px] md:text-[10px] h-6 md:h-7 px-3 md:px-4 shadow-lg">Organization Overview</Badge>
-            <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-6xl font-black tracking-tighter uppercase leading-[0.9] text-white break-words">
-              {user?.schoolName || user?.clubName || (isSchoolMode ? 'School Hub' : 'Club Hub')}
+            <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-6xl font-black tracking-tighter uppercase leading-[0.9] text-white wrap-break-word">
+              {hubName}
             </h1>
             <p className="text-white/60 font-bold uppercase tracking-[0.15em] text-[9px] md:text-[10px]">
               {user?.institutionTitle || (isSchoolMode ? 'Athletic Director' : 'Club Authority')} &bull; {user?.name}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" className="h-10 md:h-12 px-4 md:px-6 rounded-2xl border-white/20 bg-white/10 text-white hover:bg-white hover:text-black transition-all font-black uppercase text-[10px] md:text-xs" onClick={() => setIsEditOpen(true)}>
+            <Button variant="outline" className="h-10 md:h-12 px-4 md:px-6 rounded-2xl border-white/20 bg-white/10 text-white hover:bg-white hover:text-black transition-all font-black uppercase text-[10px] md:text-xs" disabled={!brandingHub} onClick={() => { setClubForm(formValues); setIsEditOpen(true); }}>
               <Edit3 className="h-3.5 w-3.5 md:h-4 md:w-4 mr-1.5" /> {isSchoolMode ? 'Edit School' : 'Edit Club'}
             </Button>
             <Button className="h-10 md:h-12 px-4 md:px-6 rounded-2xl font-black uppercase text-[10px] md:text-sm shadow-xl shadow-primary/40 bg-white text-black hover:bg-primary hover:text-white transition-all border-none" onClick={() => setIsSubSquadModalOpen(true)}>
@@ -916,12 +928,31 @@ function AuthorizedClubManagementPage() {
             </Button>
           </div>
         </div>
-      </Card>
+      </ClubCover>
+
+      {!isHubDataLoading && !brandingHub && <label className="grid gap-2 text-sm font-semibold">
+        Choose a hub to edit its name or cover photo
+        <select className="rounded-xl border bg-background p-3" value="" onChange={event => {
+          const chosen = resolvedTeams.find(team => team.id === event.target.value && team.ownerUserId === user?.id);
+          if (chosen) { setActiveTeam(chosen); router.replace('/club?from=' + encodeURIComponent(chosen.id)); }
+        }}>
+          <option value="">Select your club or school</option>
+          {resolvedTeams.filter(team => team.ownerUserId === user?.id && isHubTeamType(team.type)).map(team =>
+            <option key={team.id} value={team.id}>{team.hubDisplayName || team.name}</option>)}
+        </select>
+      </label>}
+      {isSchoolMode && (isSchoolAdmin || isPrimaryClubAuthority) && <SchoolToday key={privateSquadIds.join('|')} teams={privateSquads}/>}
+      {privateSquads.length < organizationSquadCandidates.length && (
+        <p className="rounded-xl border p-3 text-sm text-muted-foreground">
+          Private roster, safety, waiver and finance records below cover only squads where you have staff access.
+          Organization squad and seat totals still include every squad.
+        </p>
+      )}
 
       {/* ── School Hub Onboarding Note ── */}
       {isSchoolMode && !hubNoteDismissed && (
-        <div className="relative rounded-[1.5rem] border-2 border-primary/20 bg-primary/5 p-4 md:p-6 flex gap-3 md:gap-5 items-start overflow-hidden group animate-in slide-in-from-top-4 duration-500">
-          <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-transparent pointer-events-none rounded-[1.5rem]" />
+        <div className="relative rounded-3xl border-2 border-primary/20 bg-primary/5 p-4 md:p-6 flex gap-3 md:gap-5 items-start overflow-hidden group animate-in slide-in-from-top-4 duration-500">
+          <div className="absolute inset-0 bg-linear-to-br from-primary/5 via-transparent to-transparent pointer-events-none rounded-3xl" />
           <div className="shrink-0 mt-0.5 w-9 h-9 md:w-11 md:h-11 rounded-2xl bg-primary/10 flex items-center justify-center border border-primary/20">
             <Info className="h-4 w-4 md:h-5 md:w-5 text-primary" />
           </div>
@@ -949,7 +980,7 @@ function AuthorizedClubManagementPage() {
       {/* ── Provision Sub-Squad Dialog ── */}
       <Dialog open={isSubSquadModalOpen} onOpenChange={setIsSubSquadModalOpen}>
         <DialogContent className="rounded-[2.5rem] p-0 border-none shadow-2xl overflow-hidden w-[calc(100vw-2rem)] sm:max-w-md bg-white">
-          <div className="h-2 bg-gradient-to-r from-primary via-black to-primary w-full" />
+
           <div className="p-5 sm:p-8 space-y-6 w-full">
             <DialogHeader>
               <div className="bg-primary/10 w-14 h-14 rounded-2xl flex items-center justify-center mb-3">
@@ -965,7 +996,7 @@ function AuthorizedClubManagementPage() {
             
             <div className="space-y-4">
               <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest text-black/40 ml-1">Tactical Unit Name</Label>
+                <Label className="text-[10px] font-black uppercase tracking-widest text-black/40 ml-1">Team name</Label>
                 <Input 
                   className="h-14 rounded-2xl border-2 border-muted bg-muted/20 font-black text-base focus:border-primary/50 focus:bg-white transition-all px-4" 
                   placeholder="e.g. Varsity Basketball" 
@@ -1018,7 +1049,7 @@ function AuthorizedClubManagementPage() {
                    setIsCreating(true);
                    try {
                      const targetSchoolId = schoolHub?.id;
-                     const teamId = await createNewTeam(
+                     const { teamId } = await createNewTeam(
                        newSquadForm.name, 
                        'school_squad', 
                        'Coach', 
@@ -1077,7 +1108,7 @@ function AuthorizedClubManagementPage() {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-black uppercase tracking-tight leading-tight">Hub Broadcast Channel</p>
-              <p className="text-[9px] md:text-[10px] font-bold text-muted-foreground">Open tactical chat · All coaches & admins</p>
+              <p className="text-[9px] md:text-[10px] font-bold text-muted-foreground">Open staff chat</p>
             </div>
             {hubChannel && (
               <Badge className="bg-primary/10 text-primary font-black uppercase text-[8px] tracking-widest border-none shrink-0">
@@ -1086,6 +1117,8 @@ function AuthorizedClubManagementPage() {
             )}
             {hubChannelLoading ? (
               <Loader2 className="h-4 w-4 animate-spin text-muted-foreground shrink-0" />
+            ) : hubLookupFailed ? (
+              <Button size="sm" variant="outline" onClick={() => setLookupAttempt(value => value + 1)}>Retry channel lookup</Button>
             ) : hubChannel ? (
               <Button
                 size="sm"
@@ -1102,7 +1135,7 @@ function AuthorizedClubManagementPage() {
               <Button
                 size="sm"
                 onClick={handleCreateHubChannel}
-                disabled={isCreatingHubChannel}
+                disabled={isCreatingHubChannel || loadedRoster !== privateSquads}
                 className="rounded-xl font-black uppercase text-[9px] md:text-[10px] h-8 md:h-9 px-3 md:px-4 shadow-md shadow-primary/20 shrink-0"
               >
                 {isCreatingHubChannel ? (
@@ -1118,37 +1151,39 @@ function AuthorizedClubManagementPage() {
 
       {/* ── Stats Grid ── */}
       <div className="grid grid-cols-2 gap-3 md:gap-5">
-        <Card className="rounded-[1.5rem] md:rounded-[2rem] border-none shadow-md bg-primary text-white p-4 md:p-6 space-y-1">
-          <p className="text-[9px] font-black uppercase opacity-60 tracking-widest">Pro Squads</p>
+        <Card className="rounded-3xl md:rounded-4xl border-none shadow-md bg-primary text-white p-4 md:p-6 space-y-1">
+          <p className="text-[9px] font-black uppercase tracking-widest">Pro Squads</p>
           <p className="text-3xl md:text-4xl font-black" aria-live="polite">
             {isHubDataLoading ? <Loader2 className="h-7 w-7 animate-spin" aria-label="Loading squad total" /> : allocatedSquadCount}
           </p>
-          <p className="text-[8px] font-bold uppercase opacity-60">
+          <p className="text-[8px] font-bold uppercase">
             {remainingSquadSeats} of {organizationSeatLimit} seats available
           </p>
         </Card>
-        <Card className="rounded-[1.5rem] md:rounded-[2rem] border-none shadow-md bg-black text-white p-4 md:p-6 space-y-2">
+        <Card className="rounded-3xl md:rounded-4xl border-none shadow-md bg-black text-white p-4 md:p-6 space-y-2">
           <p className="text-[9px] font-black uppercase opacity-60 tracking-widest">Fiscal Pulse</p>
+          {financeRequested ? (isFiscalLoading ? <p role="status">Loading financial summary…</p> : <>
           <p className="text-xl md:text-2xl font-black">${fiscalSummary.fiscalPulseTotal.toLocaleString()}</p>
           <Progress value={fiscalSummary.fiscalPulseRate} className="h-1 bg-white/10" />
-          <p className="text-[7px] font-bold opacity-40 uppercase tracking-widest">
+          <p className="text-[7px] font-bold text-white uppercase tracking-widest">
             Fees <span className="text-white/70">${fiscalSummary.totalEnrollmentRevenue.toLocaleString()}</span>
             {' · '}
             Donations <span className="text-white/70">${fiscalSummary.totalDonationsConfirmed.toLocaleString()}</span>
           </p>
+          </>) : <Button variant="secondary" onClick={() => setFinanceRequested(true)}>Load financial summary</Button>}
         </Card>
-        <Card className="rounded-[1.5rem] md:rounded-[2rem] border-none shadow-md bg-white p-4 md:p-6 space-y-1 ring-1 ring-black/5">
+        <Card className="rounded-3xl md:rounded-4xl border-none shadow-md bg-white p-4 md:p-6 space-y-1 ring-1 ring-black/5">
           <p className="text-[9px] font-black uppercase text-muted-foreground tracking-widest">Compliance Rating</p>
           <p className="text-3xl md:text-4xl font-black text-primary">{stats.compliance}%</p>
         </Card>
-        <Card className="rounded-[1.5rem] md:rounded-[2rem] border-none shadow-md bg-muted/20 p-4 md:p-6 space-y-2">
+        <Card className="rounded-3xl md:rounded-4xl border-none shadow-md bg-muted/20 p-4 md:p-6 space-y-2">
           <div className="flex items-center gap-2"><ShieldAlert className="h-4 w-4 text-primary" /><p className="text-[9px] font-black uppercase text-foreground">Safety Oversights</p></div>
           <p className="text-3xl font-black text-foreground">{clubIncidents.length}</p>
         </Card>
       </div>
 
       {/* ── TABS ── */}
-      <Tabs defaultValue="squads" className="space-y-5">
+      <Tabs defaultValue="squads" onValueChange={value => { if (value === "finance") setFinanceRequested(true); }} className="space-y-5">
         {/*
           Mobile: CSS grid — tabs wrap naturally into rows, all visible, no scroll.
             • School hub (6 tabs) → 3-col grid = 2 rows of 3
@@ -1221,7 +1256,7 @@ function AuthorizedClubManagementPage() {
             </div>
             <div className="grid grid-cols-1 gap-3">
               {filteredTeams.map(team => (
-                <Card key={team.id} className="rounded-[1.5rem] border-none shadow-sm ring-1 ring-black/5 p-4 md:p-5 hover:shadow-xl transition-all group bg-white">
+                <Card key={team.id} className="rounded-3xl border-none shadow-sm ring-1 ring-black/5 p-4 md:p-5 hover:shadow-xl transition-all group bg-white">
                   <div className="flex items-center gap-3 md:gap-5">
                     <Avatar className="h-12 w-12 md:h-14 md:w-14 rounded-2xl shadow-md border-2 border-background shrink-0">
                       <AvatarImage src={team.teamLogoUrl} className="object-cover" />
@@ -1242,7 +1277,7 @@ function AuthorizedClubManagementPage() {
                         </TooltipTrigger>
                         <TooltipContent className="bg-destructive">Remove from organization</TooltipContent>
                       </Tooltip>
-                      <Button variant="outline" className="rounded-xl h-9 px-3 md:px-5 font-black uppercase text-[9px] text-foreground border-2 hover:bg-black hover:text-white transition-all whitespace-nowrap" onClick={() => { setActiveTeam(team); router.push('/team'); }}>
+                      <Button variant="outline" className="rounded-xl h-9 px-3 md:px-5 font-black uppercase text-[9px] text-foreground border-2 hover:bg-black hover:text-white transition-all whitespace-nowrap" onClick={() => { setActiveTeam(team); router.push('/dashboard'); }}>
                         Access <ArrowUpRight className="ml-1 h-3.5 w-3.5" />
                       </Button>
                     </div>
@@ -1296,7 +1331,7 @@ function AuthorizedClubManagementPage() {
               </div>
               <div className="grid grid-cols-1 gap-3 opacity-75">
                 {clubMembers.filter(m => m.status === 'removed').map(member => (
-                  <Card key={member.id} className="rounded-[1.5rem] border-none shadow-sm ring-1 ring-black/5 p-4 bg-white/50 border-2 border-dashed border-red-100">
+                  <Card key={member.id} className="rounded-3xl border-none shadow-sm ring-1 ring-black/5 p-4 bg-white/50 border-2 border-dashed border-red-100">
                     <div className="flex items-center gap-3">
                       <Avatar className="h-11 w-11 rounded-2xl grayscale shrink-0 opacity-40">
                         <AvatarImage src={member.avatar} className="object-cover" />
@@ -1305,13 +1340,13 @@ function AuthorizedClubManagementPage() {
                       <div className="flex-1 min-w-0">
                         <h3 className="text-sm font-black uppercase text-foreground/50 truncate">{member.name}</h3>
                         <p className="text-[8px] font-black text-red-600 uppercase tracking-widest">
-                          Removed {member.removedAt ? format(new Date(member.removedAt), 'MMM d, yyyy') : 'No Date'}
+                          Removed {removalDateLabel(member.removedAt)}
                         </p>
                       </div>
                       <Button 
                         variant="outline" 
                         className="rounded-xl h-8 px-3 font-black uppercase text-[9px] text-primary border-primary/20 hover:bg-primary hover:text-white transition-all shrink-0"
-                        onClick={() => { void reinstateMember(member.id).catch(() => {}); }}
+                        onClick={() => { void reinstateMember(member.id, member.teamId).catch(() => {}); }}
                       >
                         Reinstate
                       </Button>
@@ -1328,7 +1363,7 @@ function AuthorizedClubManagementPage() {
           <TabsContent value="coaches" className="space-y-4 mt-0">
             <div className="grid grid-cols-1 gap-3">
               {allCoaches.map(coach => (
-                <Card key={coach.id} className="rounded-[1.5rem] border-none shadow-sm ring-1 ring-black/5 p-4 bg-white cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all" onClick={() => setSelectedCoach(coach)}>
+                <Card key={coach.id} className="rounded-3xl border-none shadow-sm ring-1 ring-black/5 p-4 bg-white cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all" onClick={() => setSelectedCoach(coach)}>
                   <div className="flex items-center gap-3 md:gap-4">
                     <Avatar className="h-12 w-12 md:h-14 md:w-14 rounded-2xl shadow-md border-2 border-background shrink-0">
                       <AvatarImage src={coach.avatar} className="object-cover" />
@@ -1339,7 +1374,7 @@ function AuthorizedClubManagementPage() {
                       <p className="text-[8px] font-black text-primary uppercase tracking-widest">{coach.position || 'Coach'}</p>
                       <p className="text-[8px] font-bold text-muted-foreground uppercase tracking-widest truncate">
                         {coach.userId === user?.id
-                          ? (user?.schoolName || user?.clubName || teams[0]?.name || '')
+                          ? (hubName)
                           : (teams.find(t => t.id === coach.teamId)?.name || '')}
                       </p>
                     </div>
@@ -1355,7 +1390,7 @@ function AuthorizedClubManagementPage() {
         {/* ── ADMINS TAB ── */}
         {schoolHub && (
           <TabsContent value="admins" className="space-y-5 mt-0 animate-in fade-in">
-            <Card className="rounded-[2rem] border-none shadow-xl overflow-hidden bg-white ring-1 ring-black/5">
+            <Card className="rounded-4xl border-none shadow-xl overflow-hidden bg-white ring-1 ring-black/5">
               <CardHeader className="bg-black text-white p-5 md:p-8">
                 <div className="flex items-center gap-3 md:gap-4">
                   <div className="bg-primary p-2.5 md:p-3 rounded-2xl shadow-xl shadow-primary/20 shrink-0">
@@ -1489,7 +1524,7 @@ function AuthorizedClubManagementPage() {
 
         {/* Coach Detail Modal */}
         <Dialog open={!!selectedCoach} onOpenChange={(open) => !open && setSelectedCoach(null)}>
-          <DialogContent className="rounded-[2rem] border-none shadow-2xl p-0 w-[calc(100vw-2rem)] max-w-lg bg-white overflow-y-auto max-h-[90vh]">
+          <DialogContent className="rounded-4xl border-none shadow-2xl p-0 w-[calc(100vw-2rem)] max-w-lg bg-white overflow-y-auto max-h-[90vh]">
             <DialogHeader className="sr-only">
               <DialogTitle>Personnel Dossier: {selectedCoach?.name}</DialogTitle>
               <DialogDescription>Detailed coaching credentials and contact information.</DialogDescription>
@@ -1531,13 +1566,13 @@ function AuthorizedClubManagementPage() {
                     <Button 
                       className="flex-1 font-black uppercase text-[10px] h-11 rounded-2xl bg-primary hover:bg-primary/90"
                       onClick={async () => {
-                        if (!selectedCoach.userId || !activeTeam) return;
+                        if (!selectedCoach.userId || !privateClubTeamIds.includes(selectedCoach.teamId)) return;
                         try {
-                          const chatId = await createChat(`${selectedCoach.name}`, [selectedCoach.userId]);
+                          const chatId = await createChat(selectedCoach.name, [selectedCoach.userId], undefined, selectedCoach.teamId);
                           if (chatId) {
                             toast({ title: "Chat Created", description: `Starting conversation with ${selectedCoach.name}` });
                             setSelectedCoach(null);
-                            router.push('/chats');
+                            router.push('/chats/' + encodeURIComponent(chatId) + '?teamId=' + encodeURIComponent(selectedCoach.teamId));
                           }
                         } catch (e) {
                           toast({ title: "Error", description: "Could not start chat", variant: "destructive" });
@@ -1607,7 +1642,7 @@ function AuthorizedClubManagementPage() {
                         <p className="text-[7px] font-bold uppercase tracking-widest text-muted-foreground mt-0.5">{completion?.audience === 'team' ? 'One staff per squad' : 'All participants'}</p>
                       </div>
                       <div className="flex items-center gap-1">
-                        <Button variant="outline" size="sm" className="h-7 px-2.5 rounded-xl font-black text-[8px] uppercase border-2" onClick={(event) => { event.stopPropagation(); if (!waiverDoc.version || !waiverDoc.textHash) { toast({ title: 'Refresh Required', description: 'This waiver does not have a verified version.', variant: 'destructive' }); return; } setEditingDocId(waiverDoc.id); setEditingWaiverGuard({ version: waiverDoc.version, textHash: waiverDoc.textHash }); setProtocolForm({ title: waiverDoc.title, content: waiverDoc.content || '', type: waiverDoc.type || 'waiver', waiverAudience: waiverDoc.waiverAudience === 'team' ? 'team' : 'participant' }); setIsDeployProtocolOpen(true); }}>Edit</Button>
+                        <Button variant="outline" size="sm" className="h-7 px-2.5 rounded-xl font-black text-[8px] uppercase border-2" onClick={(event) => { event.stopPropagation(); if (!waiverDoc.version || !waiverDoc.textHash) { toast({ title: 'Refresh Required', description: 'This waiver does not have a verified version.', variant: 'destructive' }); return; } setEditingDocId(waiverDoc.sourceGlobalDocumentId || waiverDoc.id); setEditingWaiverGuard({ version: waiverDoc.version, textHash: waiverDoc.textHash }); setProtocolForm({ title: waiverDoc.title, content: waiverDoc.content || '', type: waiverDoc.type || 'waiver', waiverAudience: waiverDoc.waiverAudience === 'team' ? 'team' : 'participant' }); setIsDeployProtocolOpen(true); }}>Edit</Button>
                         <Button variant="outline" size="sm" className={cn("h-7 px-2.5 rounded-xl font-black text-[8px] uppercase border-2", waiverDoc.isActive === false ? "border-emerald-200 text-emerald-600 hover:bg-emerald-50" : "border-amber-200 text-amber-600 hover:bg-amber-50")} onClick={(event) => { event.stopPropagation(); void handleToggleWaiver(waiverDoc); }}>{waiverDoc.isActive === false ? 'Enable' : 'Disable'}</Button>
                         <Button aria-label={`Delete ${waiverDoc.title}`} variant="ghost" size="sm" className="h-7 w-7 rounded-xl text-red-500 hover:bg-red-50" onClick={(event) => { event.stopPropagation(); void handleDeleteWaiver(waiverDoc); }}>×</Button>
                       </div>
@@ -1674,7 +1709,7 @@ function AuthorizedClubManagementPage() {
                   const teamDonationsPending = teamCampaigns.reduce((s: number, c: any) => s + c.donations.filter((d: any) => d.status !== 'verified').reduce((ds: number, d: any) => ds + (d.amount || 0), 0), 0);
                   const grandTotal = teamPaid + teamDonationsConfirmed;
                   return (
-                    <Card key={team.id} className="rounded-[1.5rem] border-none shadow-md bg-white ring-1 ring-black/5 p-4 space-y-4">
+                    <Card key={team.id} className="rounded-3xl border-none shadow-md bg-white ring-1 ring-black/5 p-4 space-y-4">
                       <div className="flex items-center justify-between">
                         <div className="min-w-0 flex-1">
                           <p className="font-black text-xs uppercase tracking-tight truncate">{team.name}</p>
@@ -1722,7 +1757,7 @@ function AuthorizedClubManagementPage() {
                 <span className="ml-1.5">Refresh</span>
               </Button>
             </div>
-            <Card className="rounded-[1.5rem] border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
+            <Card className="rounded-3xl border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
               {enrollmentEntries.length === 0 ? (
                 <div className="p-12 text-center space-y-3 opacity-30">
                   <DollarSign className="h-8 w-8 mx-auto" />
@@ -1784,7 +1819,7 @@ function AuthorizedClubManagementPage() {
               <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest">All campaigns across all squads</p>
             </div>
             {fundraiserData.length === 0 ? (
-              <Card className="rounded-[1.5rem] border-none shadow-xl bg-white ring-1 ring-black/5">
+              <Card className="rounded-3xl border-none shadow-xl bg-white ring-1 ring-black/5">
                 <div className="p-12 text-center space-y-3 opacity-30">
                   <TrendingUp className="h-8 w-8 mx-auto" />
                   <p className="text-xs font-black uppercase tracking-widest">No fundraiser campaigns found</p>
@@ -1793,7 +1828,7 @@ function AuthorizedClubManagementPage() {
             ) : (
               <div className="space-y-4">
                 {fundraiserData.map(campaign => (
-                  <Card key={`${campaign.teamId}-${campaign.id}`} className="rounded-[1.5rem] border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
+                  <Card key={`${campaign.teamId}-${campaign.id}`} className="rounded-3xl border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
                     <div className="px-5 py-4 bg-primary/5 border-b flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="font-black text-sm uppercase tracking-tight truncate">{campaign.title || campaign.name || 'Campaign'}</p>
@@ -1882,7 +1917,7 @@ function AuthorizedClubManagementPage() {
 
         {/* ── SAFETY TAB ── */}
         <TabsContent value="safety" className="mt-0">
-          <Card className="rounded-[2rem] border-none shadow-xl overflow-hidden bg-white ring-1 ring-black/5">
+          <Card className="rounded-4xl border-none shadow-xl overflow-hidden bg-white ring-1 ring-black/5">
             <CardHeader className="bg-black text-white p-5 md:p-8">
               <div className="flex items-center gap-3 md:gap-4">
                 <div className="bg-primary p-2.5 md:p-3 rounded-2xl shadow-xl shadow-primary/20 shrink-0">
@@ -1945,7 +1980,7 @@ function AuthorizedClubManagementPage() {
       )}
 
       <Dialog open={!!inspectingGlobalWaiver} onOpenChange={(open) => !open && setInspectingGlobalWaiver(null)}>
-        <DialogContent className="rounded-[2rem] border-none shadow-2xl p-0 overflow-hidden w-[calc(100vw-2rem)] sm:max-w-xl bg-white">
+        <DialogContent className="rounded-4xl border-none shadow-2xl p-0 overflow-hidden w-[calc(100vw-2rem)] sm:max-w-xl bg-white">
           {inspectingGlobalWaiver && (() => {
             const completion = globalWaiverCompletion.get(inspectingGlobalWaiver.deploymentId);
             return (
@@ -1987,7 +2022,7 @@ function AuthorizedClubManagementPage() {
       {/* Edit Club/School Dialog */}
       <Dialog open={isEditClubOpen} onOpenChange={setIsEditOpen}>
         <DialogContent className="rounded-[2.5rem] p-0 overflow-hidden w-[calc(100vw-2rem)] sm:max-w-md border-none shadow-2xl glass text-foreground">
-          <div className="h-2 bg-black w-full" />
+
           <div className="p-5 sm:p-8 space-y-6">
             <DialogHeader>
               <DialogTitle className="text-2xl md:text-3xl font-black uppercase tracking-tight">
@@ -2020,18 +2055,18 @@ function AuthorizedClubManagementPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="school-mission" className="text-[10px] font-black uppercase tracking-widest text-foreground">Mission Narrative</Label>
+                    <Label htmlFor="school-mission" className="text-[10px] font-black uppercase tracking-widest text-foreground">Description</Label>
                     <Textarea id="school-mission" value={clubForm.description} onChange={e => setClubForm({...clubForm, description: e.target.value})} className="min-h-[80px] rounded-2xl border-2 font-medium focus:border-primary/20 p-4 resize-none" placeholder="Describe the school's athletic program..." />
                   </div>
                 </>
               ) : (
                 <>
                   <div className="space-y-2"><Label htmlFor="club-name" className="text-[10px] font-black uppercase tracking-widest text-foreground">Official Club Name</Label><Input id="club-name" value={clubForm.name} onChange={e => setClubForm({...clubForm, name: e.target.value})} className="h-12 rounded-2xl border-2 font-black text-base focus:border-primary/20" /></div>
-                  <div className="space-y-2"><Label htmlFor="club-mission" className="text-[10px] font-black uppercase tracking-widest text-foreground">Mission Narrative</Label><Textarea id="club-mission" value={clubForm.description} onChange={e => setClubForm({...clubForm, description: e.target.value})} className="min-h-[120px] rounded-2xl border-2 font-medium focus:border-primary/20 p-4 resize-none" placeholder="Describe the club's tactical mission..." /></div>
+                  <div className="space-y-2"><Label htmlFor="club-mission" className="text-[10px] font-black uppercase tracking-widest text-foreground">Description</Label><Textarea id="club-mission" value={clubForm.description} onChange={e => setClubForm({...clubForm, description: e.target.value})} className="min-h-[120px] rounded-2xl border-2 font-medium focus:border-primary/20 p-4 resize-none" placeholder="Describe the club's tactical mission..." /></div>
                 </>
               )}
             </div>
-            <DialogFooter><Button className="w-full h-13 rounded-2xl text-base font-black shadow-xl shadow-primary/20 border-none" onClick={handleUpdateClub}>{isSchoolMode ? 'Save School Identity' : 'Synchronize Hub'}</Button></DialogFooter>
+            <DialogFooter><Button className="w-full h-auto rounded-2xl text-base font-black shadow-xl shadow-primary/20 border-none" onClick={handleUpdateClub}>{isSchoolMode ? 'Save School Identity' : 'Synchronize Hub'}</Button></DialogFooter>
           </div>
         </DialogContent>
       </Dialog>
@@ -2039,7 +2074,7 @@ function AuthorizedClubManagementPage() {
       {/* Deploy Protocol Dialog */}
       <Dialog open={isDeployProtocolOpen} onOpenChange={setIsDeployProtocolOpen}>
         <DialogContent className="rounded-[2.5rem] p-0 border-none shadow-2xl overflow-hidden w-[calc(100vw-2rem)] sm:max-w-2xl bg-white text-foreground flex max-h-[calc(100dvh-2rem)] flex-col">
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-5 sm:p-8 space-y-6 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
             <DialogHeader>
               <DialogTitle className="text-2xl font-black uppercase tracking-tight">Deploy Global Waiver</DialogTitle>
@@ -2094,15 +2129,15 @@ function AuthorizedClubManagementPage() {
                 <p className="text-[10px] font-medium leading-relaxed italic text-muted-foreground">This waiver will be saved globally and pushed to all squad compliance vaults immediately.</p>
               </div>
             </div>
-            <DialogFooter><Button className="w-full h-12 rounded-[1.5rem] text-sm font-black shadow-xl shadow-primary/20 border-none" onClick={handleDeployProtocol} disabled={isCreating || !protocolForm.title}>{isCreating ? <Loader2 className="h-5 w-5 animate-spin" /> : editingDocId ? 'Save Changes' : 'Save & Deploy Waiver'}</Button></DialogFooter>
+            <DialogFooter><Button className="w-full h-12 rounded-3xl text-sm font-black shadow-xl shadow-primary/20 border-none" onClick={handleDeployProtocol} disabled={isCreating || !protocolForm.title}>{isCreating ? <Loader2 className="h-5 w-5 animate-spin" /> : editingDocId ? 'Save Changes' : 'Save & Deploy Waiver'}</Button></DialogFooter>
           </div>
         </DialogContent>
       </Dialog>
 
       {/* Organization seat release */}
       <AlertDialog open={!!teamToDelete} onOpenChange={o => !o && setTeamToDelete(null)}>
-        <AlertDialogContent className="rounded-[2rem] border-none shadow-2xl overflow-hidden p-0 bg-white w-[calc(100vw-2rem)] max-w-md">
-          <div className="h-2 bg-red-600 w-full" />
+        <AlertDialogContent className="rounded-4xl border-none shadow-2xl overflow-hidden p-0 bg-white w-[calc(100vw-2rem)] max-w-md">
+
           <div className="p-5 sm:p-8 space-y-5">
             <AlertDialogHeader>
               <AlertDialogTitle className="text-2xl font-black uppercase tracking-tight text-foreground">Remove from Organization?</AlertDialogTitle>

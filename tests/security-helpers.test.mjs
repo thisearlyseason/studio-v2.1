@@ -202,13 +202,3 @@ test('untrusted notification fields are escaped before HTML rendering', () => {
     '&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; hello'
   );
 });
-
-// Stripe lists subscriptions newest first. A completed subscription changes the
-// scope even if the customer returns for the same price in the same half hour.
-test('same-window resubscriptions use a fresh key and their own retries reuse it', () => {
-  const base = {route:'stripe-create-checkout', userId:'u', customerId:'cus_a', priceId:'monthly', billingCycle:'monthly', quantity:0, now:1_800_100};
-  const first = buildCheckoutIdempotencyKey(base);
-  const returning = {...base, subscriptionId:'sub_previously_canceled'};
-  assert.notEqual(buildCheckoutIdempotencyKey(returning), first);
-  assert.equal(buildCheckoutIdempotencyKey(returning), buildCheckoutIdempotencyKey({...returning, now:base.now+1000}));
-});

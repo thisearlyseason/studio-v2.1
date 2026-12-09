@@ -11,7 +11,7 @@ test('public league and tournament submissions bind idempotency schema entitleme
   assert.match(source,/transaction\.get\(configRef\)/);
   assert.match(source,/transaction\.get\(parentRef\)/);
   assert.match(source,/registrationPaymentSnapshot\(config\)/);
-  assert.match(source,/protocolId}:\$\{registrantEmail}/);
+  assert.match(source,/protocolId}:\$\{registrationIdentity}/);
   assert.match(source,/Linked squad authority changed/);
   assert.match(source,/registrationArchiveMatches\(existingArchive\.data\(\),expectedArchive\)/);
   assert.match(source,/formVersion:stored\.form_version,configHash:stored\.config_hash,payloadHash:stored\.payload_hash/);
@@ -85,7 +85,8 @@ test('builders retain server versions and protected ledger writes do not use dir
   assert.doesNotMatch(league,/form_version: \(localConfig\?\.form_version \|\| 0\) \+ 1/);
   assert.match(league,/setLocalConfig\(saved\)/);
   assert.match(tournament,/const savedConfig = \{ \.\.\.updated, \.\.\.payload\.config, id: configId \}/);
-  assert.match(tournament,/setLocalConfig\(savedConfig\)/);
+  assert.match(tournament,/setLocalConfig\(nextConfig\)/);
+  assert.match(tournament,/form_version: savedConfig.form_version, config_hash: savedConfig.config_hash/);
   assert.doesNotMatch(provider,/addDoc\(collection\(entryParentRef, 'registrationEntries'/);
   assert.match(provider,/api\/public\/portals\/action/);
   assert.doesNotMatch(provider,/registrationEntries', entryId\), \{ payment_received/);

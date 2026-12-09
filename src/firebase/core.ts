@@ -2,6 +2,7 @@ import { getOrInitializeFirebaseApp } from '@/firebase/config';
 import { FirebaseApp } from 'firebase/app';
 import {
   browserLocalPersistence,
+  browserSessionPersistence,
   connectAuthEmulator,
   getAuth,
   indexedDBLocalPersistence,
@@ -42,14 +43,19 @@ export function getSdks(firebaseApp: FirebaseApp) {
   
   // Initialize Firestore with settings to mitigate the 'ID: ca9' assertion bug
   if (typeof window !== 'undefined') {
-    // Auth Hardening: Explicitly manage persistence to avoid 'network-request-failed' hangs in restricted environments
-    try {
+    if (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/demo/')) {
+      // Anonymous launches restore the same identities as getAuth, without
+      // waiting for a popup/redirect iframe that this document never uses.
+      try {
+        auth = initializeAuth(firebaseApp, {
+          persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+        });
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'auth/already-initialized') throw error;
+        auth = getAuth(firebaseApp);
+      }
+    } else {
       auth = getAuth(firebaseApp);
-    } catch (e) {
-      // If default initialization fails (e.g. HMR race), use a robust initialization
-      auth = initializeAuth(firebaseApp, {
-        persistence: [browserLocalPersistence, indexedDBLocalPersistence]
-      });
     }
 
     try {
@@ -76,9 +82,9 @@ export function getSdks(firebaseApp: FirebaseApp) {
       process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === 'true' &&
       !globalSdks.firebaseEmulatorsConnected) {
     const emulatorHost = window.location.hostname || '127.0.0.1';
-    connectAuthEmulator(auth, `http://${emulatorHost}:9099`, { disableWarnings: true });
-    connectFirestoreEmulator(firestore, emulatorHost, 8080);
-    connectStorageEmulator(storage, emulatorHost, 9199);
+    connectAuthEmulator(auth, `http://${emulatorHost}:${process.env.NEXT_PUBLIC_AUTH_EMULATOR_PORT || 9099}`, { disableWarnings: true });
+    connectFirestoreEmulator(firestore, emulatorHost, Number(process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080));
+    connectStorageEmulator(storage, emulatorHost, Number(process.env.NEXT_PUBLIC_STORAGE_EMULATOR_PORT || 9199));
     globalSdks.firebaseEmulatorsConnected = true;
     console.info('[Firebase] Connected to local Auth, Firestore, and Storage emulators.');
   }

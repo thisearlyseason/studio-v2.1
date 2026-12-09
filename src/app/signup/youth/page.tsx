@@ -1,9 +1,13 @@
 "use client";
 
+import { flushSync } from 'react-dom';
+import { PasswordInput } from '@/components/ui/password-input';
+
+
+
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -18,9 +22,7 @@ import {
   Key,
   ShieldCheck,
   Lock,
-  Eye,
-  EyeOff,
-} from 'lucide-react';
+  } from 'lucide-react';
 
 // ── Inner component that reads searchParams ──
 function YouthSignupContent() {
@@ -34,9 +36,13 @@ function YouthSignupContent() {
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState('');
+  const submitPending = React.useRef(false);
+  const errorRef = React.useRef<HTMLParagraphElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDone, setIsDone] = useState(false);
+
+  useEffect(() => { if (formError && !isSubmitting) errorRef.current?.focus(); }, [formError, isSubmitting]);
 
   // ── 1. Load and validate the invite token ──
   useEffect(() => {
@@ -66,21 +72,27 @@ function YouthSignupContent() {
   }, [token]);
 
   // ── 2. Handle account creation ──
-  const handleCreateAccount = async (e: React.FormEvent) => {
+  const handleCreateAccount = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!invite || !token) return;
+    if (!invite || !token || submitPending.current) return;
+    const form = e.currentTarget;
+    const password = (form.elements.namedItem('password') as HTMLInputElement).value;
+    const confirmPassword = (form.elements.namedItem('confirmPassword') as HTMLInputElement).value;
+    setFormError('');
 
-    if (password.length < 8) {
-      toast({ title: 'Password too short', description: 'Must be at least 8 characters.', variant: 'destructive' });
+    if (password.length < 8 || password.length > 128) {
+      setFormError('Use a password between 8 and 128 characters.');
       return;
     }
     if (password !== confirmPassword) {
-      toast({ title: 'Passwords do not match', variant: 'destructive' });
+      setFormError('Re-enter the same password in both fields.');
       return;
     }
 
-    setIsSubmitting(true);
+    submitPending.current = true;
+    flushSync(() => setIsSubmitting(true));
     try {
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       const response = await fetch('/api/invites/youth', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -94,8 +106,9 @@ function YouthSignupContent() {
       }));
       setIsDone(true);
     } catch (error: any) {
-      toast({ title: 'Account Creation Failed', description: error.message, variant: 'destructive' });
+      setFormError('Account activation could not be completed. Check your connection and invitation, then try again.');
     } finally {
+      submitPending.current = false;
       setIsSubmitting(false);
     }
   };
@@ -117,7 +130,7 @@ function YouthSignupContent() {
     return (
       <div className="min-h-screen bg-black flex items-center justify-center p-6">
         <Card className="max-w-md w-full rounded-[3rem] bg-white border-none shadow-2xl p-12 text-center space-y-6">
-          <div className="h-2 bg-destructive w-full -mt-12 -mx-12 w-[calc(100%+6rem)] rounded-t-[3rem]" />
+
           <AlertCircle className="h-16 w-16 text-destructive mx-auto opacity-50" />
           <div>
             <h2 className="text-2xl font-black uppercase tracking-tight">Invitation Error</h2>
@@ -136,13 +149,13 @@ function YouthSignupContent() {
     return (
       <div className="min-h-screen bg-black flex items-center justify-center p-6">
         <Card className="max-w-md w-full rounded-[3rem] bg-white border-none shadow-2xl p-0 text-center overflow-hidden">
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-12 space-y-6">
             <div className="bg-green-100 h-20 w-20 rounded-full flex items-center justify-center mx-auto">
               <CheckCircle2 className="h-10 w-10 text-green-600" />
             </div>
             <div>
-              <h2 className="text-3xl font-black uppercase tracking-tight">Account Created!</h2>
+              <h2 role="status" className="text-3xl font-black uppercase tracking-tight">Account Created!</h2>
               <p className="text-muted-foreground font-bold uppercase text-[10px] tracking-widest mt-2">
                 Welcome, {invite?.childFirstName}
               </p>
@@ -165,7 +178,7 @@ function YouthSignupContent() {
   // ── Main form ──
   return (
     <div className="min-h-screen bg-black flex flex-col items-center justify-center p-6 relative overflow-hidden">
-      <div className="absolute inset-0 bg-gradient-to-b from-primary/20 via-transparent to-black/80 pointer-events-none" />
+      <div className="absolute inset-0 bg-linear-to-b from-primary/20 via-transparent to-black/80 pointer-events-none" />
 
       <div className="relative z-10 w-full max-w-md space-y-8">
         <div className="text-center">
@@ -173,10 +186,11 @@ function YouthSignupContent() {
           <Badge className="bg-primary/20 text-primary border-none font-black uppercase tracking-widest text-[10px] px-4 h-7">
             Youth Athlete Portal
           </Badge>
+          <p><a className="text-white underline" href="/privacy/children">Children’s Privacy Notice</a></p>
         </div>
 
         <Card className="rounded-[3rem] bg-white border-none shadow-2xl overflow-hidden">
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-10 space-y-8">
             {/* Athlete identity confirm */}
             <div className="bg-black text-white p-6 rounded-2xl space-y-3 relative overflow-hidden">
@@ -192,7 +206,9 @@ function YouthSignupContent() {
               </div>
             </div>
 
-            <form onSubmit={handleCreateAccount} className="space-y-6">
+            <p role="status" aria-live="polite">{isSubmitting ? 'Activating account. Please wait.' : ''}</p>
+            {formError && <p id="youth-error" ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-destructive">{formError}</p>}
+            <form onSubmit={handleCreateAccount} aria-busy={isSubmitting} onInvalid={() => setFormError('Complete both password fields using 8–128 characters.')} className="space-y-6">
               <div>
                 <h3 className="text-2xl font-black uppercase tracking-tight">Create Your Password</h3>
                 <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mt-1">
@@ -204,31 +220,34 @@ function YouthSignupContent() {
                 <div className="space-y-2">
                   <Label htmlFor="youth-password" className="text-[10px] font-black uppercase tracking-widest ml-1">Password</Label>
                   <div className="relative">
-                    <Input
+                    <PasswordInput
                       id="youth-password"
-                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      disabled={isSubmitting}
+                      aria-describedby="youth-requirements youth-error"
+                      autoComplete="new-password"
+                      
                       required
                       minLength={8}
+                      maxLength={128}
                       value={password}
                       onChange={e => setPassword(e.target.value)}
                       className="h-14 rounded-2xl border-2 font-bold pr-12 bg-muted/10"
                       placeholder="Min. 8 characters"
                     />
-                    <button
-                      type="button"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
                   </div>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="youth-password-confirmation" className="text-[10px] font-black uppercase tracking-widest ml-1">Confirm Password</Label>
-                  <Input
+                  <PasswordInput
                     id="youth-password-confirmation"
-                    type="password"
+                    name="confirmPassword"
+                    disabled={isSubmitting}
+                    aria-describedby="youth-requirements youth-error"
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    
                     required
                     value={confirmPassword}
                     onChange={e => setConfirmPassword(e.target.value)}
@@ -238,6 +257,7 @@ function YouthSignupContent() {
                 </div>
               </div>
 
+              <p id="youth-requirements" className="text-sm text-muted-foreground">Use 8–128 characters. Re-enter the same password to confirm it.</p>
               {/* Password strength hint */}
               {password && (
                 <div className="flex gap-1.5">
@@ -266,7 +286,7 @@ function YouthSignupContent() {
                 className="w-full h-16 rounded-2xl text-lg font-black shadow-2xl shadow-primary/20 active:scale-[0.98] transition-all"
                 disabled={isSubmitting}
               >
-                {isSubmitting ? <Loader2 className="h-6 w-6 animate-spin" /> : (
+                {isSubmitting ? <><Loader2 aria-hidden="true" className="h-6 w-6 animate-spin" /> Activating…</> : (
                   <><Key className="h-5 w-5 mr-2" /> Activate My Account</>
                 )}
               </Button>

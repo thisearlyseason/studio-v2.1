@@ -1,10 +1,14 @@
 
 "use client";
 
+import {VolunteerBoardFilters} from '@/components/volunteers/VolunteerBoardFilters';
+import {boardViews,myBoardDuty,type BoardView} from '@/lib/volunteer-board';
+import { GameDuties, type EditDuty } from '@/components/volunteers/GameDuties';
+import { dutyClock, gameStillOpen } from '@/lib/game-duties';
 import React, { useState, useMemo } from 'react';
 import { useTeam, VolunteerOpportunity, TeamEvent } from '@/components/providers/team-provider';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/firebase/season-firestore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -51,6 +55,7 @@ import {
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
+import {useTeamDuty} from '@/components/team/team-roles';
 import { Lock as LockIcon } from 'lucide-react';
 import { DatePicker } from "@/components/ui/date-picker";
 import {
@@ -64,7 +69,7 @@ export default function VolunteerHubPage() {
     activeTeam, 
     user, 
     members,
-    isStaff, 
+    isStaff:staff, 
     isParent, 
     addVolunteerOpportunity, 
     updateVolunteerOpportunity,
@@ -75,7 +80,12 @@ export default function VolunteerHubPage() {
     isPro, 
     purchasePro 
   } = useTeam();
+  const delegate=useTeamDuty(activeTeam?.id,'volunteers');
+  const isStaff=staff||delegate;
   const db = useFirestore();
+  const [dutyEditor,setDutyEditor]=useState<EditDuty | 'add' | null>(null);
+  const [view,setView]=useState<BoardView>('all');
+  const dutyNow=dutyClock(Intl.DateTimeFormat().resolvedOptions().timeZone);
   
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -107,20 +117,26 @@ export default function VolunteerHubPage() {
         id: a.id,
         eventId: e.id,
         assignmentId: a.id,
-        title: a.title,
+        title: a.title || a.role,
+        editableDuty: a.kind !== 'equipment' && a.status !== 'completed' && gameStillOpen(e,dutyNow.day,dutyNow.time),
+        prior: a.assigneeId || a.assignedToId || null,
         description: `Strategic role for event: ${e.title}`,
         date: e.date,
         location: e.location,
         spots: 1,
         startTime: e.startTime || 'TBD',
-        signups: a.assigneeId ? { [a.assigneeId]: { userId: a.assigneeId, userName: a.assigneeName, status: 'claimed' } } : {},
+        signups: (a.assigneeId || a.assignedToId) ? { [a.assigneeId || a.assignedToId]: { userId: a.assigneeId || a.assignedToId, userName: a.assigneeName || a.assignedToName, status: 'claimed' } } : {},
         entryType: 'event_assignment' as const,
+        endDate:e.endDate,
+        closed:a.status==='completed' || e.isArchived || e.isCompleted || ['completed','cancelled','canceled','final'].includes(String((e as {status?:string}).status || '').toLowerCase()) || !!(e as {isCancelled?:boolean}).isCancelled || !!(e as {isCanceled?:boolean}).isCanceled,
         eventTitle: e.title
       }))
     );
     return [...opps, ...eventTasks].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-  }, [opportunities, rawEvents]);
+  }, [opportunities, rawEvents,dutyNow.day,dutyNow.time]);
 
+  const viewerIds=useMemo(()=>new Set([user?.id,...members.filter(m=>!!user?.id && m.status!=='removed' && (m.userId===user?.id || m.id===user?.id)).flatMap(m=>[m.id,m.playerId])].filter((id):id is string=>!!id)),[members,user?.id]);
+  const views=useMemo(()=>boardViews(allTasks,viewerIds,dutyNow.day),[allTasks,viewerIds,dutyNow.day]);
   const handleAddOpportunity = async () => {
     if (!newOpp.title || !newOpp.date) return;
     setIsProcessing(true);
@@ -157,7 +173,7 @@ export default function VolunteerHubPage() {
     return (
       <div className="flex flex-col items-center justify-center py-40 gap-4">
         <Loader2 className="h-10 w-10 animate-spin text-primary opacity-20" />
-        <p className="text-[10px] font-black uppercase tracking-[0.3em] text-muted-foreground animate-pulse">Syncing Mission Intelligence...</p>
+        <p className="text-[10px] font-black uppercase tracking-[0.3em] text-muted-foreground animate-pulse">Loading details…</p>
       </div>
     );
   }
@@ -166,20 +182,20 @@ export default function VolunteerHubPage() {
     <div className="relative min-h-[calc(100vh-10rem)]">
       {!isPro && (
         <div 
-          className="absolute inset-x-[-2rem] inset-y-[-2rem] z-50 flex items-center justify-center p-6 sm:p-10 animate-in fade-in zoom-in duration-500"
+          className="absolute -inset-x-8 -inset-y-8 z-50 flex items-center justify-center p-6 sm:p-10 animate-in fade-in zoom-in duration-500"
           style={{ 
             background: 'radial-gradient(circle at center, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.8) 100%)',
             backdropFilter: 'blur(12px)'
           }}
         >
           <Card className="max-w-md w-full rounded-[3.5rem] border-none shadow-3xl bg-white overflow-hidden ring-1 ring-black/5">
-            <div className="h-2 bg-primary w-full" />
+
             <CardHeader className="p-12 text-center space-y-8">
-              <div className="bg-primary/10 w-24 h-24 rounded-[2rem] flex items-center justify-center mx-auto shadow-inner group">
+              <div className="bg-primary/10 w-24 h-24 rounded-4xl flex items-center justify-center mx-auto shadow-inner group">
                 <LockIcon className="h-12 w-12 text-primary group-hover:scale-110 transition-transform" />
               </div>
               <div className="space-y-3">
-                <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[10px] h-7 px-5 mb-2 mx-auto rounded-full shadow-sm">Elite Intelligence Hub</Badge>
+                <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[10px] h-7 px-5 mb-2 mx-auto rounded-full shadow-sm">Reports</Badge>
                 <CardTitle className="text-4xl font-black uppercase tracking-tight leading-none">Logistics Locked</CardTitle>
                 <CardDescription className="font-bold uppercase tracking-[0.2em] text-[10px] text-muted-foreground/60">Institutional Performance Tracking</CardDescription>
               </div>
@@ -190,7 +206,7 @@ export default function VolunteerHubPage() {
             <CardFooter className="p-12 pt-0">
               <Button 
                 onClick={purchasePro}
-                className="w-full h-16 rounded-[2rem] text-lg font-black shadow-2xl shadow-primary/30 active:scale-95 transition-all bg-black hover:bg-primary"
+                className="w-full h-16 rounded-4xl text-lg font-black shadow-2xl shadow-primary/30 active:scale-95 transition-all bg-black hover:bg-primary"
               >
                 Unlock Pro Access
               </Button>
@@ -199,22 +215,26 @@ export default function VolunteerHubPage() {
         </div>
       )}
 
-      <div className={cn("space-y-12 pb-20 animate-in fade-in slide-in-from-bottom-4 duration-700", !isPro && "blur-[4px] pointer-events-none grayscale opacity-30 select-none")}>
+      <div className={cn("space-y-12 pb-20 animate-in fade-in slide-in-from-bottom-4 duration-700", !isPro && "blur-xs pointer-events-none grayscale opacity-30 select-none")}>
       <header className="space-y-6 animate-in fade-in slide-in-from-top-4 duration-1000">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-3">
               <div className="h-2 w-12 bg-primary rounded-full" />
-              <span className="text-xs font-black uppercase tracking-[0.4em] text-primary/60">Tactical Mobilization</span>
+              <span className="text-xs font-black uppercase tracking-[0.4em] text-primary/60">Team activities</span>
             </div>
-            <h1 className="text-4xl md:text-7xl font-black uppercase tracking-tight leading-[0.85] italic">Volunteer Intelligence</h1>
+            <h1 className="text-4xl md:text-7xl font-black uppercase tracking-tight leading-[0.85] italic">Volunteer details</h1>
           </div>
+          <div className="flex flex-wrap items-center gap-3">
           {isStaff && (
-            <Button onClick={() => setIsAddOpen(true)} className="h-16 md:h-20 px-8 md:px-12 rounded-[2rem] bg-black text-white hover:bg-black/90 font-black uppercase text-xs tracking-[0.2em] shadow-2xl transition-all active:scale-95 group shrink-0">
-              <Plus className="h-4 w-4 md:h-5 md:w-5 mr-3 group-hover:rotate-90 transition-transform" /> Deploy Mission
+            <Button onClick={() => setIsAddOpen(true)} className="h-16 md:h-20 px-8 md:px-12 rounded-4xl bg-black text-white hover:bg-black/90 font-black uppercase text-xs tracking-[0.2em] shadow-2xl transition-all active:scale-95 group shrink-0">
+              <Plus className="h-4 w-4 md:h-5 md:w-5 mr-3 group-hover:rotate-90 transition-transform" /> Add opportunity
             </Button>
           )}
+          {isPro && isStaff && <Button variant="outline" className="min-h-12 rounded-2xl px-5 font-bold" onClick={()=>setDutyEditor('add')}>Schedule game duties</Button>}
+          </div>
         </div>
+        {isPro && isStaff && activeTeam && dutyEditor && <GameDuties key={activeTeam.id} teamId={activeTeam.id} events={rawEvents || []} edit={dutyEditor==='add'?undefined:dutyEditor} onClose={()=>setDutyEditor(null)}/>}
       </header>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -246,8 +266,8 @@ export default function VolunteerHubPage() {
 
       <Tabs defaultValue="board" className="space-y-10">
         <div className="overflow-x-auto pb-4 -mx-4 px-4 no-scrollbar">
-          <TabsList className="bg-muted/50 p-1.5 rounded-[2rem] h-auto border-2 border-black/5 inline-flex">
-            <TabsTrigger value="board" className="rounded-2xl px-6 md:px-10 py-3 md:py-4 font-black uppercase text-[10px] tracking-widest data-[state=active]:bg-white data-[state=active]:shadow-lg transition-all">Mission Board</TabsTrigger>
+          <TabsList className="bg-muted/50 p-1.5 rounded-4xl h-auto border-2 border-black/5 inline-flex">
+            <TabsTrigger value="board" className="rounded-2xl px-6 md:px-10 py-3 md:py-4 font-black uppercase text-[10px] tracking-widest data-[state=active]:bg-white data-[state=active]:shadow-lg transition-all">Volunteer opportunities</TabsTrigger>
             {isStaff && (
               <TabsTrigger value="ledger" className="rounded-2xl px-6 md:px-10 py-3 md:py-4 font-black uppercase text-[10px] tracking-widest data-[state=active]:bg-white data-[state=active]:shadow-lg transition-all">Audit Terminal</TabsTrigger>
             )}
@@ -255,15 +275,17 @@ export default function VolunteerHubPage() {
         </div>
 
         <TabsContent value="board" className="mt-0 outline-none">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {allTasks.map((task) => {
+          <VolunteerBoardFilters view={view} onChange={setView} counts={{all:views.all.length,open:views.open.length,mine:views.mine.length}}/>
+          <div id="volunteer-board-results" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {!views[view].length && <div className="col-span-full rounded-3xl border bg-card px-6 py-10 text-center"><ClipboardList aria-hidden="true" className="mx-auto mb-3 text-primary"/><h3 className="font-black text-xl tracking-tight">{view==='mine'?'No duties assigned to you':view==='open'?'No open duties':'No duties yet'}</h3><p className="mt-2 text-sm text-muted-foreground">{view==='mine'?'When you sign up or a coach assigns you, your duty appears here.':view==='open'?'There are no upcoming duties with spots to fill.':'Game duties and volunteer opportunities will appear here.'}</p>{view!=='all' && <Button variant="outline" className="mt-4 min-h-11 rounded-full" onClick={()=>setView('all')}>View all duties</Button>}</div>}
+            {views[view].map((task) => {
               const signups = Object.values(task.signups || {});
-              const hasSignedUp = !!(task.signups as Record<string, any>)?.[user?.id || ''];
+              const hasSignedUp = myBoardDuty(task,viewerIds);
               const isFull = task.entryType === 'opportunity' ? signups.length >= (task as any).spots : !!task.signups && Object.keys(task.signups).length > 0;
               const isEventTask = task.entryType === 'event_assignment';
 
               return (
-                <Card key={task.id} className="rounded-[4rem] border-none shadow-xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col group hover:shadow-3xl transition-all duration-500 relative">
+                <Card key={task.entryType==="event_assignment"?task.eventId+":"+task.id:task.id} className="rounded-[4rem] border-none shadow-xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col group hover:shadow-3xl transition-all duration-500 relative">
                   {hasSignedUp && (
                     <div className="absolute top-8 right-8 z-20">
                       <div className="bg-green-500 text-white p-2 rounded-full shadow-lg shadow-green-500/20"><CheckCircle2 className="h-5 w-5" /></div>
@@ -293,7 +315,7 @@ export default function VolunteerHubPage() {
                     <div className="pt-6">
                       <div className="space-y-1">
                         <p className="text-[8px] font-black uppercase text-muted-foreground tracking-widest">Logistics</p>
-                        <p className="text-[10px] font-black uppercase truncate">{format(new Date(task.date), 'MMM d, yyyy')}</p>
+                        <p className="text-[10px] font-black uppercase truncate">{format(new Date(/^\d{4}-\d{2}-\d{2}$/.test(task.date)?task.date+'T12:00:00':task.date), 'MMM d, yyyy')}</p>
                       </div>
                     </div>
                     
@@ -309,27 +331,28 @@ export default function VolunteerHubPage() {
                   </CardContent>
 
                   <CardFooter className="p-10 flex flex-col gap-4">
+                    {isStaff && task.entryType==='event_assignment' && task.editableDuty && <Button variant="outline" onClick={()=>setDutyEditor({eventId:task.eventId,id:task.id,title:task.title,prior:task.prior})}>Change volunteer{(signups[0] as any)?.userName ? ' · '+(signups[0] as any).userName : ''}</Button>}
                     {isStaff ? (
                       <div className="flex gap-2 w-full">
-                        <Button className={cn("flex-1 h-14 rounded-[1.5rem] font-black uppercase text-[10px] tracking-widest shadow-xl transition-all", hasSignedUp ? "bg-muted text-muted-foreground" : "bg-black text-white hover:bg-primary shadow-black/10")} onClick={() => signUpForVolunteer(task.id)} disabled={hasSignedUp || isFull}>
+                        <Button className={cn("flex-1 h-14 rounded-3xl font-black uppercase text-[10px] tracking-widest shadow-xl transition-all", hasSignedUp ? "bg-muted text-muted-foreground" : "bg-black text-white hover:bg-primary shadow-black/10")} onClick={() => task.entryType==="event_assignment" ? claimAssignment(task.eventId,task.assignmentId) : signUpForVolunteer(task.id)} disabled={hasSignedUp || isFull}>
                           {hasSignedUp ? "Deployment Confirmed" : isFull ? "Target Met" : "Claim Mission"}
                         </Button>
                         {task.entryType === 'opportunity' && (
-                          <Button variant="outline" size="icon" className="h-14 w-14 rounded-[1.5rem] border-2 group-hover:border-primary/20 transition-all" onClick={() => { setEditingOpp(task as any); setIsEditOpen(true); }}>
+                          <Button variant="outline" size="icon" className="h-14 w-14 rounded-3xl border-2 group-hover:border-primary/20 transition-all" onClick={() => { setEditingOpp(task as any); setIsEditOpen(true); }}>
                             <Edit3 className="h-5 w-5" />
                           </Button>
                         )}
                       </div>
                     ) : (
                       <Button 
-                        disabled={hasSignedUp || isFull || !isParent}
-                        className={cn("w-full h-16 rounded-[2rem] font-black uppercase text-xs tracking-[0.2em] shadow-2xl transition-all active:scale-95", hasSignedUp ? "bg-green-100 text-green-700 shadow-none ring-2 ring-green-500/20" : isFull ? "bg-muted text-muted-foreground grayscale" : "bg-primary text-white shadow-primary/30 hover:bg-black")} 
+                        disabled={hasSignedUp || isFull || (!isEventTask && !isParent)}
+                        className={cn("w-full h-16 rounded-4xl font-black uppercase text-xs tracking-[0.2em] shadow-2xl transition-all active:scale-95", hasSignedUp ? "bg-green-100 text-green-700 shadow-none ring-2 ring-green-500/20" : isFull ? "bg-muted text-muted-foreground grayscale" : "bg-primary text-white shadow-primary/30 hover:bg-black")}
                         onClick={() => {
                           if (isEventTask) claimAssignment((task as any).eventId!, (task as any).assignmentId!);
                           else signUpForVolunteer(task.id);
                         }}
                       >
-                        {hasSignedUp ? "Deployment Confirmed" : isFull ? "Mission Staffed" : !isParent ? "Parents Only" : "Accept Assignment"}
+                        {hasSignedUp ? "Deployment Confirmed" : isFull ? "Mission Staffed" : !isEventTask && !isParent ? "Parents Only" : "Accept Assignment"}
                       </Button>
                     )}
                   </CardFooter>
@@ -357,9 +380,9 @@ export default function VolunteerHubPage() {
                     <tr>
                       <th className="px-12 py-8">Active Personnel</th>
                       <th className="px-8 py-8">Strategic Assignment</th>
-                      <th className="px-8 py-8 text-center">Deployment</th>
+                      <th className="px-8 py-8 text-center">Assignment</th>
                       <th className="px-8 py-8 text-center">Attendance Status</th>
-                      <th className="px-12 py-8 text-right">Action Protocol</th>
+                      <th className="px-12 py-8 text-right">Next steps</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/5">
@@ -409,11 +432,11 @@ export default function VolunteerHubPage() {
 
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
         <DialogContent className="rounded-[4rem] sm:max-w-xl p-0 border-none shadow-3xl overflow-hidden bg-white">
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-12 space-y-10">
             <div className="space-y-2">
-              <Badge className="bg-primary/10 text-primary border-none font-black text-[9px] px-4 rounded-full">Strategic Deployment</Badge>
-              <DialogHeader><DialogTitle className="text-4xl font-black uppercase tracking-tighter italic">Create Mission</DialogTitle></DialogHeader>
+              <Badge className="bg-primary/10 text-primary border-none font-black text-[9px] px-4 rounded-full">Volunteer opportunity</Badge>
+              <DialogHeader><DialogTitle className="text-4xl font-black uppercase tracking-tighter italic">Create volunteer opportunity</DialogTitle></DialogHeader>
             </div>
             
             <div className="space-y-6">
@@ -423,7 +446,7 @@ export default function VolunteerHubPage() {
               </div>
               <div className="grid grid-cols-2 gap-6">
                 <div className="space-y-3">
-                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Deployment Date</Label>
+                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Start date</Label>
                   <DatePicker 
                     date={newOpp.date} 
                     setDate={d => setNewOpp({ ...newOpp, date: d })} 
@@ -438,11 +461,11 @@ export default function VolunteerHubPage() {
               </div>
               <div>
                 <div className="space-y-2">
-                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1 opacity-50">Intelligence (Start Time)</Label>
+                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1 opacity-50">Start time</Label>
                   <Input type="time" value={newOpp.startTime} onChange={e => setNewOpp({...newOpp, startTime: e.target.value})} className="h-14 rounded-2xl border-2 font-black shadow-sm" />
                 </div>
               </div>
-              <div className="flex items-center justify-between p-6 bg-muted/20 rounded-[2rem] border-2 border-transparent hover:border-black/5 transition-all">
+              <div className="flex items-center justify-between p-6 bg-muted/20 rounded-4xl border-2 border-transparent hover:border-black/5 transition-all">
                 <div className="space-y-1">
                   <p className="text-xs font-black uppercase tracking-tight leading-none">Public Outreach</p>
                   <p className="text-[9px] font-bold text-muted-foreground uppercase opacity-60">Allow external enrollment via secure portal</p>
@@ -461,16 +484,16 @@ export default function VolunteerHubPage() {
 
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
         <DialogContent className="rounded-[4rem] sm:max-w-xl p-0 border-none shadow-3xl overflow-hidden bg-white">
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-12 space-y-10">
             <div className="space-y-2">
-              <Badge className="bg-primary/10 text-primary border-none font-black text-[9px] px-4 rounded-full">Refine Deployment</Badge>
-              <DialogHeader><DialogTitle className="text-4xl font-black uppercase tracking-tighter italic">Edit Mission</DialogTitle></DialogHeader>
+              <Badge className="bg-primary/10 text-primary border-none font-black text-[9px] px-4 rounded-full">Edit event</Badge>
+              <DialogHeader><DialogTitle className="text-4xl font-black uppercase tracking-tighter italic">Edit volunteer opportunity</DialogTitle></DialogHeader>
             </div>
             {editingOpp && (
               <div className="space-y-6">
                 <div className="space-y-2">
-                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1 opacity-50">Mission Title</Label>
+                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1 opacity-50">Opportunity name</Label>
                   <Input value={editingOpp.title} onChange={e => setEditingOpp({...editingOpp, title: e.target.value})} className="h-16 rounded-2xl border-2 font-black text-lg focus:ring-primary shadow-sm" />
                 </div>
                 <div className="grid grid-cols-2 gap-6">
@@ -490,7 +513,7 @@ export default function VolunteerHubPage() {
                 </div>
                 <div>
                    <div className="space-y-2">
-                    <Label className="text-[10px] font-black uppercase tracking-widest ml-1 opacity-50">Start Intelligence</Label>
+                    <Label className="text-[10px] font-black uppercase tracking-widest ml-1 opacity-50">Start time</Label>
                     <Input type="time" value={(editingOpp as any).startTime || '09:00'} onChange={e => setEditingOpp({...editingOpp, startTime: e.target.value} as any)} className="h-14 rounded-2xl border-2 font-black shadow-sm" />
                   </div>
                 </div>

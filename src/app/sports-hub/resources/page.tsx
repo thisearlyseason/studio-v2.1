@@ -1,5 +1,6 @@
 'use client';
 
+import { WORKBOOKS } from '@/lib/sports-hub-workbooks';
 import React from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
@@ -127,9 +128,7 @@ function ResourceRow({ resource }: { resource: Resource }) {
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          <span className="text-xs text-muted-foreground font-bold hidden sm:flex items-center gap-1">
-            <Eye className="h-3 w-3" /> {resource.downloadCount.toLocaleString()}
-          </span>
+          
           <Button variant="outline" size="sm" className="font-black text-xs uppercase tracking-widest gap-1.5 h-8 rounded-lg hover:text-primary hover:border-primary">
             {resource.isVideo ? <><Video className="h-3 w-3" /> Watch</> : <><Eye className="h-3 w-3" /> View Resource</>}
           </Button>
@@ -155,8 +154,9 @@ export default function ResourcesPage() {
           </div>
         </div>
         <p className="text-muted-foreground font-medium max-w-xl mt-2">
-          The Squad&apos;s original resource library. Practice plans, drills, templates, and guides — built by coaches, for coaches.
+          A sports resource library is a collection of practice plans, drills, templates and operating guides. Choose a resource for your next session or event.
         </p>
+        <figure className="mt-5 max-w-md"><Link href="/sports-hub/guides/drill" className="block underline"><img src="/how-to/screenshots/drill-view.webp" width="1440" height="1000" loading="lazy" alt="A drill in the demo practice workspace" className="h-auto w-full rounded-xl border" /><span className="mt-2 inline-block">Find a drill for your next practice</span></Link><figcaption className="text-xs text-muted-foreground">Demo workspace</figcaption></figure>
       </motion.div>
 
       {/* Browse by Type */}
@@ -183,7 +183,7 @@ export default function ResourcesPage() {
       {/* Most Viewed */}
       <motion.section initial="hidden" whileInView="visible" viewport={{ once: true }} variants={fadeUp}>
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-black uppercase tracking-tighter">Most Viewed</h2>
+          <h2 className="text-xl font-black uppercase tracking-tighter">Practice and game-day resources</h2>
           <Link href="/sports-hub/playbook">
             <Button variant="ghost" size="sm" className="font-black text-xs uppercase tracking-widest gap-1.5 text-muted-foreground hover:text-primary">
               Full Playbook <ArrowRight className="h-3.5 w-3.5" />
@@ -192,7 +192,7 @@ export default function ResourcesPage() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {RESOURCES
-            .sort((a, b) => b.downloadCount - a.downloadCount)
+            .filter(resource => ['practice-plan', 'game-day-checklist'].includes(resource.type))
             .slice(0, 6)
             .map(resource => (
               <Link key={resource.id} href={`/sports-hub/resources/${resource.id}`} className="group">
@@ -201,9 +201,7 @@ export default function ResourcesPage() {
                     <span className="text-[8px] font-black uppercase tracking-[0.15em] px-2 py-0.5 rounded-full bg-primary/10 text-primary">
                       {TYPE_LABELS[resource.type] || resource.type}
                     </span>
-                    <span className="text-xs font-bold text-muted-foreground flex items-center gap-1">
-                      <Eye className="h-3 w-3" /> {resource.downloadCount.toLocaleString()}
-                    </span>
+                    
                   </div>
                   <p className="font-black text-sm leading-snug group-hover:text-primary transition-colors flex-1">{resource.title}</p>
                   <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/40">
@@ -233,6 +231,12 @@ export default function ResourcesPage() {
         </div>
       </motion.section>
 
+      <section aria-label="Resources by topic" className="mb-10"><h2 className="mb-3 text-xl font-bold">Resources by topic</h2>
+        <ul className="mb-5 grid gap-2 sm:grid-cols-2">{Object.entries(WORKBOOKS).map(([topic,[title]])=><li key={topic}><Link className="underline" href={'/sports-hub/guides/'+topic}>{title}</Link></li>)}</ul>
+        {Object.entries(RESOURCES_BY_TYPE).map(([type, items]) => <details key={type} className="border-t py-2">
+          <summary className="cursor-pointer capitalize">{type.replaceAll('-', ' ')} ({items.length})</summary>
+          <ul className="grid gap-2 py-3 sm:grid-cols-2">{items.map(resource=><li key={resource.id}><Link className="underline" href={`/sports-hub/resources/${resource.id}`}>{resource.title}</Link></li>)}</ul>
+        </details>)}</section>
       {/* CTA to Full Playbook */}
       <motion.section initial="hidden" whileInView="visible" viewport={{ once: true }} variants={fadeUp}>
         <div className="relative overflow-hidden rounded-3xl hero-gradient p-8 md:p-12 text-center">

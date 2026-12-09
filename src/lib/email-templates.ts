@@ -118,10 +118,11 @@ export function verificationEmail({ name, email, verificationLink }: {
   name?: string;
   email: string;
   verificationLink: string;
-}): { subject: string; html: string } {
+}): { subject: string; html: string; text: string } {
   const greeting = name?.trim() ? `Hi ${escapeHtml(name.trim())},` : 'Welcome to The Squad Pro,';
   return {
     subject: `Verify your ${BRAND_NAME} email`,
+    text: `Verify your email for The Squad by opening this link:\n\n${verificationLink}\n\nIf you did not create this account, ignore this email.`,
     html: layout('Verify Your Email', `
       <p style="margin:0 0 10px;font-size:20px;font-weight:900;color:#18181b;">${greeting}</p>
       <p style="margin:0 0 24px;font-size:15px;color:#52525b;line-height:1.65;">
@@ -131,7 +132,11 @@ export function verificationEmail({ name, email, verificationLink }: {
         <p style="margin:0;color:#6d28d9;font-size:11px;font-weight:900;letter-spacing:0.12em;text-transform:uppercase;">Secure account activation</p>
         <p style="margin:8px 0 0;color:#52525b;font-size:13px;line-height:1.55;">This one-time link verifies your address. The Squad Pro will never ask you to send a password by email.</p>
       </div>
-      ${btn('Verify My Email', verificationLink)}
+      <table role="presentation" align="center" cellspacing="0" cellpadding="0" style="margin:24px auto"><tr><td bgcolor="#bd1426" style="border-radius:12px;text-align:center">
+        <a href="${escapeHtml(verificationLink)}" style="display:block;border:14px solid #bd1426;border-left-width:28px;border-right-width:28px;border-radius:12px;background:#bd1426;color:#fff;font:bold 16px Arial,sans-serif;text-decoration:none">Verify My Email</a>
+      </td></tr></table>
+      <p style="font-size:14px;line-height:1.5;color:#353d49">If the button does not open, copy this entire link into your browser:<br>
+        <a href="${escapeHtml(verificationLink)}" style="color:#153a65;text-decoration:underline;word-break:break-all">${escapeHtml(verificationLink)}</a></p>
       <p style="margin:0;font-size:12px;color:#71717a;text-align:center;line-height:1.6;">
         If you didn't create this account, you can safely ignore this message.
       </p>

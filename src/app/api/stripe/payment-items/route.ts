@@ -1,3 +1,4 @@
+import { getSeasonAuthority, checkSeasonWrite } from '@/lib/server-season-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { getStripe } from '@/lib/stripe-client';
@@ -9,6 +10,7 @@ import {
   readJsonBodyWithLimit,
   RequestBodyError,
 } from '@/lib/server-request-guards';
+import { storePurchaseResponse } from '@/lib/store-request-guard';
 
 /**
  * Payment Items API — manages payable items that coaches/organizers create for
@@ -42,6 +44,8 @@ const SAFE_OPERATION_ID = /^[A-Za-z0-9_-]{16,100}$/;
  */
 // ── POST — create a payment item ──────────────────────────────────────────────
 export async function POST(req: NextRequest) {
+  const blocked = storePurchaseResponse();
+  if (blocked) return blocked;
   const auth = await verifyFirebaseToken(req);
   if (auth instanceof NextResponse) return auth;
 
@@ -124,6 +128,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: access.error }, { status: access.status });
     }
 
+    const season = await getSeasonAuthority(teamId,auth.uid,auth.role,req.headers,true, auth);
+    if (!season || season.status !== 'current') return NextResponse.json({error:'Open the current season to manage payments.'},{status:403});
     // Resolve which Stripe account to use (shared hub or per-squad)
     const { connectAccountId, isHubAccount, hubTeamName, squadName } =
       await resolveTeamConnectAccount(teamId);
@@ -137,10 +143,7 @@ export async function POST(req: NextRequest) {
 
     const teamName = access.team?.name || 'the team';
     const stripe = getStripe();
-    const itemRef = adminDb
-      .collection('teams')
-      .doc(teamId)
-      .collection('paymentItems')
+    const itemRef = season.collection('paymentItems')
       .doc(operationId);
     const existingItem = await itemRef.get();
     if (existingItem.exists && existingItem.data()?.stripePaymentLinkUrl) {
@@ -150,6 +153,7 @@ export async function POST(req: NextRequest) {
     // Build metadata — include squad info when routing through hub account
     const productMetadata: Record<string, string> = {
       firebase_team_id: teamId,
+      ...(season.seasonId === 'original' ? {} : {firebase_season_id:season.seasonId}),
       firebase_payment_item_id: itemRef.id,
       firebase_user_id: userId,
       category,
@@ -191,12 +195,14 @@ export async function POST(req: NextRequest) {
         },
         metadata: {
           firebase_team_id: teamId,
+      ...(season.seasonId === 'original' ? {} : {firebase_season_id:season.seasonId}),
           firebase_payment_item_id: itemRef.id,
           firebase_user_id: userId,
           payment_item_category: category,
           ...(isHubAccount && squadName ? { squad_name: squadName } : {}),
         },
-        invoice_creation: { enabled: true },
+        payment_intent_data: { metadata: productMetadata },
+        invoice_creation: { enabled: true, invoice_data: { footer: 'The Squad by Gameday Sports' } },
       },
       { stripeAccount: connectAccountId, idempotencyKey: `payment-item:${operationId}:link` }
     );
@@ -223,7 +229,7 @@ export async function POST(req: NextRequest) {
       createdBy: userId,
       isActive: true,
     };
-    await itemRef.set(item);
+    await adminDb.runTransaction(async tx => { await checkSeasonWrite(tx,season); tx.set(itemRef,item); });
 
     return NextResponse.json({ item }, { status: 201 });
   } catch (err: any) {
@@ -248,36 +254,14 @@ export async function GET(req: NextRequest) {
 
     if (!teamId || teamId.includes('/') || teamId.length > 200) return NextResponse.json({ error: 'Missing or invalid teamId.' }, { status: 400 });
 
-    const teamSnap = await adminDb.collection('teams').doc(teamId).get();
-    if (!teamSnap.exists) return NextResponse.json({ error: 'Team not found.' }, { status: 404 });
-
-    const teamData = teamSnap.data()!;
-    const isOwner = teamData.ownerUserId === auth.uid;
-    if (!isOwner) {
-      const membersRef = adminDb.collection('teams').doc(teamId).collection('members');
-      const [directMember, linkedMembers] = await Promise.all([
-        membersRef.doc(auth.uid).get(),
-        membersRef.where('userId', '==', auth.uid).limit(10).get(),
-      ]);
-      const isSuperAdmin = auth.role === 'superadmin';
-      const isActiveMember = [directMember, ...linkedMembers.docs].some(member => {
-        if (!member.exists) return false;
-        const data = member.data() || {};
-        return data.status !== 'removed' && data.isDeleted !== true;
-      });
-
-      if (!isActiveMember && !isSuperAdmin) {
-        return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
-      }
-    }
+    const season = await getSeasonAuthority(teamId,auth.uid,auth.role,req.headers,false, auth);
+    if (!season) return NextResponse.json({error:'Team payment access required.'},{status:403});
 
     // Query with composite index (isActive + createdAt). Falls back to simple
     // query without orderBy if the index isn't built yet.
     let items: FirebaseFirestore.DocumentData[] = [];
     try {
-      const itemsSnap = await adminDb
-        .collection('teams').doc(teamId)
-        .collection('paymentItems')
+      const itemsSnap = await season.collection('paymentItems')
         .where('isActive', '==', true)
         .orderBy('createdAt', 'desc')
         .get();
@@ -286,9 +270,7 @@ export async function GET(req: NextRequest) {
       if (indexErr.code === 9 || indexErr.message?.includes('index')) {
         // Index not yet built — fall back to unordered query
         console.warn('[stripe/payment-items GET] Index not ready, falling back:', indexErr.message?.slice(0, 120));
-        const fallbackSnap = await adminDb
-          .collection('teams').doc(teamId)
-          .collection('paymentItems')
+        const fallbackSnap = await season.collection('paymentItems')
           .where('isActive', '==', true)
           .get();
         items = fallbackSnap.docs.map(d => d.data())
@@ -333,7 +315,9 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: access.error }, { status: access.status });
     }
 
-    const itemRef = adminDb.collection('teams').doc(teamId).collection('paymentItems').doc(itemId);
+    const season = await getSeasonAuthority(teamId,auth.uid,auth.role,req.headers,true, auth);
+    if (!season || season.status !== 'current') return NextResponse.json({error:'Open the current season to manage payments.'},{status:403});
+    const itemRef = season.collection('paymentItems').doc(itemId);
     const itemSnap = await itemRef.get();
     if (!itemSnap.exists) return NextResponse.json({ error: 'Payment item not found.' }, { status: 404 });
 
@@ -355,7 +339,7 @@ export async function DELETE(req: NextRequest) {
       }
     }
 
-    await itemRef.update({ isActive: false, updatedAt: new Date().toISOString() });
+    await adminDb.runTransaction(async tx => { await checkSeasonWrite(tx,season); tx.update(itemRef,{isActive:false,updatedAt:new Date().toISOString()}); });
     return NextResponse.json({ success: true });
   } catch (err: any) {
     if (err instanceof RequestBodyError) return NextResponse.json({ error: err.message }, { status: err.status });

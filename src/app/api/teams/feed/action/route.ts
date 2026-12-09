@@ -1,10 +1,12 @@
+import { hasBlockBetween } from '@/lib/server-moderation';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { verifyFirebaseToken } from '@/lib/api-auth';
-import { getTeamAuthority, isParentMember } from '@/lib/server-team-access';
+import { getSeasonAuthority, checkSeasonWrite, SeasonClosed, seasonBatch } from '@/lib/server-season-access';
+import { isParentMember } from '@/lib/server-team-access';
 import { createHash } from 'node:crypto';
 import { canReadFeedAudience, decodeFeedImage, feedAudience } from '@/lib/feed-policy';
-import { feedMediaFile } from '@/lib/server-feed-media';
+import { feedMediaFile, feedMediaPath } from '@/lib/server-feed-media';
 import { isTeamModuleEnabled } from '@/lib/team-module-visibility';
 import {
   enforceUserRateLimit,
@@ -17,6 +19,8 @@ const ACTIONS = new Set([
   'create-post',
   'create-comment',
   'delete-post',
+  'pin-post',
+  'unpin-post',
   'delete-comment',
   'toggle-like',
   'vote',
@@ -31,8 +35,8 @@ function safeImage(value: unknown): string | null {
   return value.startsWith('data:image/') || /^https:\/\//i.test(value) ? value : null;
 }
 
-async function readAuthority(teamId: string, auth: {uid: string; role?: string}) {
-  const authority = await getTeamAuthority(teamId, auth.uid, auth.role);
+async function readAuthority(teamId: string, auth: {uid: string; role?: string; email?:string; emailVerified?:boolean}, req: NextRequest) {
+  const authority = await getSeasonAuthority(teamId, auth.uid, auth.role, req.headers, req.method !== 'GET', auth);
   if (!authority || (!authority.isOwner && !authority.isSuperAdmin && !authority.member) ||
       !isTeamModuleEnabled({key:'feed'}, authority.teamData.features) ||
       (isParentMember(authority.member?.data) && authority.teamData.parentFeedEnabled === false)) return null;
@@ -46,29 +50,34 @@ export async function GET(req: NextRequest) {
   const teamId = params.get('teamId') || '';
   const postId = params.get('postId') || '';
   if (!validId(teamId) || (postId && !validId(postId))) return NextResponse.json({error:'Invalid feed request.'},{status:400});
-  const authority = await readAuthority(teamId,auth);
+  const authority = await readAuthority(teamId,auth,req);
   if (!authority) return NextResponse.json({error:'Feed unavailable.'},{status:403});
   const visible = (data: Record<string,unknown>) => canReadFeedAudience(data.audience,authority.isStaff,isParentMember(authority.member?.data));
-  const feed = authority.teamRef.collection('feedPosts');
+  const feed = authority.collection('feedPosts');
   const headers = {'Cache-Control':'private, no-store'};
   if (postId) {
     const post = await feed.doc(postId).get();
     if (!post.exists || !visible(post.data() || {})) return NextResponse.json({error:'Post unavailable.'},{status:404});
     if (params.get('media') === '1') {
       const data = post.data() || {};
-      if (data.imagePath !== `teams/${teamId}/feed/${postId}/image`) return NextResponse.json({error:'Image unavailable.'},{status:404});
-      const file = feedMediaFile(teamId,postId);
+      if (data.imagePath !== feedMediaPath(teamId,postId,authority.seasonId)) return NextResponse.json({error:'Image unavailable.'},{status:404});
+      const file = feedMediaFile(teamId,postId,authority.seasonId);
       if (!(await file.exists())[0]) return NextResponse.json({error:'Image unavailable.'},{status:404});
       const [metadata] = await file.getMetadata();
       if (Number(metadata.size) > 5 * 1024 * 1024 || !/^image\/(png|jpeg|gif|webp)$/.test(metadata.contentType || '')) return NextResponse.json({error:'Image unavailable.'},{status:404});
       const [bytes] = await file.download();
       return new NextResponse(new Uint8Array(bytes),{headers:{...headers,'Content-Type':metadata.contentType!,'X-Content-Type-Options':'nosniff'}});
     }
-    const comments = await feed.doc(postId).collection('comments').orderBy('createdAt','asc').limit(50).get();
+    const comments = await feed.doc(postId).collection(authority.seasonId === 'original' ? 'comments' : 'seasonComments').orderBy('createdAt','asc').limit(50).get();
     return NextResponse.json({comments:comments.docs.map(doc=>({...doc.data(),id:doc.id}))},{headers});
   }
   const posts = await feed.orderBy('createdAt','desc').limit(100).get();
-  return NextResponse.json({posts:posts.docs.filter(doc=>visible(doc.data())).slice(0,20).map(doc=>({...doc.data(),id:doc.id}))},{headers});
+  const pinId = authority.teamData.pinnedFeedPostId;
+  const pin = validId(pinId) ? posts.docs.find(doc => doc.id === pinId) ?? await feed.doc(pinId).get() : null;
+  const visiblePin = pin?.exists && visible(pin.data() || {}) ? pin : null;
+  const recent = posts.docs.filter(doc => doc.id !== visiblePin?.id && visible(doc.data()));
+  const ordered = visiblePin ? [visiblePin, ...recent] : recent;
+  return NextResponse.json({posts:ordered.slice(0,20).map(doc => ({...doc.data(), id:doc.id, isPinned:doc.id === visiblePin?.id}))},{headers});
 }
 
 export async function POST(req: NextRequest) {
@@ -88,7 +97,7 @@ export async function POST(req: NextRequest) {
     const limited = await enforceUserRateLimit(auth.uid, 'team-feed-action', 120, 5 * 60 * 1000);
     if (limited) return limited;
 
-    const authority = await readAuthority(teamId, auth);
+    const authority = await readAuthority(teamId, auth, req);
     if (!authority) {
       return NextResponse.json({ error: 'You are no longer an active squad member.' }, { status: 403 });
     }
@@ -105,10 +114,10 @@ export async function POST(req: NextRequest) {
       'Squad Member'
     ).slice(0, 120);
     const authorAvatar = String(profile.data()?.avatar || profile.data()?.avatarUrl || '').slice(0, 2_000);
-    const feed = authority.teamRef.collection('feedPosts');
+    const feed = authority.collection('feedPosts');
     if (body.idempotencyKey !== undefined && !validId(body.idempotencyKey)) return NextResponse.json({error:'Invalid request identity.'},{status:400});
     const requestId = validId(body.idempotencyKey) ? `feed_${createHash('sha256').update(`${auth.uid}:${action}:${body.idempotencyKey}`).digest('hex')}` : null;
-    const receiptRef = requestId ? authority.teamRef.collection('feedOperations').doc(requestId) : null;
+    const receiptRef = requestId ? authority.collection('feedOperations').doc(requestId) : null;
     const requestHash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
     if (receiptRef) {
       const prior = await receiptRef.get();
@@ -141,9 +150,9 @@ export async function POST(req: NextRequest) {
       }
 
       const ref = requestId ? feed.doc(requestId) : feed.doc();
-      const imagePath = image ? `teams/${teamId}/feed/${ref.id}/image` : null;
+      const imagePath = image ? feedMediaPath(teamId,ref.id,authority.seasonId) : null;
       if (image) {
-        try { await feedMediaFile(teamId,ref.id).save(image.bytes,{resumable:false,metadata:{contentType:image.contentType,cacheControl:'private, no-store'},preconditionOpts:{ifGenerationMatch:0}}); }
+        try { await feedMediaFile(teamId,ref.id,authority.seasonId).save(image.bytes,{resumable:false,metadata:{contentType:image.contentType,cacheControl:'private, no-store'},preconditionOpts:{ifGenerationMatch:0}}); }
         catch (error) { if ((error as {code?: number}).code === 412) throw new Error('REQUEST_CONFLICT'); throw error; }
       }
       const value = {
@@ -170,6 +179,7 @@ export async function POST(req: NextRequest) {
         } : {}),
       };
       try { await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,authority);
         if (receiptRef) {
           const prior = await transaction.get(receiptRef);
           if (prior.exists) { if (prior.data()?.requestHash !== requestHash) throw new Error('REQUEST_CONFLICT'); return; }
@@ -178,7 +188,7 @@ export async function POST(req: NextRequest) {
         if (receiptRef) transaction.create(receiptRef,{requestHash,result:{success:true,postId:ref.id},createdAt:new Date().toISOString()});
       }); } catch (error) {
         // Never delete an object after an uncertain commit that actually persisted.
-        if (image && !(await ref.get()).exists) await feedMediaFile(teamId,ref.id).delete({ignoreNotFound:true});
+        if (image && !(await ref.get()).exists) await feedMediaFile(teamId,ref.id,authority.seasonId).delete({ignoreNotFound:true});
         throw error;
       }
       return NextResponse.json({ success: true, postId: ref.id }, { status: 201 });
@@ -186,6 +196,24 @@ export async function POST(req: NextRequest) {
 
     if (!postId) return NextResponse.json({ error: 'A valid post is required.' }, { status: 400 });
     const postRef = feed.doc(postId);
+    if (action === 'pin-post' || action === 'unpin-post') {
+      if (!authority.isStaff) return NextResponse.json({error:'Only team staff can pin posts.'},{status:403});
+      await adminDb.runTransaction(async tx => {
+        const team = await tx.get(authority.teamRef);
+        const post = await tx.get(postRef);
+        if (!post.exists || !canReadFeedAudience(post.data()?.audience,authority.isStaff,isParent)) throw new Error('NOT_FOUND');
+        if (action === 'pin-post' || team.data()?.pinnedFeedPostId === postId) {
+          tx.update(authority.teamRef, {pinnedFeedPostId:action === 'pin-post' ? postId : null});
+        }
+      });
+      return NextResponse.json({success:true});
+    }
+    if (['create-comment', 'toggle-like', 'vote'].includes(action)) {
+      const post = await postRef.get();
+      if (post.exists && await hasBlockBetween(auth.uid, String(post.data()?.authorId || ''))) {
+        return NextResponse.json({ error: 'Interaction with this user is blocked.' }, { status: 403 });
+      }
+    }
 
     if (action === 'create-comment') {
       if (!canComment) return NextResponse.json({ error: 'Comments are disabled for this account.' }, { status: 403 });
@@ -194,7 +222,7 @@ export async function POST(req: NextRequest) {
       const post = await postRef.get();
       if (!post.exists) return NextResponse.json({ error: 'Post not found.' }, { status: 404 });
       if (!canReadFeedAudience(post.data()?.audience,authority.isStaff,isParent)) return NextResponse.json({error:'Post unavailable.'},{status:404});
-      const ref = requestId ? postRef.collection('comments').doc(requestId) : postRef.collection('comments').doc();
+      const ref = requestId ? postRef.collection(authority.seasonId === 'original' ? 'comments' : 'seasonComments').doc(requestId) : postRef.collection(authority.seasonId === 'original' ? 'comments' : 'seasonComments').doc();
       const value = {
         id: ref.id,
         postId,
@@ -204,6 +232,7 @@ export async function POST(req: NextRequest) {
         createdAt: new Date().toISOString(),
       };
       await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,authority);
         if (receiptRef) {
           const prior = await transaction.get(receiptRef);
           if (prior.exists) { if (prior.data()?.requestHash !== requestHash) throw new Error('REQUEST_CONFLICT'); return; }
@@ -220,35 +249,37 @@ export async function POST(req: NextRequest) {
       if (!authority.isStaff && post.data()?.authorId !== auth.uid) {
         return NextResponse.json({ error: 'Only the author or squad staff can remove this post.' }, { status: 403 });
       }
-      const comments = await postRef.collection('comments').limit(400).get();
+      const comments = await postRef.collection(authority.seasonId === 'original' ? 'comments' : 'seasonComments').limit(400).get();
       if (comments.size >= 400) {
         return NextResponse.json({ error: 'This post has too many comments to remove in one operation.' }, { status: 409 });
       }
-      const batch = adminDb.batch();
+      const batch = seasonBatch(authority);
       comments.docs.forEach(comment => batch.delete(comment.ref));
-      if (post.data()?.imagePath === `teams/${teamId}/feed/${postId}/image`) await feedMediaFile(teamId,postId).delete({ignoreNotFound:true});
-      batch.set(authority.teamRef.collection('feedAudit').doc(),{action:'delete-post',postId,actorId:auth.uid,authorId:post.data()?.authorId,moderation:post.data()?.authorId !== auth.uid,createdAt:new Date().toISOString()});
+
+      batch.set(authority.collection('feedAudit').doc(),{action:'delete-post',postId,actorId:auth.uid,authorId:post.data()?.authorId,moderation:post.data()?.authorId !== auth.uid,createdAt:new Date().toISOString()});
       batch.delete(postRef);
       await batch.commit();
+      if (post.data()?.imagePath === feedMediaPath(teamId,postId,authority.seasonId)) await feedMediaFile(teamId,postId,authority.seasonId).delete({ignoreNotFound:true});
       return NextResponse.json({ success: true });
     }
 
     if (action === 'delete-comment') {
       if (!commentId) return NextResponse.json({ error: 'A valid comment is required.' }, { status: 400 });
-      const ref = postRef.collection('comments').doc(commentId);
+      const ref = postRef.collection(authority.seasonId === 'original' ? 'comments' : 'seasonComments').doc(commentId);
       const comment = await ref.get();
       if (!comment.exists) return NextResponse.json({ error: 'Comment not found.' }, { status: 404 });
       if (!authority.isStaff && comment.data()?.authorId !== auth.uid) {
         return NextResponse.json({ error: 'Only the author or squad staff can remove this comment.' }, { status: 403 });
       }
-      const batch = adminDb.batch();
+      const batch = seasonBatch(authority);
       batch.delete(ref);
-      batch.set(authority.teamRef.collection('feedAudit').doc(),{action:'delete-comment',postId,commentId,actorId:auth.uid,authorId:comment.data()?.authorId,moderation:comment.data()?.authorId !== auth.uid,createdAt:new Date().toISOString()});
+      batch.set(authority.collection('feedAudit').doc(),{action:'delete-comment',postId,commentId,actorId:auth.uid,authorId:comment.data()?.authorId,moderation:comment.data()?.authorId !== auth.uid,createdAt:new Date().toISOString()});
       await batch.commit();
       return NextResponse.json({ success: true });
     }
 
     await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,authority);
       const post = await transaction.get(postRef);
       if (!post.exists) throw new Error('NOT_FOUND');
       const data = post.data() || {};
@@ -287,6 +318,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (error instanceof SeasonClosed) return NextResponse.json({error:error.message},{status:409});
     if (error instanceof RequestBodyError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

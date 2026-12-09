@@ -1,13 +1,16 @@
-import { randomBytes } from 'crypto';
+import { availableTeamPlan } from '@/lib/server-team-entitlements';
+import { generateTeamJoinCode } from '@/lib/team-join-code';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken, assertNonAnonymous } from '@/lib/api-auth';
 import { adminDb } from '@/lib/firebase-admin';
-import {
-  accountCreationLimit,
-  normalizeCreationText,
-} from '@/lib/account-creation-policy';
+import { normalizeCreationText } from '@/lib/account-creation-policy';
 import { readJsonBodyWithLimit, RequestBodyError } from '@/lib/server-request-guards';
 import { buildWaiverVersionIdentity } from '@/lib/waiver-security';
+import { AccountOwnershipError, readOwnershipAccounts } from '@/lib/server-account-ownership';
+
+// Starter teams do not consume paid squad seats. Keep the existing maximum
+// account resource bound alongside the transactional Pro seat check.
+const MAX_OWNED_TEAMS = 100;
 
 const ALLOWED_TYPES = new Set([
   'adult',
@@ -17,12 +20,6 @@ const ALLOWED_TYPES = new Set([
   'school',
   'school_squad',
 ]);
-
-function inviteCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = randomBytes(10);
-  return [...bytes].map(byte => alphabet[byte % alphabet.length]).join('');
-}
 
 export async function POST(request: NextRequest) {
   const auth = await verifyFirebaseToken(request);
@@ -37,6 +34,7 @@ export async function POST(request: NextRequest) {
     if (!ALLOWED_TYPES.has(type)) {
       return NextResponse.json({ error: 'Unsupported team type.' }, { status: 400 });
     }
+    const sport = normalizeCreationText(input.sport, {field:'sport',max:60,optional:true});
     const position = normalizeCreationText(input.position, {
       field: 'position',
       max: 60,
@@ -87,7 +85,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const ownerRef = adminDb.collection('users').doc(requestedOwnerId);
     const ownedTeamsQuery = adminDb
       .collection('teams')
       .where('ownerUserId', '==', requestedOwnerId);
@@ -100,17 +97,27 @@ export async function POST(request: NextRequest) {
       .doc(teamId);
     const memberRef = teamRef.collection('members').doc(auth.uid);
     const now = new Date().toISOString();
-    const code = inviteCode();
+    const code = generateTeamJoinCode();
 
-    await adminDb.runTransaction(async transaction => {
-      const [ownerSnapshot, ownedTeams] = await Promise.all([
-        transaction.get(ownerRef),
+    const isPro = await adminDb.runTransaction(async transaction => {
+      const [accounts, ownedTeams] = await Promise.all([
+        readOwnershipAccounts(adminDb, transaction, requestedOwnerId, auth.uid),
         transaction.get(ownedTeamsQuery),
       ]);
-      if (!ownerSnapshot.exists) throw new Error('OWNER_PROFILE_MISSING');
-      const limit = auth.role === 'superadmin' ? 100 : accountCreationLimit(ownerSnapshot.data());
-      if (ownedTeams.size >= limit) throw new Error('TEAM_LIMIT_REACHED');
+      if (requestedOwnerId !== auth.uid) {
+        const school = (await transaction.get(adminDb.collection('teams').doc(schoolId!))).data();
+        if (school?.ownerUserId !== requestedOwnerId || !Array.isArray(school.schoolAdminIds) || !school.schoolAdminIds.includes(auth.uid)) {
+          throw new AccountOwnershipError('Organization authorization changed. Please refresh and try again.');
+        }
+      }
+      if (ownedTeams.size >= MAX_OWNED_TEAMS) throw new Error('TEAM_LIMIT_REACHED');
 
+      const allocation = input.requestPro === true
+        ? availableTeamPlan(accounts.owner.data() || {}, ownedTeams.docs, teamId)
+        : null;
+      if (input.requirePro === true && allocation && 'error' in allocation) throw new Error(allocation.error);
+      const planId = allocation && 'planId' in allocation ? allocation.planId : 'free';
+      const isPro = planId !== 'free';
       const baseTeam = {
         id: teamId,
         teamName: name,
@@ -118,15 +125,16 @@ export async function POST(request: NextRequest) {
         teamCode: code,
         inviteCode: code,
         type,
-        sport: type === 'school' || type === 'school_squad' ? 'Basketball' : 'General',
+        sport: sport || (type === 'school' || type === 'school_squad' ? 'Basketball' : 'General'),
         ...(description ? { description } : {}),
         createdBy: auth.uid,
         ownerUserId: requestedOwnerId,
-        planId: 'free',
-        isPro: false,
+        planId,
+        isPro,
         createdAt: now,
         ...(schoolId ? { schoolId } : {}),
       };
+      accounts.fence();
       transaction.create(teamRef, baseTeam);
       transaction.set(creatorMembershipRef, {
         teamId,
@@ -135,8 +143,8 @@ export async function POST(request: NextRequest) {
         code,
         joinedAt: now,
         type,
-        isPro: false,
-        planId: 'free',
+        isPro,
+        planId,
         ...(schoolId ? { schoolId } : {}),
         ownerUserId: requestedOwnerId,
       });
@@ -188,17 +196,23 @@ export async function POST(request: NextRequest) {
           ...(schoolId ? { schoolId } : {}),
         });
       }
+      return isPro;
     });
 
-    return NextResponse.json({ teamId, code }, { status: 201 });
+    return NextResponse.json({ teamId, code, isPro }, { status: 201 });
   } catch (error) {
+    if (error instanceof AccountOwnershipError) return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof RequestBodyError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     const code = error instanceof Error ? error.message : 'TEAM_CREATE_FAILED';
+    if (code === 'NO_PAID_PLAN' || code === 'NO_SEATS') {
+      const error = code === 'NO_SEATS' ? 'All Pro slots are assigned. Release a slot or add capacity in Billing.' : 'An active paid subscription is required to create a Pro team.';
+      return NextResponse.json({ error }, { status: 409 });
+    }
     if (code === 'TEAM_LIMIT_REACHED') {
       return NextResponse.json(
-        { error: 'Your account has reached its team limit.' },
+        { error: `Your account has reached the maximum of ${MAX_OWNED_TEAMS} teams.` },
         { status: 409 }
       );
     }

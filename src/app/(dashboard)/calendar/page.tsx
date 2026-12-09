@@ -1,8 +1,23 @@
 
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import {ArrivalLabel} from '@/components/events/ArrivalTime';
+import { useAttendancePlayers } from '@/hooks/use-attendance-players';
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { familyScheduleColors } from '@/lib/family-schedule-colors';
+import { useFamilySchedule } from '@/hooks/use-family-schedule';
+import { SchedulePrint } from '@/components/events/SchedulePrint';
+import { EventDetailDialog as ActivityDetails } from "../events/EventDetailDialog";
+import { ScheduleActivity } from "../events/ScheduleActivity";
+
+import { ActivityKit } from '@/components/events/ActivityKit';
+import { dateWindow, useScheduleWindow } from '@/hooks/use-schedule-window';
+import { useActionReady } from '@/hooks/use-action-ready';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { eventDate, expandTournamentMatches } from '@/lib/team-home-events';
 import { 
   format, 
   startOfMonth, 
@@ -12,6 +27,7 @@ import {
   eachDayOfInterval, 
   isSameMonth, 
   isSameDay, 
+  addDays,
   addMonths, 
   subMonths,
   isToday,
@@ -22,6 +38,8 @@ import {
 import { 
   ChevronLeft, 
   ChevronRight, 
+  Flag,
+  Dumbbell,
   Calendar as CalendarIcon, 
   Filter, 
   LayoutGrid, 
@@ -80,9 +98,11 @@ import {
 } from '@/components/ui/tooltip';
 import { WeatherPulse } from '@/components/WeatherPulse';
 import { useCollection, useMemoFirebase } from '@/firebase';
-import { collection, limit, orderBy, query } from 'firebase/firestore';
+import { collection, limit, orderBy, query } from '@/firebase/season-firestore';
 import { rsvpParticipantId } from '@/lib/team-rsvp-policy';
-import { calendarDateLabel, calendarEventDate, calendarEventIsUpcoming } from '@/lib/calendar-event-date';
+import { calendarDateLabel, calendarEventIsComplete, calendarEventDate, calendarEventIsUpcoming } from '@/lib/calendar-event-date';
+
+const EVENT_TYPE_ICONS: Record<EventType, typeof Flag> = { game: Flag, practice: Dumbbell, meeting: Users, tournament: Trophy, other: CalendarDays };
 
 const EVENT_TYPE_COLORS: Record<EventType, string> = {
   game: 'bg-primary border-primary text-white',
@@ -149,7 +169,7 @@ function ScheduleAppBanner({ onOpen }: { onOpen: () => void }) {
               </span>
               <span className="text-[8px] font-black uppercase tracking-widest text-white/30 hidden sm:inline">Installable · Works Offline</span>
             </div>
-            <h2 className="text-base md:text-lg font-black uppercase tracking-tight text-white leading-tight">
+            <h2 className="text-base md:text-lg md:leading-7 font-black uppercase tracking-tight text-white leading-tight">
               Offline Schedule &amp; Task List
               <span className="ml-2 text-transparent bg-clip-text" style={{ backgroundImage: 'linear-gradient(90deg, #a78bfa, #60a5fa)' }}>— Always With You</span>
             </h2>
@@ -229,7 +249,8 @@ function ScheduleAppBanner({ onOpen }: { onOpen: () => void }) {
 
             {/* Feature pills */}
             <div className="flex flex-wrap gap-2">
-              {[{ icon: '📲', label: 'Install to Home Screen' }, { icon: '🔌', label: 'Offline Ready' }, { icon: '🔄', label: 'Auto-Syncs' }, { icon: '🔔', label: 'Stay Updated' }].map(f => (
+              <a href="/schedule-app?install=1" className="inline-flex items-center gap-1.5 bg-white/5 border border-white/10 text-white/80 hover:bg-white/15 text-[9px] font-black uppercase tracking-wide rounded-full px-3 py-1.5">📲 Install to Home Screen</a>
+              {[{ icon: '🔌', label: 'Offline Ready' }, { icon: '🔄', label: 'Auto-Syncs' }, { icon: '🔔', label: 'Stay Updated' }].map(f => (
                 <span key={f.label} className="inline-flex items-center gap-1.5 bg-white/5 border border-white/10 text-white/60 text-[9px] font-black uppercase tracking-wide rounded-full px-3 py-1.5">
                   <span>{f.icon}</span> {f.label}
                 </span>
@@ -244,7 +265,7 @@ function ScheduleAppBanner({ onOpen }: { onOpen: () => void }) {
               className="group relative overflow-hidden h-14 px-8 rounded-2xl font-black text-xs uppercase tracking-widest text-white transition-all duration-200 active:scale-95 shadow-2xl"
               style={{ background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 50%, #4f46e5 100%)' }}
             >
-              <span className="absolute inset-0 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700 bg-gradient-to-r from-transparent via-white/20 to-transparent pointer-events-none" />
+              <span className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 bg-linear-to-r from-transparent via-white/20 to-transparent pointer-events-none" />
               <span className="relative flex items-center gap-2">
                 <Smartphone className="h-4 w-4" />
                 Open Schedule App
@@ -252,24 +273,26 @@ function ScheduleAppBanner({ onOpen }: { onOpen: () => void }) {
               </span>
             </button>
 
-            <div className="flex items-center gap-2 justify-center p-3 rounded-2xl bg-white/5 border border-white/10">
+            <a href="/schedule-app?install=1" className="flex items-center gap-2 justify-center p-3 rounded-2xl bg-white/5 hover:bg-white/15 border border-white/10">
               <span className="text-lg">📲</span>
               <span className="text-[9px] font-black uppercase tracking-wider text-white/50 text-center leading-relaxed">
                 Install App to Home Screen<br />
                 <span className="text-white/30 normal-case font-medium">Works offline on iOS &amp; Android</span>
               </span>
-            </div>
+            </a>
           </div>
         </div>
 
         {/* Bottom ticker */}
-        <div className="relative z-10 border-t border-white/5 bg-white/[0.02] px-6 py-3 flex items-center gap-6 overflow-hidden">
+        <div className="relative z-10 border-t border-white/5 bg-white/2 px-6 py-3 flex items-center gap-6 overflow-hidden">
           <div className="flex items-center gap-2 shrink-0">
             <div className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
             <span className="text-[9px] font-black uppercase tracking-[0.2em] text-emerald-400">Live Sync Active</span>
           </div>
           <div className="flex items-center gap-8 overflow-hidden">
-            {['iOS Safari', 'Android Chrome', 'My Schedule', 'To-Do List', 'Offline Ready', 'Auto-Sync'].map((item, i) => (
+            <a href="/schedule-app?install=ios" className="text-[9px] font-black uppercase tracking-widest text-white/60 shrink-0">iOS Safari</a>
+            <a href="/schedule-app?install=android" className="text-[9px] font-black uppercase tracking-widest text-white/60 shrink-0">Android Chrome</a>
+            {['My Schedule', 'To-Do List', 'Offline Ready', 'Auto-Sync'].map((item, i) => (
               <span key={i} className="text-[9px] font-black uppercase tracking-widest text-white/20 shrink-0">{item}</span>
             ))}
           </div>
@@ -280,7 +303,8 @@ function ScheduleAppBanner({ onOpen }: { onOpen: () => void }) {
 }
 
 
-function EventItem({ event, teams, onClick }: { event: TeamEvent, teams: any[], onClick: () => void }) {
+function EventItem({ event, teams, labels, onClick, complete }: { complete: boolean; labels?: React.ReactNode; event: TeamEvent, teams: any[], onClick: () => void }) {
+  const clockMode = useClockFormat();
   const team = teams.find(t => t.id === event.teamId);
   return (
     <Card 
@@ -298,9 +322,10 @@ function EventItem({ event, teams, onClick }: { event: TeamEvent, teams: any[], 
           </Avatar>
         </div>
         <div className="min-w-0 flex-1">
+          {labels}
           <div className="flex items-center gap-2 mb-1">
             <Badge variant="outline" className="text-[7px] font-black uppercase px-1.5 h-4 border-none bg-muted/50">{event.eventType}</Badge>
-            <span className="text-xs font-black text-primary uppercase ml-auto">{event.startTime}</span>
+            <span className="ml-auto text-base font-bold tabular-nums text-foreground">{formatActivityTime(event.startTime, clockMode)}</span>
             {event.isLeagueGame && (
               <Badge className={cn("text-[7px] font-black uppercase px-1.5 h-4 border-none", event.isHome ? "bg-primary text-white" : "bg-black text-white")}>
                 {event.isHome ? 'HOME' : 'AWAY'}
@@ -308,7 +333,9 @@ function EventItem({ event, teams, onClick }: { event: TeamEvent, teams: any[], 
             )}
           </div>
           <h4 className="font-black text-sm uppercase truncate group-hover:text-primary transition-colors text-foreground">{event.title}</h4>
+          <ArrivalLabel event={event}/>
           <div className="flex items-center gap-2 mt-1 flex-wrap">
+            {complete && <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground"><Check aria-hidden="true" className="h-3 w-3" />Complete</span>}
             {event.location && (
               <p className="text-[9px] font-medium text-muted-foreground truncate uppercase flex items-center gap-1">
                 <MapPin className="h-2 w-2" /> {event.location}
@@ -335,8 +362,10 @@ function EventItem({ event, teams, onClick }: { event: TeamEvent, teams: any[], 
 
 
 function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent | null, isOpen: boolean, onOpenChange: (open: boolean) => void }) {
+  const clockMode = useClockFormat();
   const isDemo = !!(event as any)?.isDemo;
-  const { updateRSVP, user, myChildren, isParent, isPlayer, isStaff, members, teams, getMember } = useTeam();
+  const { updateRSVP, user,  isParent, isPlayer, isStaff, members, teams, getMember } = useTeam();
+  const myChildren = useAttendancePlayers();
   const [pendingStatus, setPendingStatus] = useState<Record<string, string>>({});
 
   if (!event) return null;
@@ -366,22 +395,19 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
     ...(isParent ? (myChildren || []).filter(c => c.joinedTeamIds?.includes(event.teamId)).map(c => ({ id: rsvpParticipantId(c), name: c.firstName, isChild: true })) : [])
   ];
 
-  const attendees = Object.entries(event.userRsvps || {}).map(([uid, status]) => {
+  const attendees = Object.entries(event.userRsvps || {}).filter(([id]) => isStaff || relevantParticipants.some(person => person.id === id)).map(([uid, status]) => {
     const member = getMember(uid);
     return { name: member?.name || 'Unknown', status, avatar: member?.avatar, position: member?.position };
   });
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-4xl p-0 sm:rounded-[2.5rem] rounded-t-[2rem] border-none shadow-2xl bg-white text-foreground flex flex-col max-h-[92dvh] sm:max-h-[85vh] overflow-hidden">
+      <DialogContent hideClose className="sm:max-w-4xl p-0 sm:rounded-[2.5rem] rounded-t-4xl border-none shadow-2xl bg-white text-foreground flex flex-col max-h-[92dvh] sm:max-h-[85vh] overflow-hidden">
         <DialogTitle className="sr-only">Event Details: {event.title}</DialogTitle>
-        {/* Sticky close button header */}
-        <div className="sticky top-0 z-50 flex justify-end p-3 shrink-0">
-          <DialogClose asChild>
-            <Button variant="ghost" size="icon" className="h-10 w-10 rounded-full bg-black/5 hover:bg-black/10 text-black/40 hover:text-black transition-all">
-              <X className="h-5 w-5" />
-            </Button>
-          </DialogClose>
+        <div className="absolute right-3 top-3 z-50">
+          <DialogClose aria-label="Close event details" className="activity-dialog-close">
+              <X aria-hidden="true" size={20} strokeWidth={3} />
+            </DialogClose>
         </div>
         <div className="flex flex-col lg:flex-row flex-1 overflow-y-auto lg:overflow-hidden">
           {/* LEFT PANEL: ELITE STATUS & RSVP */}
@@ -410,16 +436,18 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
                 <h2 className="text-4xl font-black tracking-tighter leading-tight uppercase italic">{event.title}</h2>
               </div>
 
-              <div className="bg-white/5 p-5 rounded-[2rem] border border-white/10 space-y-4 font-bold text-sm shadow-inner mt-8">
+              <div className="bg-white/5 p-5 rounded-4xl border border-white/10 space-y-4 font-bold text-sm shadow-inner mt-8">
                 <div className="flex items-center gap-4 text-white/80"><CalendarDays className="h-5 w-5 text-primary" />{formatDateRange(event.date, event.endDate)}</div>
-                <div className="flex items-center gap-4 text-white/80"><Clock className="h-5 w-5 text-primary" />{event.startTime}</div>
+                <div className="flex items-center gap-4 text-white/80"><Clock className="h-5 w-5 text-primary" />{formatActivityTime(event.startTime, clockMode)}</div>
+                <ArrivalLabel event={event}/>
                 <div className="flex items-center gap-4 text-white/80"><MapPin className="h-5 w-5 text-primary" /><span className="truncate">{event.location}</span></div>
+                <ActivityKit event={event} />
               </div>
               
               <div className="pt-8 border-t border-white/10 space-y-6">
                 <div className="flex items-center justify-between">
-                  <p className="text-[10px] font-black uppercase text-white/40 tracking-[0.2em]">Deployment RSVP</p>
-                  <Badge variant="outline" className="border-white/10 text-white/40 font-black text-[8px] h-5 uppercase">Tactical Status</Badge>
+                  <p className="text-[10px] font-black uppercase text-white/40 tracking-[0.2em]">Attendance</p>
+                  <Badge variant="outline" className="border-white/10 text-white/40 font-black text-[8px] h-5 uppercase">Status</Badge>
                 </div>
                 
                 <div className="space-y-4">
@@ -428,7 +456,7 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
                     const isPending = !!pendingStatus[p.id || ''];
 
                     return (
-                      <div key={p.id || 'you'} className="space-y-4 p-5 bg-white/5 rounded-[2rem] border border-white/10 group hover:border-white/20 transition-all">
+                      <div key={p.id || 'you'} className="space-y-4 p-5 bg-white/5 rounded-4xl border border-white/10 group hover:border-white/20 transition-all">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-black uppercase text-primary tracking-widest flex items-center gap-2">
                             <span className={cn("h-1.5 w-1.5 rounded-full bg-primary inline-block", isPending && "animate-ping")} />
@@ -493,11 +521,11 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
           {/* RIGHT PANEL: TABS & INTELLIGENCE */}
           <div className="flex-1 bg-white lg:overflow-hidden overflow-visible flex flex-col h-auto lg:h-full min-h-[500px] lg:min-h-0">
             <Tabs defaultValue="brief" className="flex flex-col h-full">
-              <div className="px-8 pt-8 shrink-0">
-                <TabsList className="flex w-full overflow-x-auto bg-muted/50 p-1.5 rounded-[1.5rem] border shadow-inner h-14 no-scrollbar gap-1 custom-scrollbar-hidden">
-                  <TabsTrigger value="brief" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">Brief</TabsTrigger>
-                  <TabsTrigger value="matches" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0" disabled={!event.isTournament}>Matches</TabsTrigger>
-                  <TabsTrigger value="roster" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">Attendance</TabsTrigger>
+              <div className="shrink-0 px-4 pt-5 sm:px-8 sm:pt-8">
+                <TabsList aria-label="Activity sections" className="grid h-auto w-full grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-1 rounded-2xl border bg-muted/50 p-1">
+                  <TabsTrigger value="brief" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">Brief</TabsTrigger>
+                  <TabsTrigger value="matches" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background" disabled={!event.isTournament}>Matches</TabsTrigger>
+                  <TabsTrigger value="roster" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">Attendance</TabsTrigger>
                 </TabsList>
               </div>
 
@@ -506,7 +534,7 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
                   <div className="space-y-4">
                     <div className="flex items-center gap-3">
                       <div className="bg-primary/10 p-2 rounded-xl text-primary"><Info className="h-5 w-5" /></div>
-                      <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Mission Parameters</h3>
+                      <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Event details</h3>
                     </div>
                     <div className="bg-muted/30 p-8 rounded-[2.5rem] border-2 border-dashed">
                       {event.isTournamentMatch ? (
@@ -516,7 +544,7 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
                               <span className="text-sm font-black uppercase text-foreground">{event.round || 'Tournament Match'}</span>
                            </div>
                            <div className="flex flex-col gap-1">
-                              <span className="text-[10px] font-black uppercase text-muted-foreground">Scout Intel</span>
+                              <span className="text-[10px] font-black uppercase text-muted-foreground">Scouting notes</span>
                               <p className="text-base font-medium text-foreground/80 leading-relaxed italic">
                                 "Squad is scheduled for high-intensity bracket progression. Review tactical marks."
                               </p>
@@ -544,16 +572,16 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
 
                   <div className="grid grid-cols-1 gap-4">
                     {event.tournamentGames?.map((game: any) => (
-                      <Card key={game.id} className="rounded-[2rem] border-none shadow-sm ring-1 ring-black/5 bg-white overflow-hidden p-6 space-y-4 transition-all hover:shadow-md group">
+                      <Card key={game.id} className="rounded-4xl border-none shadow-sm ring-1 ring-black/5 bg-white overflow-hidden p-6 space-y-4 transition-all hover:shadow-md group">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
-                            <Badge className="bg-black text-white border-none text-[8px] font-black uppercase px-2.5 h-6 tracking-widest">{game.time}</Badge>
+                            <Badge className="bg-black text-white border-none text-[8px] font-black uppercase px-2.5 h-6 tracking-widest">{formatActivityTime(game.time, clockMode)}</Badge>
                             {game.round && <Badge variant="outline" className="bg-muted text-foreground border-none text-[8px] font-black uppercase px-3 h-5">{game.round}</Badge>}
                           </div>
                           {game.isCompleted && (
                             <div className="flex items-center gap-1.5">
                               <div className="h-1.5 w-1.5 rounded-full bg-red-600 animate-pulse" />
-                              <span className="text-[10px] font-black text-foreground uppercase tracking-wider">Final Intelligence</span>
+                              <span className="text-[10px] font-black text-foreground uppercase tracking-wider">Final details</span>
                             </div>
                           )}
                         </div>
@@ -579,7 +607,7 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
                     {(!event.tournamentGames || event.tournamentGames.length === 0) && (
                       <div className="text-center py-20 bg-muted/10 rounded-[2.5rem] border-2 border-dashed opacity-30">
                         <Trophy className="h-12 w-12 mx-auto mb-4" />
-                        <p className="text-[10px] font-black uppercase tracking-widest italic">Squad match logistics pending deployment.</p>
+                        <p className="text-[10px] font-black uppercase tracking-widest italic">Game details are coming soon.</p>
                       </div>
                     )}
                   </div>
@@ -620,26 +648,19 @@ function EventDetailDialog({ event, isOpen, onOpenChange }: { event: TeamEvent |
 }
 
 function CalendarSubscriptionDialog() {
-  const { getCalendarFeedUrl, teams } = useTeam();
+  const { getCalendarFeedUrl } = useTeam();
   const { toast } = useToast();
   const [url, setUrl] = useState<string | null>(null);
-  const [feedType, setFeedType] = useState<'user' | 'team' | 'multi' | null>(null);
+  const [feedType, setFeedType] = useState<'team' | null>(null);
   const [loading, setLoading] = useState(false);
-  const [multiSelectMode, setMultiSelectMode] = useState(false);
-  const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
-
-  const handleGenerate = async (type: 'user' | 'team' | 'multi', action: 'create' | 'rotate' | 'revoke' = 'create') => {
+  const handleGenerate = async (type: 'team', action: 'create' | 'rotate' | 'revoke' = 'create') => {
     setLoading(true);
     try {
-      const feedUrl = await getCalendarFeedUrl(type, undefined, type === 'multi' ? selectedTeamIds : undefined, action);
+      const feedUrl = await getCalendarFeedUrl(type, undefined, undefined, action);
       if (feedUrl) {
         setUrl(feedUrl);
         setFeedType(type);
-        navigator.clipboard.writeText(feedUrl);
-        toast({ 
-          title: "Secure URL Copied", 
-          description: "The tactical feed link is now on your clipboard. Add it to your device's calendar app." 
-        });
+        toast({ title: 'Calendar link ready', description: 'Choose your calendar app below, or copy the link.' });
       } else if (action === 'revoke') {
         setUrl(null);
         setFeedType(null);
@@ -647,8 +668,8 @@ function CalendarSubscriptionDialog() {
       }
     } catch (e) {
       toast({ 
-        title: "Deployment Failure", 
-        description: "Failed to generate secure calendar token.", 
+        title: "Calendar subscription failed",
+        description: e instanceof Error ? e.message : 'Please try again.',
         variant: "destructive" 
       });
     } finally {
@@ -656,19 +677,15 @@ function CalendarSubscriptionDialog() {
     }
   };
 
-  const toggleTeamSelection = (id: string) => {
-    setSelectedTeamIds(prev => prev.includes(id) ? prev.filter(tid => tid !== id) : [...prev, id]);
-  };
-
   return (
-    <Dialog onOpenChange={(open) => { if(!open) { setUrl(null); setFeedType(null); setMultiSelectMode(false); setSelectedTeamIds([]); } }}>
+    <Dialog onOpenChange={(open) => { if(!open) { setUrl(null); setFeedType(null); } }}>
       <DialogTrigger asChild>
         <Button variant="outline" className="rounded-xl h-11 border-2 font-black uppercase text-[10px] tracking-widest gap-2 text-foreground">
           <CalendarDays className="h-4 w-4" /> Subscribe
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md rounded-[2.5rem] p-0 overflow-hidden border-none shadow-2xl bg-white">
-        <div className="h-2 bg-primary w-full" />
+
         <div className="p-8 space-y-6 relative overflow-hidden">
           <div className="absolute top-0 right-0 p-8 opacity-5 -rotate-12 pointer-events-none">
             <Zap className="h-40 w-40 text-primary" />
@@ -684,7 +701,6 @@ function CalendarSubscriptionDialog() {
             </p>
           </DialogHeader>
 
-        {!multiSelectMode ? (
           <div className="space-y-6 relative z-10">
             {!url ? (
               <>
@@ -705,30 +721,7 @@ function CalendarSubscriptionDialog() {
                       </div>
                       <ChevronRight className="h-4 w-4 opacity-40 group-hover:opacity-100 transition-opacity" />
                     </button>
-                    <button
-                      onClick={() => setMultiSelectMode(true)}
-                      className="group h-16 rounded-2xl border-2 border-black/10 font-black uppercase text-[10px] tracking-widest hover:bg-muted/30 active:scale-[0.98] transition-all flex items-center justify-between px-6"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Users className="h-5 w-5 text-muted-foreground" />
-                        <div className="text-left">
-                          <p className="text-xs font-black text-foreground">Family Feed</p>
-                          <p className="text-[8px] font-medium text-muted-foreground normal-case">Merge multiple squads into one feed</p>
-                        </div>
-                      </div>
-                      <ChevronRight className="h-4 w-4 opacity-40 group-hover:opacity-100 transition-opacity" />
-                    </button>
-                    <button
-                      onClick={() => handleGenerate('user')}
-                      disabled={loading}
-                      className="group h-14 rounded-2xl border-2 border-dashed border-black/10 font-black uppercase text-[10px] tracking-widest hover:bg-muted/10 active:scale-[0.98] transition-all flex items-center justify-between px-6 disabled:opacity-30"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Zap className="h-4 w-4 text-amber-500" />
-                        <span className="text-xs font-black text-foreground/60">All My Squads Master Feed</span>
-                      </div>
-                      <ChevronRight className="h-4 w-4 opacity-20 group-hover:opacity-60 transition-opacity" />
-                    </button>
+
                   </div>
                 </div>
               </>
@@ -750,7 +743,7 @@ function CalendarSubscriptionDialog() {
                     href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(url)}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-4 p-4 rounded-2xl border-2 hover:border-primary hover:bg-primary/[0.02] transition-all active:scale-[0.98] cursor-pointer group"
+                    className="flex items-center gap-4 p-4 rounded-2xl border-2 hover:border-primary hover:bg-primary/2 transition-all active:scale-[0.98] cursor-pointer group"
                   >
                     <div className="h-10 w-10 rounded-xl bg-white shadow-md flex items-center justify-center shrink-0 border">
                       <svg viewBox="0 0 24 24" className="h-5 w-5"><path fill="#4285F4" d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12s4.48 10 10 10 10-4.48 10-10z"/><path fill="white" d="M12 6v6l4 2-4-8z" opacity="0"/><path fill="#34A853" d="M16.93 15.4L12 12V6h2v5.58l4.27 2.46-.34.59z" opacity="0"/><rect fill="#4285F4" x="10" y="10" width="4" height="4"/><path fill="#FBBC04" d="M6 8h12v2H6z"/><path fill="#34A853" d="M8 10h8v8H8z" opacity=".3"/><text x="12" y="17" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold">G</text></svg>
@@ -765,7 +758,7 @@ function CalendarSubscriptionDialog() {
                   {/* Apple / iOS Calendar */}
                   <a
                     href={`webcal://${url.replace(/^https?:\/\//, '')}`}
-                    className="flex items-center gap-4 p-4 rounded-2xl border-2 hover:border-primary hover:bg-primary/[0.02] transition-all active:scale-[0.98] cursor-pointer group"
+                    className="flex items-center gap-4 p-4 rounded-2xl border-2 hover:border-primary hover:bg-primary/2 transition-all active:scale-[0.98] cursor-pointer group"
                   >
                     <div className="h-10 w-10 rounded-xl bg-white shadow-md flex items-center justify-center shrink-0 border">
                       <CalendarDays className="h-5 w-5 text-blue-600" />
@@ -782,7 +775,7 @@ function CalendarSubscriptionDialog() {
                     href={`https://outlook.live.com/calendar/0/addfromweb?url=${encodeURIComponent(url)}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-4 p-4 rounded-2xl border-2 hover:border-primary hover:bg-primary/[0.02] transition-all active:scale-[0.98] cursor-pointer group"
+                    className="flex items-center gap-4 p-4 rounded-2xl border-2 hover:border-primary hover:bg-primary/2 transition-all active:scale-[0.98] cursor-pointer group"
                   >
                     <div className="h-10 w-10 rounded-xl bg-white shadow-md flex items-center justify-center shrink-0 border">
                       <svg viewBox="0 0 24 24" className="h-5 w-5"><path fill="#0078D4" d="M12 2L2 7v10l10 5 10-5V7L12 2zm0 2.18L20 8v8l-8 4-8-4V8l8-3.82z"/><text x="12" y="16" textAnchor="middle" fill="#0078D4" fontSize="8" fontWeight="bold">O</text></svg>
@@ -798,13 +791,20 @@ function CalendarSubscriptionDialog() {
                 {/* Manual fallback */}
                 <div className="pt-2 border-t border-dashed">
                   <p className="text-[9px] font-black uppercase text-muted-foreground mb-2">Or copy URL manually</p>
-                  <div
-                    onClick={() => { navigator.clipboard.writeText(url); toast({ title: "Copied!" }); }}
+                  <button type="button" onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(url);
+                        toast({ title: 'Link copied' });
+                      } catch {
+                        toast({ title: 'Select the link below and copy it manually.' });
+                      }
+                    }}
                     className="flex items-center gap-2 p-3 bg-muted/30 rounded-xl border cursor-pointer hover:bg-muted/50 transition-colors"
                   >
-                    <p className="text-[9px] font-mono break-all opacity-60 leading-relaxed flex-1">{url}</p>
+                    <span>Copy calendar link</span>
                     <Copy className="h-3 w-3 shrink-0 text-muted-foreground" />
-                  </div>
+                  </button>
+                  <input aria-label="Calendar subscription URL" readOnly value={url} onFocus={event => event.target.select()} className="mt-2 w-full rounded-lg border px-2 py-2 text-xs" />
                 </div>
 
                 <button
@@ -826,49 +826,6 @@ function CalendarSubscriptionDialog() {
               </div>
             )}
           </div>
-
-        ) : (
-          <div className="space-y-6 relative z-10">
-            <div className="space-y-3">
-              <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Select Squads to Merge</p>
-              <ScrollArea className="h-64 rounded-3xl border-2 p-4 bg-muted/5">
-                <div className="space-y-2">
-                  {teams.map(t => (
-                    <div 
-                      key={t.id} 
-                      onClick={() => toggleTeamSelection(t.id)}
-                      className={cn(
-                        "flex items-center justify-between p-4 rounded-2xl cursor-pointer transition-all border-2",
-                        selectedTeamIds.includes(t.id) ? "bg-primary/5 border-primary shadow-sm" : "border-transparent hover:bg-muted"
-                      )}
-                    >
-                      <div className="flex items-center gap-4">
-                         <div className={cn("h-5 w-5 rounded-full border-2 flex items-center justify-center", selectedTeamIds.includes(t.id) ? "bg-primary border-primary" : "border-muted-foreground/30")}>
-                           {selectedTeamIds.includes(t.id) && <CheckCircle2 className="h-3 w-3 text-white" />}
-                         </div>
-                         <span className="text-xs font-black uppercase tracking-tight text-foreground">{t.name}</span>
-                      </div>
-                      <Badge variant="outline" className="text-[8px] font-black uppercase border-none bg-muted/50 text-muted-foreground">{t.sport || 'Squad'}</Badge>
-                    </div>
-                  ))}
-                </div>
-              </ScrollArea>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3">
-              <Button 
-                onClick={() => handleGenerate('multi')} 
-                disabled={selectedTeamIds.length === 0 || loading}
-                className="h-14 rounded-2xl bg-black text-white font-black uppercase text-[10px] tracking-widest shadow-xl shadow-black/10 active:scale-[0.98] transition-all"
-              >
-                {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : `Generate Unified Feed (${selectedTeamIds.length})`}
-              </Button>
-              <Button variant="ghost" onClick={() => setMultiSelectMode(false)} className="h-10 rounded-2xl font-black uppercase text-[9px] tracking-widest opacity-40 hover:opacity-100 hover:bg-transparent text-foreground">
-                Return to Single Feed
-              </Button>
-            </div>
-          </div>
-        )}
         </div>
       </DialogContent>
     </Dialog>
@@ -931,7 +888,7 @@ function LeagueScheduleButton({ events }: { events: TeamEvent[] }) {
             <button
               key={comp.id}
               onClick={() => handleSelect(comp)}
-              className="w-full flex items-center justify-between p-5 rounded-[1.5rem] border-2 hover:border-primary hover:bg-primary/[0.02] transition-all group text-left"
+              className="w-full flex items-center justify-between p-5 rounded-3xl border-2 hover:border-primary hover:bg-primary/2 transition-all group text-left"
             >
               <div className="flex items-center gap-4">
                 <div className="h-10 w-10 rounded-xl bg-muted/50 flex items-center justify-center shrink-0">
@@ -952,65 +909,101 @@ function LeagueScheduleButton({ events }: { events: TeamEvent[] }) {
 }
 
 export default function MasterCalendarPage() {
-  const { teams, householdEvents, householdGames, activeTeamEvents, isParent, activeTeam, db, updateRSVP, myChildren } = useTeam();
+  const { activeTeam, user } = useTeam();
+  return <TeamCalendar key={JSON.stringify([user?.id, activeTeam?.id])} />;
+}
+
+function TeamCalendar() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const clockMode = useClockFormat();
+  const { user, teams, isParent, isStaff, members, activeTeam, db, updateRSVP } = useTeam();
+  const myChildren = useAttendancePlayers();
   
+  const [creatingActivity, setCreatingActivity] = useState(false);
+  const isEventsPage = usePathname() === '/events';
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDay, setSelectedDay] = useState<Date | null>(new Date());
-  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'list'>('month');
+  const homeEventParams = useSearchParams();
+  const requestedView = homeEventParams.get('view');
+  const initialView = (requestedView === 'agenda' || (!requestedView && isEventsPage)) ? 'list' : requestedView === 'week' || requestedView === 'day' ? requestedView : 'month';
+  const [viewMode, setViewMode] = useState<'month' | 'week' | 'day' | 'list'>(initialView);
+  useEffect(() => { setViewMode(initialView); }, [initialView]);
+  const anchor = selectedDay || currentDate;
+  const shiftPeriod = (direction: number) => {
+    const next = viewMode === 'day' || viewMode === 'week' ? addDays(anchor, direction * (viewMode === 'week' ? 7 : 1)) : addMonths(currentDate, direction);
+    setCurrentDate(next);
+    setSelectedDay(next);
+  };
   const [selectedEventTypes, setSelectedEventTypes] = useState<EventType[]>(['game', 'practice', 'tournament', 'meeting', 'other']);
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
   const [selectedChildIds, setSelectedChildIds] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [detailTeamId, setDetailTeamId] = useState<string | null>(null);
+  useEffect(() => {
+    const eventId = homeEventParams.get('event');
+    if (eventId) { setActiveDetailedEventId(eventId); setDetailTeamId(homeEventParams.get('team')); }
+  }, [homeEventParams]);
   const [activeDetailedEventId, setActiveDetailedEventId] = useState<string | null>(null);
+  const handledReminderDeepLink = useRef<string | null>(null);
 
+  const period = selectedDay || currentDate;
+  const periodStart = format(viewMode === 'day' ? period : viewMode === 'week' ? startOfWeek(period) : startOfWeek(startOfMonth(currentDate)), 'yyyy-MM-dd');
+  const periodEnd = format(viewMode === 'day' ? period : viewMode === 'week' ? endOfWeek(period) : endOfWeek(endOfMonth(currentDate)), 'yyyy-MM-dd');
+  const resolveDeepLink = !!(homeEventParams.get('event') || homeEventParams.get('eventId'));
+  const { data: activeTeamEvents, isLoading: eventsLoading, error: eventsError } = useScheduleWindow(
+    db, activeTeam?.id, resolveDeepLink ? undefined : periodStart, periodEnd, true,
+  );
   const recordedGamesQuery = useMemoFirebase(() => {
     if (!db || !activeTeam?.id) return null;
-    return query(
-      collection(db, 'teams', activeTeam.id, 'games'),
-      orderBy('date', 'desc'),
-      limit(100)
-    );
-  }, [db, activeTeam?.id]);
-  const { data: recordedGames } = useCollection<any>(recordedGamesQuery);
+    const ledger = collection(db, 'teams', activeTeam.id, 'games');
+    return resolveDeepLink ? query(ledger, orderBy('date', 'desc')) : query(ledger, dateWindow('date', periodStart, periodEnd));
+  }, [db, activeTeam?.id, resolveDeepLink, periodStart, periodEnd]);
+  const { data: recordedGames, isLoading: gamesLoading, error: gamesError } = useCollection<any>(recordedGamesQuery);
+  useActionReady('calendar', user?.role, activeTeam?.id, !eventsLoading && !gamesLoading && !eventsError && !gamesError);
+
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    if (!requestedView && typeof window !== 'undefined' && window.innerWidth < 768) {
       setViewMode('list');
     }
   }, []);
 
-  // TACTICAL SYNC: Merge household events with the high-reliability active team stream
+  const familyMaster = !isEventsPage && !!myChildren?.length;
+  const familySchedule = useFamilySchedule(familyMaster);
+  const scheduleEvents = familyMaster ? familySchedule.householdEvents : activeTeamEvents;
+  const scheduleGames = familyMaster ? familySchedule.householdGames : recordedGames;
+  const colors = useMemo(() => familyScheduleColors(myChildren || []), [myChildren]);
+
   const allEvents = useMemo(() => {
     const map = new Map<string, TeamEvent>();
     
     // Add standard events
-    [...(householdEvents || []), ...(activeTeamEvents || [])].forEach(e => {
-      map.set(e.id, e);
-    });
-
-    // Synthesis: Include household matches (games)
-    (householdGames || []).forEach(g => {
-      if (!map.has(g.id)) {
-        map.set(g.id, {
-          ...g,
-          eventType: 'game',
-          title: g.title || `Match: ${g.team1} vs ${g.team2}`,
-          startTime: g.startTime || g.time,
-          id: g.id || `game_${g.date}_${g.time || g.startTime}`
-        } as TeamEvent);
-      }
+    (scheduleEvents || []).forEach(e => {
+      map.set(`${e.teamId}:${e.id}`, e);
     });
 
     // Scorekeeping stores finalized/manual results in the team's games ledger.
     // Surface those records in Schedule as completed games, including results
     // that were not linked to a pre-existing calendar event.
-    (recordedGames || []).forEach(game => {
+    (scheduleGames || []).forEach(game => {
       const recordedId = `recorded_game_${game.id}`;
-      if (!game.date || map.has(recordedId)) return;
-      map.set(recordedId, {
+      const teamId = familyMaster ? game.teamId : activeTeam?.id;
+      if (!teamId) return;
+      const linkedEvent = map.get(teamId + ':' + game.eventId) ||
+        (scheduleEvents || []).find(e => e.teamId === teamId && e.sourceGameId === game.id);
+      if (linkedEvent) {
+        map.set(teamId + ':' + linkedEvent.id, { ...linkedEvent, isCompleted: true });
+        return;
+      }
+      if (!game.date) return;
+      map.set(teamId + ":" + recordedId, {
         id: recordedId,
-        teamId: game.teamId || activeTeam?.id,
-        title: `Final: ${activeTeam?.teamName || 'Us'} ${game.myScore ?? 0}–${game.opponentScore ?? 0} ${game.opponent || 'Opponent'}`,
+        teamId,
+        title: `Final: ${teams.find(t => t.id === teamId)?.name || 'Us'} ${game.myScore ?? 0}–${game.opponentScore ?? 0} ${game.opponent || 'Opponent'}`,
         date: game.date,
         startTime: game.startTime || '',
         location: game.location || '',
@@ -1025,78 +1018,61 @@ export default function MasterCalendarPage() {
       } as TeamEvent);
     });
 
-    // Synthesis: Expand tournament games into individual match entries
-    const myTeamIds = (teams || []).map(t => t.id);
-    
-    [...(householdEvents || []), ...(activeTeamEvents || [])].forEach(e => {
-      if (e.isTournament && e.tournamentGames && e.tournamentGames.length > 0) {
-          e.tournamentGames.forEach((game: any, idx: number) => {
-            if (!game.date) return;
-            
-            // CRITICAL FILTER: Only expand matches the ACTIVE TEAM is actually playing in
-            const isMyGame = activeTeam && (
-              game.team1Id === activeTeam.id ||
-              game.team2Id === activeTeam.id ||
-              game.team1 === activeTeam.teamName ||
-              game.team2 === activeTeam.teamName
-            );
-
-            if (!isMyGame) return;
-
-            const isTBD = (game.team1 || '').toLowerCase().includes('tbd') || (game.team2 || '').toLowerCase().includes('tbd');
-            if (isTBD) return;
-
-            const matchId = game.id || `${e.id}_match_${idx}`;
-            if (!map.has(matchId)) {
-              // Derive a human-readable label — prefer leagueName from parent, fall back to tournament title
-              const matchLabel = (e as any).leagueName || (e.title ? e.title.replace(/^\[Tournament\]\s*/i, '').trim() : undefined);
-              map.set(matchId, {
-                ...e,
-                id: matchId,
-                title: `[Match] ${game.team1} vs ${game.team2}`,
-                date: game.date,
-                // CRITICAL: Override the parent tournament's endDate so this match only spans its own day
-                endDate: game.date,
-                startTime: game.time,
-                location: game.location || e.location,
-                eventType: 'tournament',
-                isTournamentMatch: true,
-                round: game.round,
-                parentTournamentId: e.id,
-                matchTeamIds: [game.team1Id, game.team2Id].filter(Boolean),
-                leagueName: matchLabel
-              } as any);
-            }
-          });
+    for (const teamId of new Set((scheduleEvents || []).map(e => e.teamId))) {
+      const team = teams.find(t => t.id === teamId) || { id: teamId };
+      for (const match of expandTournamentMatches((scheduleEvents || []).filter(e => e.teamId === teamId), team)) {
+        const key = match.teamId + ':' + match.id;
+        if (!map.has(key)) map.set(key, match as TeamEvent);
       }
-    });
+    }
 
     return Array.from(map.values());
-  }, [householdEvents, activeTeamEvents, householdGames, recordedGames, teams, activeTeam]);
+  }, [scheduleEvents, scheduleGames, activeTeam, familyMaster, teams]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const eventId = params.get('eventId');
+    const teamId = params.get('teamId');
+    if (!eventId || !teamId) return;
+
+    const linkKey = `${teamId}:${eventId}`;
+    if (handledReminderDeepLink.current === linkKey) return;
+    const linkedEvent = allEvents.find(event => event.id === eventId && event.teamId === teamId);
+    if (!linkedEvent) return;
+
+    handledReminderDeepLink.current = linkKey;
+    setSelectedTeamIds(previous => previous.includes(teamId) ? previous : [teamId, ...previous]);
+    const linkedDate = calendarEventDate(linkedEvent.date);
+    if (linkedDate) {
+      setCurrentDate(linkedDate);
+      setSelectedDay(linkedDate);
+    }
+    setActiveDetailedEventId(linkedEvent.id);
+  }, [allEvents]);
 
   const activeDetailedEvent = useMemo(() => {
     if (!activeDetailedEventId) return null;
     
     // 1. Check for exact match first (standard events)
-    const exactMatch = allEvents.find(e => e.id === activeDetailedEventId);
+    const exactMatch = allEvents.find(e => e.id === activeDetailedEventId && (!detailTeamId || e.teamId === detailTeamId));
     if (exactMatch) return exactMatch;
 
     // 2. Check for synthesized tournament match IDs
     // Format is usually [parentEventId]_match_[idx] or similar
     const parentEvent = allEvents.find(e => 
-      e.isTournament && 
+      e.isTournament && (!detailTeamId || e.teamId === detailTeamId) &&
       e.tournamentGames && 
       e.tournamentGames.some((g: any, idx: number) => (g.id === activeDetailedEventId || `${e.id}_match_${idx}` === activeDetailedEventId))
     );
 
     return parentEvent || null;
-  }, [allEvents, activeDetailedEventId]);
+  }, [allEvents, activeDetailedEventId, detailTeamId]);
 
   const discoveryTeamIds = useMemo(() => {
-    const fromTeams = (teams || []).map(t => t.id);
-    const fromEvents = allEvents.map(e => e.teamId).filter((teamId): teamId is string => typeof teamId === 'string' && teamId.length > 0);
-    return Array.from(new Set([...fromTeams, ...fromEvents]));
-  }, [teams, allEvents]);
+    if (familyMaster) return familySchedule.teamIds;
+    return activeTeam?.id ? [activeTeam.id] : [];
+  }, [activeTeam?.id, familyMaster, familySchedule.teamIds]);
 
   // A family schedule is scoped through the already-authorized household
   // roster. Selecting an athlete narrows to that athlete's linked squads; it
@@ -1104,12 +1080,21 @@ export default function MasterCalendarPage() {
   const householdChildren = useMemo(() => (myChildren || []).flatMap(child => {
     const id = typeof child?.id === 'string' ? child.id : '';
     const teamIds = Array.isArray(child?.joinedTeamIds)
-      ? child.joinedTeamIds.filter((teamId): teamId is string => typeof teamId === 'string' && teamId.length > 0)
+      ? child.joinedTeamIds.filter((teamId): teamId is string => !!teamId && (familyMaster || teamId === activeTeam?.id))
       : [];
     if (!id || teamIds.length === 0) return [];
     const name = [child.firstName, child.lastName].filter(Boolean).join(' ').trim() || 'Athlete';
-    return [{ id, name, teamIds }];
-  }), [myChildren]);
+    return [{ id, name, firstName: child.firstName?.trim() || 'Athlete', teamIds }];
+  }), [myChildren, activeTeam?.id, familyMaster]);
+
+  function childLabels(teamId: string) {
+    if (!familyMaster) return null;
+    return householdChildren.filter(child => child.teamIds.includes(teamId) && (!selectedChildIds.length || selectedChildIds.includes(child.id))).map(child =>
+      <strong key={child.id} data-schedule-child={child.firstName}
+        style={{color: colors.get(child.id)}} className="block break-words text-left text-xs font-bold leading-tight">
+        {child.firstName} / {teams.find(team => team.id === teamId)?.name || 'Team'}
+      </strong>);
+  }
 
   const childTeamIds = useMemo(() => new Set(
     householdChildren
@@ -1119,14 +1104,7 @@ export default function MasterCalendarPage() {
 
   useEffect(() => {
     if (discoveryTeamIds.length > 0 && selectedTeamIds.length === 0) {
-      // A guardian's calendar is a household surface: child selection is
-      // intentionally intersected with this scope, so initializing it to the
-      // active squad would make an otherwise selected linked child invisible.
-      if (!isParent && activeTeam?.id && discoveryTeamIds.includes(activeTeam.id)) {
-        setSelectedTeamIds([activeTeam.id]);
-      } else {
-        setSelectedTeamIds(discoveryTeamIds);
-      }
+      setSelectedTeamIds(discoveryTeamIds);
     }
   }, [discoveryTeamIds, selectedTeamIds.length, activeTeam?.id, isParent]);
 
@@ -1144,125 +1122,84 @@ export default function MasterCalendarPage() {
     });
   }, [allEvents, selectedTeamIds, selectedEventTypes, selectedChildIds, childTeamIds, searchTerm]);
 
-  // ── Auto-sync: keep localStorage fresh whenever events load ──────────────
-  useEffect(() => {
-    if (!allEvents || allEvents.length === 0) return;
-    const now = new Date();
-    const max = new Date(); max.setDate(max.getDate() + 90);
-    const upcoming = allEvents
-      .filter(e => {
-        const d = new Date(e.date + 'T00:00:00');
-        return d >= new Date(now.toDateString()) && d <= max;
-      })
-      .map(e => ({
-        id: e.id,
-        title: e.title,
-        date: e.date,
-        startTime: e.startTime,
-        location: e.location,
-        eventType: e.eventType || 'other',
-      }));
-    try { localStorage.setItem('squad_schedule_events', JSON.stringify(upcoming)); } catch {}
-  }, [allEvents]);
-
   const handleOpenScheduleApp = useCallback(() => {
-    const now = new Date();
-    const max = new Date(); max.setDate(max.getDate() + 90);
-    const upcoming = allEvents
-      .filter(e => {
-        const d = new Date(e.date + 'T00:00:00');
-        return d >= new Date(now.toDateString()) && d <= max;
-      })
-      .map(e => ({
-        id: e.id,
-        title: e.title,
-        date: e.date,
-        startTime: e.startTime,
-        location: e.location,
-        eventType: e.eventType || 'other',
-      }));
-    // Write directly to localStorage — avoids URL length limits
-    try { localStorage.setItem('squad_schedule_events', JSON.stringify(upcoming)); } catch {}
-    window.open('/schedule-app', '_blank');
-  }, [allEvents]);
+    window.location.assign('/schedule-app');
+  }, []);
 
   const monthStart = startOfMonth(currentDate);
   const monthEnd = endOfMonth(monthStart);
-  const calendarStart = startOfWeek(monthStart);
-  const calendarEnd = endOfWeek(monthEnd);
-  const calendarDays = eachDayOfInterval({ start: calendarStart, end: calendarEnd });
+  const calendarDays = useMemo(() => eachDayOfInterval({
+    start: startOfWeek(startOfMonth(currentDate)),
+    end: endOfWeek(endOfMonth(currentDate)),
+  }), [currentDate]);
 
   const eventsByDay = useMemo(() => {
     const map: Record<string, TeamEvent[]> = {};
-    if (!Array.isArray(filteredEvents)) return map;
-    
-    calendarDays.forEach(day => {
-      const dayKey = format(day, 'yyyy-MM-dd');
-      const dayStart = startOfDay(day);
-      const dayEnd = endOfDay(day);
+    if (!calendarDays.length) return map;
+    const visibleDays = new Set(calendarDays.map(day => format(day, 'yyyy-MM-dd')));
+    const first = calendarDays[0].getTime();
+    const last = calendarDays[calendarDays.length - 1].getTime();
+    const add = (key: string, event: TeamEvent) => {
+      const rows = map[key] ||= [];
+      if (!rows.some(row => row.id === event.id && row.teamId === event.teamId)) rows.push(event);
+    };
 
-      filteredEvents.forEach(event => {
-        // Handle standard span of the tournament/event
-        const eventStartDate = calendarEventDate(event.date);
-        const eventEndDate = calendarEventDate(event.endDate || event.date);
-        if (!eventStartDate || !eventEndDate) return;
-        const start = startOfDay(eventStartDate);
-        const end = startOfDay(eventEndDate);
-        
-        if (isWithinInterval(dayStart, { start, end }) || isWithinInterval(dayEnd, { start, end })) {
-          if (!map[dayKey]) map[dayKey] = [];
-          // Avoid duplicate main tournament entries if we already added it (though filteredEvents is unique)
-          if (!map[dayKey].find(e => e.id === event.id)) {
-             map[dayKey].push(event);
-          }
-        }
+    filteredEvents.forEach(event => {
+      const start = calendarEventDate(event.date);
+      const end = calendarEventDate(event.endDate || event.date);
+      if (!start || !end) return;
+      const startMs = startOfDay(start).getTime();
+      const endMs = startOfDay(end).getTime();
+      const lower = Math.max(first, Math.min(startMs, endMs));
+      const upper = Math.min(last, Math.max(startMs, endMs));
+      for (let day = new Date(lower); day.getTime() <= upper; day = addDays(day, 1)) {
+        add(format(day, 'yyyy-MM-dd'), event);
+      }
+      if (event.isTournament && event.tournamentGames && event.tournamentGames.length > 0) {
+        event.tournamentGames.forEach((game: any, idx: number) => {
+          if (!game.date) return;
 
-        // TACTICAL EXPANSION: Extract individual matches for this specific day
-        if (event.isTournament && event.tournamentGames && event.tournamentGames.length > 0) {
-          event.tournamentGames.forEach((game: any, idx: number) => {
-            if (!game.date) return;
-            
-            // TACTICAL FILTER: Suppress placeholder matches and matches belonging to other squads
-            const isTBD = (game.team1 || '').toLowerCase().includes('tbd') || (game.team2 || '').toLowerCase().includes('tbd');
-            if (isTBD) return;
+          // TACTICAL FILTER: Suppress placeholder matches and matches belonging to other squads
+          const isTBD = (game.team1 || '').toLowerCase().includes('tbd') || (game.team2 || '').toLowerCase().includes('tbd');
+          if (isTBD) return;
 
-            const isMyGame = activeTeam && (
-              game.team1Id === activeTeam.id ||
-              game.team2Id === activeTeam.id ||
-              game.team1 === activeTeam.teamName ||
-              game.team2 === activeTeam.teamName
-            );
-            if (!isMyGame) return;
+          const isMyGame = activeTeam && (
+            game.team1Id === activeTeam.id ||
+            game.team2Id === activeTeam.id ||
+            game.team1 === activeTeam.teamName ||
+            game.team2 === activeTeam.teamName
+          );
+          if (!isMyGame) return;
 
-            const parsedGameDate = calendarEventDate(game.date);
-            if (!parsedGameDate) return;
-            const gameDate = startOfDay(parsedGameDate);
-            if (isSameDay(gameDate, dayStart)) {
-              if (!map[dayKey]) map[dayKey] = [];
-              const matchId = game.id || `${event.id}_match_${idx}`;
-              if (!map[dayKey].find(e => e.id === matchId)) {
-                map[dayKey].push({
-                  ...event,
-                  id: matchId,
-                  title: `[Match] ${game.team1} vs ${game.team2}`,
-                  startTime: game.time,
-                  location: game.location || event.location,
-                  eventType: 'tournament',
-                  isTournamentMatch: true,
-                  // Override parent endDate — this match belongs only on its exact game day
-                  endDate: game.date,
-                  round: game.round,
-                  parentTournamentId: event.id,
-                  matchTeamIds: [game.team1Id, game.team2Id].filter(Boolean)
-                } as any);
-              }
-            }
-          });
-        }
-      });
+          const parsedGameDate = calendarEventDate(game.date);
+          if (!parsedGameDate) return;
+          const dayKey = format(parsedGameDate, 'yyyy-MM-dd');
+          if (!visibleDays.has(dayKey)) return;
+          const matchId = game.id || `${event.id}_match_${idx}`;
+          add(dayKey, {
+            ...event,
+            id: matchId,
+            title: `[Match] ${game.team1} vs ${game.team2}`,
+            date: game.date,
+            startTime: game.time,
+            endTime: game.endTime,
+            durationMinutes: game.durationMinutes || event.gameLength,
+            isCompleted: game.isCompleted || game.status === 'final',
+            location: game.location || event.location,
+            eventType: 'tournament',
+            isTournamentMatch: true,
+            // Override parent endDate — this match belongs only on its exact game day
+            endDate: game.date,
+            round: game.round,
+            parentTournamentId: event.id,
+            matchTeamIds: [game.team1Id, game.team2Id].filter(Boolean)
+          } as TeamEvent);
+        });
+      }
+
     });
     return map;
-  }, [filteredEvents, calendarDays]);
+  }, [filteredEvents, calendarDays, activeTeam]);
 
   const selectedDayEvents = useMemo(() => {
     if (!selectedDay) return [];
@@ -1270,10 +1207,10 @@ export default function MasterCalendarPage() {
   }, [selectedDay, eventsByDay]);
 
   const focusedEvents = useMemo(() => {
-    if (viewMode === 'list' || viewMode === 'month') return filteredEvents;
+    if (viewMode === 'month') return filteredEvents;
     const anchor = selectedDay || currentDate;
-    const start = viewMode === 'day' ? startOfDay(anchor) : startOfWeek(anchor);
-    const end = viewMode === 'day' ? endOfDay(anchor) : endOfWeek(anchor);
+    const start = viewMode === 'list' ? startOfMonth(currentDate) : viewMode === 'day' ? startOfDay(anchor) : startOfWeek(anchor);
+    const end = viewMode === 'list' ? endOfMonth(currentDate) : viewMode === 'day' ? endOfDay(anchor) : endOfWeek(anchor);
     return filteredEvents.filter(event => {
       const eventStartDate = calendarEventDate(event.date);
       const eventEndDate = calendarEventDate(event.endDate || event.date);
@@ -1297,33 +1234,32 @@ export default function MasterCalendarPage() {
       {/* ── OFFLINE SCHEDULE & TASK CTA — accordion, above calendar ── */}
       <ScheduleAppBanner onOpen={handleOpenScheduleApp} />
 
-      {/* ELITE UPGRADE: COMPETITION SPOTLIGHT */}
       {nextTournament && (
-        <div className="relative group overflow-hidden rounded-[3rem] border-2 shadow-2xl bg-black text-white p-10 flex flex-col md:flex-row items-center justify-between gap-10">
+        <div className="relative group overflow-hidden rounded-[2.5rem] md:rounded-[3rem] border-2 shadow-2xl bg-black text-white p-7 md:p-9 flex flex-col md:flex-row items-center justify-between gap-6 md:gap-8">
           <div className="absolute top-0 right-0 p-12 opacity-5 -rotate-12 group-hover:scale-110 transition-transform duration-1000">
              <Trophy className="h-64 w-64" />
           </div>
-          <div className="relative z-10 space-y-6 flex-1">
-             <div className="flex items-center gap-3">
+          <div className="relative z-10 space-y-4 md:space-y-5 flex-1">
+             <div className="flex flex-wrap items-center gap-2 md:gap-3">
                <Badge className="bg-primary text-white border-none font-black tracking-widest text-[10px] h-7 px-4 shadow-lg shadow-primary/20">NEXT FOCUS</Badge>
                <div className="flex items-center gap-2 text-white/40 font-black uppercase text-[10px] tracking-widest bg-white/5 px-3 py-1 rounded-full">
                   <Zap className="h-3 w-3 text-amber-500" /> High Intensity Conflict
                </div>
              </div>
              <div>
-               <h3 className="text-4xl md:text-5xl font-black uppercase tracking-tighter leading-tight italic">{nextTournament.title}</h3>
-               <div className="flex flex-wrap items-center gap-6 mt-4 opacity-70">
+               <h3 className="text-3xl md:text-4xl font-black uppercase tracking-tighter leading-tight italic">{nextTournament.title}</h3>
+               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-3 opacity-70">
                  <div className="flex items-center gap-2 text-sm font-bold uppercase"><CalendarDays className="h-4 w-4" /> {formatDateRange(nextTournament.date, nextTournament.endDate)}</div>
                  <div className="flex items-center gap-2 text-sm font-bold uppercase"><MapPin className="h-4 w-4" /> {nextTournament.location}</div>
                </div>
              </div>
           </div>
-          <div className="relative z-10 w-full md:w-auto shrink-0 flex flex-col items-center justify-center p-8 bg-white/5 backdrop-blur-xl rounded-[2.5rem] border border-white/10 ring-1 ring-white/5 space-y-4">
+          <div className="relative z-10 w-full md:w-auto shrink-0 flex flex-col items-center justify-center p-5 md:p-7 bg-white/5 backdrop-blur-xl rounded-[2.5rem] border border-white/10 ring-1 ring-white/5 space-y-3">
              <div className="text-center">
                <p className="text-[10px] font-black uppercase tracking-widest text-primary mb-1">Status Report</p>
                <p className="text-3xl font-black leading-none uppercase">Confirmed</p>
              </div>
-              <Button className="w-full h-14 rounded-2xl bg-white text-black hover:bg-white/90 font-black uppercase text-xs tracking-widest shadow-xl px-10" onClick={() => setActiveDetailedEventId(nextTournament.id)}>
+              <Button className="w-full h-12 rounded-2xl bg-white text-black hover:bg-white/90 font-black uppercase text-xs tracking-widest shadow-xl px-10" onClick={() => { setDetailTeamId(nextTournament.teamId); setActiveDetailedEventId(nextTournament.id); }}>
                 Examine Intel <ArrowUpRight className="ml-2 h-4 w-4" />
               </Button>
           </div>
@@ -1333,20 +1269,23 @@ export default function MasterCalendarPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="space-y-1">
           <Badge className="bg-primary/10 text-primary border-none font-black uppercase text-[9px] h-6 px-3">{isParent ? "Household Hub" : "Squad Operations"}</Badge>
-          <h1 className="text-4xl font-black uppercase tracking-tight text-foreground">Master Calendar</h1>
+          <h1 className="text-4xl font-black uppercase tracking-tight text-foreground">{isEventsPage ? 'Events' : 'Master Calendar'}</h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="bg-muted/50 p-1 rounded-xl border-2 flex items-center shadow-inner">
-            <Button aria-label="Month" variant={viewMode === 'month' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('month')} className="h-9 px-3 rounded-lg font-black text-[10px] uppercase"><LayoutGrid className="h-3.5 w-3.5 sm:mr-2" /><span className="hidden sm:inline">Month</span></Button>
-            <Button aria-label="Week" variant={viewMode === 'week' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('week')} className="h-9 px-3 rounded-lg font-black text-[10px] uppercase"><CalendarDays className="h-3.5 w-3.5 sm:mr-2" /><span className="hidden sm:inline">Week</span></Button>
-            <Button aria-label="Day" variant={viewMode === 'day' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('day')} className="h-9 px-3 rounded-lg font-black text-[10px] uppercase"><CalendarIcon className="h-3.5 w-3.5 sm:mr-2" /><span className="hidden sm:inline">Day</span></Button>
-            <Button aria-label="Agenda" variant={viewMode === 'list' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('list')} className="h-9 px-3 rounded-lg font-black text-[10px] uppercase"><List className="h-3.5 w-3.5 sm:mr-2" /><span className="hidden sm:inline">Agenda</span></Button>
+            <Button aria-label="Month" aria-pressed={viewMode === 'month'} variant={viewMode === 'month' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('month')} className="h-9 px-2 sm:px-3 gap-1 rounded-lg font-black text-[10px] uppercase"><LayoutGrid className="h-3.5 w-3.5 sm:mr-2" /><span>Month</span></Button>
+            <Button aria-label="Week" aria-pressed={viewMode === 'week'} variant={viewMode === 'week' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('week')} className="h-9 px-2 sm:px-3 gap-1 rounded-lg font-black text-[10px] uppercase"><CalendarDays className="h-3.5 w-3.5 sm:mr-2" /><span>Week</span></Button>
+            <Button aria-label="Day" aria-pressed={viewMode === 'day'} variant={viewMode === 'day' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('day')} className="h-9 px-2 sm:px-3 gap-1 rounded-lg font-black text-[10px] uppercase"><CalendarIcon className="h-3.5 w-3.5 sm:mr-2" /><span>Day</span></Button>
+            <Button aria-label="Agenda" aria-pressed={viewMode === 'list'} variant={viewMode === 'list' ? 'default' : 'ghost'} size="sm" onClick={() => setViewMode('list')} className="h-9 px-2 sm:px-3 gap-1 rounded-lg font-black text-[10px] uppercase"><List className="h-3.5 w-3.5 sm:mr-2" /><span>Agenda</span></Button>
           </div>
+          {isStaff && <Button size="sm" onClick={() => setCreatingActivity(true)}>New activity</Button>}
           {/* League Schedule Button */}
           {allEvents.some(e => e.isLeagueGame || e.isTournament) && (
             <LeagueScheduleButton events={allEvents} />
           )}
+          <SchedulePrint date={currentDate} master={!isEventsPage} agenda={viewMode === 'list'}
+            selectedChildren={selectedChildIds} types={selectedEventTypes} search={searchTerm} autoOpen={homeEventParams.get('print') === '1'} />
           <CalendarSubscriptionDialog />
           <Button
             onClick={handleOpenScheduleApp}
@@ -1356,19 +1295,17 @@ export default function MasterCalendarPage() {
           </Button>
           <Popover>
             <PopoverTrigger asChild><Button aria-label="Filters" variant="outline" className="rounded-xl h-10 sm:h-11 border-2 font-black uppercase text-[10px] tracking-widest gap-2 text-foreground"><Filter className="h-4 w-4" /><span className="hidden sm:inline">Filters</span></Button></PopoverTrigger>
-            <PopoverContent className="w-72 sm:w-80 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain rounded-2xl shadow-2xl p-6" align="end">
+            <PopoverContent className="w-72 sm:w-80 max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-contain rounded-2xl shadow-2xl p-6" align="end">
               <div className="space-y-4">
                 <p className="text-[10px] font-black uppercase tracking-widest text-primary">Squad Enrollment</p>
-                <ScrollArea className="h-48">
-                  <div className="space-y-2">
-                    {discoveryTeamIds.map(tid => (
-                      <div key={tid} data-calendar-team-id={tid} data-state={selectedTeamIds.includes(tid) ? 'checked' : 'unchecked'} className="flex items-center space-x-3 p-2 hover:bg-muted/5 rounded-lg transition-colors cursor-pointer" onClick={() => setSelectedTeamIds(prev => prev.includes(tid) ? prev.filter(id => id !== tid) : [...prev, tid])}>
-                        <Checkbox checked={selectedTeamIds.includes(tid)} onCheckedChange={() => {}} />
-                        <Label className="text-xs font-bold truncate uppercase text-foreground">{teams.find(t => t.id === tid)?.name || `Team ${tid.slice(-4)}`}</Label>
-                      </div>
-                    ))}
-                  </div>
-                </ScrollArea>
+                <div className="max-h-48 space-y-2 overflow-y-auto">
+                  {discoveryTeamIds.map(tid => (
+                    <div key={tid} data-calendar-team-id={tid} data-state={selectedTeamIds.includes(tid) ? 'checked' : 'unchecked'} className="flex items-center space-x-3 p-2 hover:bg-muted/5 rounded-lg transition-colors cursor-pointer" onClick={() => setSelectedTeamIds(prev => prev.includes(tid) ? prev.filter(id => id !== tid) : [...prev, tid])}>
+                      <Checkbox checked={selectedTeamIds.includes(tid)} onCheckedChange={() => {}} />
+                      <Label className="text-xs font-bold truncate uppercase text-foreground">{teams.find(t => t.id === tid)?.name || `Team ${tid.slice(-4)}`}</Label>
+                    </div>
+                  ))}
+                </div>
                 <div className="border-t pt-4 space-y-2">
                   <p className="text-[10px] font-black uppercase tracking-widest text-primary">Event Types</p>
                   {(['game', 'practice', 'tournament', 'meeting', 'other'] as EventType[]).map(type => (
@@ -1378,7 +1315,7 @@ export default function MasterCalendarPage() {
                     </div>
                   ))}
                 </div>
-                {isParent && householdChildren.length > 0 && (
+                {(isParent || familyMaster) && householdChildren.length > 0 && (
                   <div className="border-t pt-4 space-y-2">
                     <p className="text-[10px] font-black uppercase tracking-widest text-primary">Household Athletes</p>
                     {householdChildren.map(child => (
@@ -1398,31 +1335,31 @@ export default function MasterCalendarPage() {
 
       <div className="overflow-x-auto rounded-[2.5rem]">
       <Card className="rounded-[2.5rem] border-none shadow-xl overflow-hidden bg-white min-w-[320px]">
-        <div className="bg-black text-white p-6 flex items-center justify-between">
+        <div className="bg-black text-white p-4 sm:p-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4">
             <div className="bg-primary p-2 rounded-xl text-white shadow-lg"><CalendarIcon className="h-5 w-5" /></div>
-            <h2 className="text-2xl font-black uppercase tracking-tight">{format(currentDate, 'MMMM yyyy')}</h2>
+            <h2 className="text-2xl font-black uppercase tracking-tight">{viewMode === 'day' ? format(anchor, 'MMM d, yyyy') : viewMode === 'week' ? format(startOfWeek(anchor), 'MMM d') + ' – ' + format(endOfWeek(anchor), 'MMM d, yyyy') : format(currentDate, 'MMMM yyyy')}</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1">
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" onClick={() => setCurrentDate(subMonths(currentDate, 1))} className="text-white hover:bg-white/10 rounded-full">
-                  <ChevronLeft className="h-6 w-6" />
+                <Button variant="ghost" size={viewMode === 'list' ? 'sm' : 'icon'} onClick={() => shiftPeriod(-1)} className="text-white hover:bg-white/10 rounded-full">
+                  <ChevronLeft className="h-4 w-4" /> {viewMode === 'list' && <span>Previous month</span>}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Acknowledge Previous Month
+                Previous {viewMode === 'list' ? 'month' : viewMode}
               </TooltipContent>
             </Tooltip>
-            <Button variant="ghost" size="sm" onClick={() => { setCurrentDate(new Date()); setSelectedDay(new Date()); }} className="text-white hover:bg-white/10 font-black uppercase text-[10px] tracking-widest px-4 rounded-full">Today</Button>
+            <Button variant="ghost" size="sm" onClick={() => { setCurrentDate(new Date()); setSelectedDay(new Date()); }} className="text-white hover:bg-white/10 font-black uppercase text-[10px] px-2 rounded-full">Today</Button>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" onClick={() => setCurrentDate(addMonths(currentDate, 1))} className="text-white hover:bg-white/10 rounded-full">
-                  <ChevronRight className="h-6 w-6" />
+                <Button variant="ghost" size={viewMode === 'list' ? 'sm' : 'icon'} onClick={() => shiftPeriod(1)} className="text-white hover:bg-white/10 rounded-full">
+                  {viewMode === 'list' && <span>Next month</span>} <ChevronRight className="h-4 w-4" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Advance to Next Month
+                Next {viewMode === 'list' ? 'month' : viewMode}
               </TooltipContent>
             </Tooltip>
           </div>
@@ -1445,38 +1382,50 @@ export default function MasterCalendarPage() {
                   const isSelected = selectedDay && isSameDay(day, selectedDay);
 
                   return (
-                    <div key={i} className={cn("p-2 border-r border-b min-h-[120px] transition-all cursor-pointer relative", !isCurrentMonth ? "bg-muted/5 opacity-30" : "bg-white", isTodayDate && "bg-primary/[0.02]", isSelected && "bg-primary/[0.05] ring-2 ring-inset ring-primary/20")} onClick={() => setSelectedDay(day)}>
+                    <div key={i} className={cn("px-px py-2 md:p-2 border-r border-b min-h-[120px] transition-all cursor-pointer relative", !isCurrentMonth ? "bg-muted/5 opacity-30" : "bg-white", isTodayDate && "bg-primary/2", isSelected && "bg-primary/5 ring-2 ring-inset ring-primary/20")} onClick={() => { setSelectedDay(day); setCurrentDate(day); }}>
                       <div className="flex justify-between items-center mb-2">
                         <span className={cn("h-7 w-7 flex items-center justify-center rounded-full text-xs font-black transition-all", isTodayDate ? "bg-primary text-white" : (isSelected ? "bg-black text-white" : "text-muted-foreground"))}>{format(day, 'd')}</span>
                       </div>
                       <div className="flex flex-wrap gap-1">
-                      {dayEvents.map(event => (
-                          <Tooltip key={event.id}>
+                      {dayEvents.map(event => {
+                          const type = event.isTournament ? 'tournament' : event.eventType || 'other';
+                          const startLabel = formatActivityTime(event.startTime, clockMode);
+                          const complete = calendarEventIsComplete(event, now);
+                          const Icon = complete ? Check : EVENT_TYPE_ICONS[type as EventType] || CalendarDays;
+                          return (
+                          familyMaster ? <button key={event.teamId + ":" + event.id} type="button"
+                            className="w-full min-w-0 rounded-md border bg-white px-1 py-1 text-left text-slate-800 hover:bg-slate-50"
+                            onClick={e => { e.stopPropagation(); setSelectedDay(day); setDetailTeamId(event.teamId); setActiveDetailedEventId(event.id); }}>
+                            {childLabels(event.teamId)}
+                            <span className="block truncate text-[11px]" title={event.title}>{complete && <span aria-label="Complete">✓ </span>}{event.title}</span>
+                            {event.startTime && <span className="block text-[10px]">{formatActivityTime(event.startTime, clockMode)}</span>}
+                          </button> : <Tooltip key={event.teamId + ":" + event.id}>
                             <TooltipTrigger asChild>
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                aria-label={`View ${event.title}`}
+                              <button
+                                type="button"
+                                aria-label={`View ${event.title}, ${startLabel}${complete ? ", complete" : ""}`}
                                 className={cn(
-                                  "p-1 rounded-md flex items-center justify-center shrink-0 border border-white/10 cursor-pointer hover:scale-125 hover:shadow-md transition-all active:scale-95",
-                                  EVENT_TYPE_COLORS[event.eventType as EventType || 'other']
+                                  "@container flex min-h-9 w-full min-w-0 flex-wrap items-center justify-start gap-x-0.5 py-1 rounded-lg px-0.5 shadow-sm hover:brightness-90 focus-visible:ring-2 focus-visible:ring-ring md:gap-x-1 md:px-2",
+                                  EVENT_TYPE_COLORS[type as EventType] || EVENT_TYPE_COLORS.other
                                 )}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSelectedDay(day);
-                                  setActiveDetailedEventId(event.id);
+                                  setDetailTeamId(event.teamId); setActiveDetailedEventId(event.id);
                                 }}
-                                onKeyDown={(e) => e.key === 'Enter' && (e.stopPropagation(), setActiveDetailedEventId(event.id))}
                               >
-                                {event.isTournament ? <Trophy className="h-3 w-3" /> : (event.eventType === 'game' ? <Activity className="h-3 w-3" /> : <div className="h-3 w-3 rounded-full border-2 border-white/50" />)}
-                              </div>
+                                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 md:h-5 md:w-5" />
+                                <span className="min-w-0 flex-1 line-clamp-2 break-all text-left text-[11px] font-bold leading-tight md:block md:truncate md:text-xs">{event.title}</span>
+                                <span className="w-full whitespace-nowrap text-left text-[10px] font-semibold leading-tight tabular-nums @[7rem]:w-auto">{startLabel}</span>
+                              </button>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" className="text-[10px] font-black">
-                              <span className="opacity-60">{event.startTime}</span>{event.startTime ? ' · ' : ''}{event.title}
+                              <span className="opacity-60">{startLabel}</span> · {event.title}{complete && ' · Complete'}
                               <div className="text-[9px] opacity-50 mt-0.5">Click to view details</div>
                             </TooltipContent>
                           </Tooltip>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   );
@@ -1503,7 +1452,7 @@ export default function MasterCalendarPage() {
                 <h3 className="text-xl font-black uppercase tracking-tight text-foreground">{selectedDay ? format(selectedDay, 'EEEE, MMMM do') : 'Select a day'}</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {selectedDayEvents.length > 0
-                    ? selectedDayEvents.map(event => <EventItem key={event.id} event={event} teams={teams} onClick={() => setActiveDetailedEventId(event.id)} />)
+                    ? selectedDayEvents.map(event => <EventItem complete={calendarEventIsComplete(event, now)} key={event.teamId + ":" + event.id} labels={childLabels(event.teamId)} event={event} teams={teams} onClick={() => { setDetailTeamId(event.teamId); setActiveDetailedEventId(event.id); }} />)
                     : (
                       <div className="col-span-full py-8 text-center rounded-2xl border-2 border-dashed border-muted/30">
                         <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground opacity-50">No events scheduled for this day</p>
@@ -1521,11 +1470,11 @@ export default function MasterCalendarPage() {
                     <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground opacity-50">No scheduled events match these filters</p>
                   </div>
                 ) : Object.entries(eventsByDay)
-                  .filter(([dayKey]) => viewMode === 'list' || focusedEvents.some(event => {
-                    const start = event.date;
-                    const end = event.endDate || event.date;
-                    return dayKey >= start && dayKey <= end;
-                  }))
+                  .filter(([dayKey]) => {
+                    if (viewMode === 'list') return dayKey >= format(monthStart,'yyyy-MM-dd') && dayKey <= format(monthEnd,'yyyy-MM-dd');
+                    if (viewMode === 'day') return dayKey === format(anchor,'yyyy-MM-dd');
+                    return dayKey >= format(startOfWeek(anchor),'yyyy-MM-dd') && dayKey <= format(endOfWeek(anchor),'yyyy-MM-dd');
+                  })
                   .sort(([a], [b]) => a.localeCompare(b)).map(([dayKey, dayEvents]) => {
                     const label = calendarDateLabel(dayKey);
                     if (!label) return null;
@@ -1539,7 +1488,7 @@ export default function MasterCalendarPage() {
                       <div className="h-px bg-muted flex-1" />
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 ml-4 md:ml-16">
-                      {dayEvents.map(event => <EventItem key={event.id} event={event} teams={teams} onClick={() => setActiveDetailedEventId(event.id)} />)}
+                      {dayEvents.map(event => <EventItem complete={calendarEventIsComplete(event, now)} key={event.teamId + ":" + event.id} labels={childLabels(event.teamId)} event={event} teams={teams} onClick={() => { setDetailTeamId(event.teamId); setActiveDetailedEventId(event.id); }} />)}
                     </div>
                   </div>
                     );
@@ -1551,11 +1500,17 @@ export default function MasterCalendarPage() {
       </Card>
       </div>
 
-      <EventDetailDialog 
+      {isStaff && creatingActivity ? (
+        <ScheduleActivity key={activeTeam?.id} onDismiss={() => setCreatingActivity(false)} />
+      ) : activeDetailedEvent && activeTeamEvents?.some(event => event.id === activeDetailedEvent.id) ? (
+        isStaff ?
+        <ScheduleActivity key={activeDetailedEvent.id} event={activeDetailedEvent} onDismiss={() => setActiveDetailedEventId(null)} />
+        : <ActivityDetails key={activeDetailedEvent.id} event={activeDetailedEvent} open isAdmin={false} members={members} updateRSVP={updateRSVP} onOpenChange={open => { if (!open) setActiveDetailedEventId(null); }} />
+      ) : <EventDetailDialog 
         event={activeDetailedEvent} 
         isOpen={!!activeDetailedEventId} 
         onOpenChange={(o) => !o && setActiveDetailedEventId(null)} 
-      />
+      />}
     </div>
   );
 }

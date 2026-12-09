@@ -1,30 +1,41 @@
 "use client";
+import { JoinedTeamTour } from '@/components/team-home/joined-team-tour';
+import { FirstLoginNotifications } from '@/components/layout/FirstLoginNotifications';
+import { HomeLayoutSelector } from '@/components/team-home/layout-selector';
+import { authorizeDashboardRoute } from '@/lib/dashboard-route-policy';
+import { schoolInstitutionLandingAllowed, returningFromScorekeeper } from '@/lib/dashboard-institution-context';
+import Link from 'next/link';
 
+import { publishParentDemoFamily } from '@/lib/parent-demo-family';
 import Shell from '@/components/layout/Shell';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
+import { NotificationReminder } from '@/components/layout/NotificationReminder';
 import { AlertOverlay } from '@/components/layout/AlertOverlay';
 import { useUser, useAuth } from '@/firebase';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState, useRef, Suspense } from 'react';
-import { StripePaywall } from '@/components/StripePaywall';
-import { QuotaResolutionOverlay } from '@/components/layout/QuotaResolutionOverlay';
+
+
 import { BetaNotificationBanner } from '@/components/layout/BetaNotificationBanner';
 import { useTeam } from '@/components/providers/team-provider';
 import { Loader2, Timer } from 'lucide-react';
-import { seedGuestDemoTeam } from '@/lib/db-seeder';
+import dynamic from 'next/dynamic';
 import { useFirestore } from '@/firebase';
 import { signOut } from 'firebase/auth';
 import { toast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DEMO_EXIT_PENDING_KEY, DEMO_START_KEY, getAuthToken, authHeader, clearBrowserSession, markDemoExitPending } from '@/lib/client-auth';
-import { isTeamModuleRouteDisabled } from '@/lib/team-module-visibility';
+import { visibleTeamModules, isTeamModuleRouteDisabled } from '@/lib/team-module-visibility';
+import { isStoreDistribution, safeReturnPath } from '@/lib/app-distribution';
 import { shouldRedirectParentFromDashboard } from '@/lib/demo-plan-config';
 
 
+const StripePaywall = dynamic(() => import('@/components/StripePaywall').then(module => module.StripePaywall));
+const QuotaResolutionOverlay = dynamic(() => import('@/components/layout/QuotaResolutionOverlay').then(module => module.QuotaResolutionOverlay));
 const DEMO_TIMEOUT_MS = 15 * 60 * 1000;
 const SEEDING_ATTEMPTED_KEY = 'squad_seeding_attempted'; // sessionStorage – survives remounts, cleared on tab close
-const LOADING_HARD_TIMEOUT_MS = 30_000; // 30 s max wait before forcing the loading state to resolve
+const LOADING_HARD_TIMEOUT_MS = 30_000; // Offer recovery after 30 s; never bypass authentication.
 
 function DemoSeedWrapper({ 
   user, 
@@ -41,6 +52,7 @@ function DemoSeedWrapper({
   setIsDemoInitializing: (v: boolean) => void,
   setIsSeedingDemo: (v: boolean) => void
 }) {
+  const { setActiveTeam } = useTeam();
   const searchParams = useSearchParams();
   const db = useFirestore();
   const auth = useAuth();
@@ -58,7 +70,12 @@ function DemoSeedWrapper({
       'free', 'team', 'league', 'school',
     ]);
     if (!demoPlanId || !ALLOWED_DEMO_PLANS.has(demoPlanId)) return;
-    if (!user || isDemoInitializing || isTeamsLoading) return;
+    if (!user || isDemoInitializing) return;
+    // The authenticated bootstrap has already established this demo's team
+    // shells. Its seed must not wait for the sidebar membership subscription.
+    const bootstrappedDemo = user.isAnonymous &&
+      /^[a-f0-9]{24}$/.test(sessionStorage.getItem(`demo-bootstrap:${user.uid}:${demoPlanId}`) || '');
+    if (isTeamsLoading && !bootstrappedDemo) return;
     // Use sessionStorage so this guard survives React remounts within the same browser session.
     // Unlike a useRef, this persists across component teardown/remount cycles.
     const sessionAttemptKey = `${SEEDING_ATTEMPTED_KEY}_${demoPlanId}_${user.uid}`;
@@ -99,16 +116,37 @@ function DemoSeedWrapper({
         // The rich client blueprint may only fill those server-approved demos.
         const idToken = await getAuthToken(auth);
         if (!idToken) throw new Error('Demo session expired. Please start the demo again.');
-        const bootstrapResponse = await fetch('/api/demo/seed', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-          body: JSON.stringify({ planId: demoPlanId }),
-        });
-        const bootstrapPayload = await bootstrapResponse.json();
-        if (!bootstrapResponse.ok) throw new Error(bootstrapPayload.error || 'Unable to initialize the demo.');
-        if (!/^[a-f0-9]{24}$/.test(String(bootstrapPayload.demoNamespace || ''))) throw new Error('Demo identity could not be established.');
-
-        const primaryId = await seedGuestDemoTeam(db, user.uid, demoPlanId, bootstrapPayload.demoNamespace, false, idToken);
+        const key = `demo-bootstrap:${user.uid}:${demoPlanId}`;
+        let namespace = sessionStorage.getItem(key);
+        if (!namespace || !/^[a-f0-9]{24}$/.test(namespace)) {
+          const response = await fetch('/api/demo/seed', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+            body: JSON.stringify({ planId: demoPlanId }),
+          });
+          const payload = await response.json();
+          if (!response.ok || !/^[a-f0-9]{24}$/.test(payload.demoNamespace || '')) {
+            throw new Error(payload.error || 'Unable to initialize the demo.');
+          }
+          namespace = String(payload.demoNamespace);
+        }
+        if (bootstrappedDemo && demoPlanId === 'parent_demo') performance.mark('squad.demo.parent.seed.start');
+        const receiptKey = `demo-completed:${user.uid}:${demoPlanId}:${namespace}`;
+        const receipt = JSON.parse(sessionStorage.getItem(receiptKey) || 'null');
+        let primaryId: string;
+        if (receipt?.primaryTeamId && bootstrappedDemo) {
+          primaryId = receipt.primaryTeamId;
+          if (receipt.family?.uid === user.uid) publishParentDemoFamily(receipt.family);
+          sessionStorage.removeItem(receiptKey);
+          sessionStorage.removeItem(`demo-team-resources:${user.uid}:${demoPlanId}`);
+          sessionStorage.removeItem(`demo-league-ready:${user.uid}:${demoPlanId}`);
+          performance.mark('squad.demo.workspace.committed-on-server');
+        } else {
+          const { seedGuestDemoTeam } = await import('@/lib/db-seeder');
+          primaryId = await seedGuestDemoTeam(db, user.uid, demoPlanId, namespace, false, idToken);
+        }
+        if (bootstrappedDemo && demoPlanId === 'parent_demo') performance.mark('squad.demo.parent.seed.committed');
+        sessionStorage.removeItem(key);
 
         if (primaryId) {
           localStorage.setItem('sf_session_team_id', primaryId);
@@ -118,12 +156,16 @@ function DemoSeedWrapper({
         // Clear the Firestore write-lock on success
         localStorage.removeItem('squad_seeding_lock');
 
-        // Give Firestore an extra 2 s to propagate all writes before redirecting.
-        // The previous 1 s was too short on cold starts.
-        const redirectPath = demoPlanId === 'league_demo' ? '/competition' : '/dashboard';
-        setTimeout(() => {
-          window.location.replace(redirectPath);
-        }, 2000);
+        // The seeder has awaited its final Firestore commit.
+        const demoLandingPages: Record<string, string> = { league_demo: '/competition', parent_demo: '/family' };
+        const destination = demoLandingPages[demoPlanId] || '/dashboard';
+        if (location.pathname === destination) {
+          if (primaryId) setActiveTeam({ id: primaryId });
+          setIsDemoInitializing(false);
+          setIsSeedingDemo(false);
+        } else {
+          window.location.replace(destination);
+        }
 
       } catch (e: any) {
         // Keep the diagnostic as one serialized string. Some hosted console
@@ -168,7 +210,7 @@ function DemoSeedWrapper({
       }
     };
     seed();
-  }, [user, isTeamsLoading, teamsCount, isDemoInitializing, searchParams, auth, db, setIsDemoInitializing, setIsSeedingDemo]);
+  }, [user, isTeamsLoading, teamsCount, isDemoInitializing, searchParams, auth, db, setActiveTeam, setIsDemoInitializing, setIsSeedingDemo]);
 
   return null;
 }
@@ -243,6 +285,7 @@ function BetaDemoSeeder({
         if (!bootstrap.ok) throw new Error(bootstrapPayload.error || 'Unable to initialize beta workspace.');
         if (!/^[a-f0-9]{24}$/.test(String(bootstrapPayload.demoNamespace || ''))) throw new Error('Demo identity could not be established.');
 
+        const { seedGuestDemoTeam } = await import('@/lib/db-seeder');
         const primaryId = await seedGuestDemoTeam(db, user.uid, planId, bootstrapPayload.demoNamespace, true /* isBetaTester */, idToken);
         if (primaryId) {
           localStorage.setItem('sf_session_team_id', primaryId);
@@ -276,10 +319,11 @@ function BetaDemoSeeder({
 function LayoutContent({ children }: { children: React.ReactNode }) {
   const { user, isUserLoading, isAuthResolved } = useUser();
   const auth = useAuth();
-  const { teams, isTeamsLoading, isSeedingDemo, setIsSeedingDemo, user: userProfile, activeTeam, isPrimaryClubAuthority, isSchoolMode, isEliteClubMode, isParent } = useTeam();
+  const { checkingFamilyAccess, myChildren, homeDataStatus, isRoleResolved, isPaywallOpen, proQuotaStatus, teams, isTeamsLoading, isSeedingDemo, setIsSeedingDemo, user: userProfile, activeTeam, isStaff, isMembersLoading, isPrimaryClubAuthority, isSchoolMode, isEliteClubMode, isParent, isSuperAdmin } = useTeam();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const moduleDisabled = isTeamModuleRouteDisabled(pathname, visibleTeamModules(activeTeam?.features, isStaff, isParent));
   
   const [mounted, setMounted] = useState(false);
   const [isDemoInitializing, setIsDemoInitializing] = useState(false);
@@ -287,8 +331,8 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
   const syncAttempted = useRef(false);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
   const heartbeatInterval = useRef<NodeJS.Timeout | null>(null);
-  // Hard timeout: if loading lasts more than LOADING_HARD_TIMEOUT_MS, force-unblock so the
-  // UI never gets permanently stuck (e.g. Firestore listener never fires on a bad network).
+  // A timeout permits recovery from secondary loading, not entry without a
+  // resolved identity and profile (including after sign-out or session loss).
   const [loadingTimedOut, setLoadingTimedOut] = useState(false);
   const hardTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -304,48 +348,62 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const waitingForClubRole = pathname === '/club' && !!user && !isRoleResolved;
+  const waitingForFamily = pathname === '/family' && !!user && (homeDataStatus.childrenLoading || checkingFamilyAccess);
+  const routeDecision = !waitingForFamily && userProfile && userProfile.id === user?.uid && isAuthResolved && !waitingForClubRole && !isTeamsLoading
+    ? authorizeDashboardRoute(pathname, { ...userProfile, isPrimaryClubAuthority }, isSuperAdmin ? 'superadmin' : undefined, isParent || userProfile.role === 'parent' || myChildren.length > 0)
+    : null;
+  const deniedRoute = routeDecision && !routeDecision.allowed ? routeDecision.redirectTo : null;
+
+  useEffect(() => {
+    if (mounted && !isUserLoading && deniedRoute) router.replace(deniedRoute);
+  }, [mounted, isUserLoading, deniedRoute, pathname, router]);
+
   useEffect(() => {
     if (!mounted || !isAuthResolved || isDemoInitializing) return;
     if (!user && !pathname.includes('seed_demo')) {
       const query = searchParams.toString();
       const returnPath = `${pathname}${query ? `?${query}` : ''}`;
-      if (returnPath.startsWith('/') && !returnPath.startsWith('//')) {
-        sessionStorage.setItem('squad_return_path', returnPath);
-      }
-      router.push('/login');
+      sessionStorage.setItem('squad_return_path', safeReturnPath(returnPath));
+      router.replace(`/login?returnTo=${encodeURIComponent(safeReturnPath(returnPath))}`);
+      return;
     }
 
     // Automatic Redirect to Institutional Hub on first login per session
     // School Admins → School Hub (/club rendered as school view)
     // Elite Club Organizers → Elite Club Hub (/club rendered as elite view)
     // Each role uses its own session key so they don't block each other.
-    if (pathname === '/dashboard') {
+    const useDefaultLanding = pathname === '/dashboard' && !returningFromScorekeeper();
+    if (useDefaultLanding && !isStoreDistribution && userProfile?.role === 'league_creator') {
+      router.replace('/competition');
+      return;
+    }
+    if (useDefaultLanding && !isTeamsLoading && teams.length > 0) {
       // Institution mode: school admin with no squad selected (or school hub record active)
-      const isSchoolInstitutionMode = isSchoolMode && isPrimaryClubAuthority && (!activeTeam || activeTeam?.type === 'school');
+      const isSchoolInstitutionMode = isSchoolMode && schoolInstitutionLandingAllowed(activeTeam, isPrimaryClubAuthority, user?.uid, userProfile, isSuperAdmin ? 'superadmin' : undefined);
       // Hub mode: elite club organizer with no squad selected
       const isEliteHubMode = isEliteClubMode && !activeTeam;
 
-      if (isSchoolInstitutionMode || isEliteHubMode) {
+      if (!isStoreDistribution && (isSchoolInstitutionMode || isEliteHubMode)) {
         // No squad selected — send AD to their institutional hub
         router.replace('/club');
-      } else if (shouldRedirectParentFromDashboard({
+      } else if (!(user?.isAnonymous && searchParams.get('seed_demo') === 'parent_demo') && shouldRedirectParentFromDashboard({
         isParent,
         isDemo: userProfile?.isDemo === true,
         seedLock: localStorage.getItem('squad_seeding_lock'),
-      })) {
-        router.push('/family');
-      } else if (userProfile?.role === 'league_creator') {
-        router.push('/competition');
+      }) && userProfile?.homeScreenLayout !== 'modern') {
+        router.replace('/family');
+
       }
     }
 
     // Module Visibility Guard against Side-Gating
-    if (activeTeam && isTeamModuleRouteDisabled(pathname, activeTeam.features)) {
+    if (activeTeam && !isMembersLoading && moduleDisabled) {
         toast({ title: 'Access Denied', description: 'This module has been disabled by your squad administrator.', variant: 'destructive' });
         router.replace('/dashboard');
         return;
     }
-  }, [user, userProfile?.isDemo, userProfile?.role, isAuthResolved, router, mounted, isDemoInitializing, pathname, searchParams, isPrimaryClubAuthority, isSchoolMode, isEliteClubMode, isParent, activeTeam]);
+  }, [user, userProfile, isAuthResolved, router, mounted, isDemoInitializing, pathname, searchParams, isPrimaryClubAuthority, isSuperAdmin, isSchoolMode, isEliteClubMode, isParent, activeTeam, isMembersLoading, moduleDisabled, isTeamsLoading, teams.length]);
 
   useEffect(() => {
     // Wait for both the profile and team hydration before deciding that the
@@ -355,8 +413,10 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
     if (!mounted || isSeedingDemo || isTeamsLoading || !user || !userProfile || isDemoInitializing) return;
     const isSetupPage = pathname === '/dashboard' ||
                         pathname === '/dashboard/billing' ||
+                        pathname === '/subscriptions' ||
                         pathname === '/teams/new' || 
                         pathname === '/teams/join' || 
+                        pathname === '/family-connections' ||
                         pathname === '/family' || 
                         pathname === '/settings' || 
                         pathname === '/pricing' ||
@@ -386,8 +446,7 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
     const isStaffLocal = userProfile?.role === 'admin' || userProfile?.role === 'superadmin' || userProfile?.role === 'league_creator';
     
     if (teams.length === 0 && !isSetupPage && !isStaffLocal) {
-      if (userProfile?.role === 'coach') router.push('/teams/new');
-      else router.push('/teams/join');
+      router.replace('/dashboard');
     }
   }, [user, userProfile, teams, isTeamsLoading, isSeedingDemo, pathname, router, mounted, isDemoInitializing]);
 
@@ -501,9 +560,11 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
   
   // We only show the full-screen gate if we aren't 'essentially loaded' OR if we haven't mounted yet.
   // But if we HAVE a userProfile, we skip the !mounted requirement to break the Suspense Trap.
-  const isLoadingState = !loadingTimedOut && (isEssentiallyLoading || (!mounted && !userProfile));
+  const hasAuthenticatedProfile = !!user && isAuthResolved && !isUserLoading && userProfile?.id === user.uid;
+  const isLoadingState = !hasAuthenticatedProfile ||
+    (!loadingTimedOut && (isEssentiallyLoading || (!mounted && !userProfile)));
 
-  if (isLoadingState) {
+  if (isLoadingState || waitingForClubRole || waitingForFamily || deniedRoute) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-background">
         {mounted && (
@@ -528,14 +589,16 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           <div className="text-center space-y-4 max-w-md px-6">
             <div className="space-y-1">
               <p className="text-lg font-black uppercase tracking-widest text-primary">
-                {isSyncingPlan
+                {!hasAuthenticatedProfile
+                  ? 'Checking your sign-in...'
+                  : isSyncingPlan
                   ? 'Synchronizing Upgraded Protocol...'
                   : isDemoInitializing || isSeedingDemo
                   ? 'Building Demo Environment...'
                   : 'Synchronizing Secure Hub...'}
               </p>
               <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-[0.2em]">
-                System Architecture Optimization in Progress
+                {hasAuthenticatedProfile ? 'Preparing your workspace...' : 'Private team tools require a confirmed sign-in.'}
               </p>
             </div>
 
@@ -566,7 +629,14 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
               </p>
             )}
 
-            {mounted && (
+            {mounted && loadingTimedOut && !hasAuthenticatedProfile && (
+              <div className="space-y-3">
+                <p role="status" className="text-sm text-muted-foreground">We couldn’t confirm your sign-in. Sign in again to continue.</p>
+                <Link href={`/login?returnTo=${encodeURIComponent(safeReturnPath(pathname + (searchParams.toString() ? `?${searchParams.toString()}` : '')))}`} className="inline-block text-sm font-bold underline">Go to sign in</Link>
+              </div>
+            )}
+
+            {mounted && hasAuthenticatedProfile && (
               <Button 
                 variant="ghost" 
                 size="sm" 
@@ -583,14 +653,14 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden">
+    <div className="flex flex-col h-dvh overflow-hidden">
       {userProfile?.isDemo && !userProfile?.isBetaTester && (
-        <div className="w-full bg-black text-white h-9 flex items-center justify-center gap-4 z-[40] border-b border-primary/20 shrink-0 sticky top-0">
+        <div className="w-full bg-black text-white h-9 flex items-center justify-center gap-4 z-40 border-b border-primary/20 shrink-0 sticky top-0">
           <Timer className="h-3.5 w-3.5 text-primary animate-pulse" />
           <div className="flex items-center gap-3">
             <span className="text-[10px] font-black uppercase tracking-widest">Demo Mode</span>
             <div className="h-3 w-px bg-white/20" />
-            <span className="text-[10px] font-mono font-bold text-primary">
+            <span className="text-[10px] font-mono font-bold text-red-400">
               Resets In: {timeLeft !== null ? formatTimeLeft(timeLeft) : '...'}
             </span>
           </div>
@@ -608,8 +678,12 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           />
         )}
         <AlertOverlay />
-        <StripePaywall />
-        <QuotaResolutionOverlay />
+        {user?.uid && userProfile && !user.isAnonymous && !userProfile.isDemo && pathname !== '/settings' && (
+          <NotificationReminder key={user.uid} uid={user.uid} enabled={Boolean(userProfile.notificationsEnabled && userProfile.upcomingEventNotificationsEnabled)} />
+        )}
+        {mounted && user?.uid === userProfile?.id && !user?.isAnonymous && <FirstLoginNotifications key={user?.uid} />}
+        {isPaywallOpen && <StripePaywall />}
+        {proQuotaStatus.exceeded && <QuotaResolutionOverlay />}
         {/* BetaNotificationBanner is now rendered inside Shell to prevent layout overlap */}
         {/* BetaDemoSeeder runs in background to provision demo workspace for beta users */}
         <BetaDemoSeeder
@@ -622,7 +696,9 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           setIsSeedingDemo={setIsSeedingDemo}
         />
         <ErrorBoundary>
-          <Shell>{children}</Shell>
+          <Shell key={JSON.stringify([user?.uid, activeTeam?.id])}>{userProfile && !user?.isAnonymous && !userProfile.isDemo && !userProfile.homeScreenLayout && !userProfile.homeLayoutInvitationDismissed && pathname !== '/teams/join' && pathname !== '/family-connections' ? (
+            <div className="mx-auto w-full max-w-lg"><HomeLayoutSelector invitation /></div>
+          ) : activeTeam && moduleDisabled ? null : children}{user?.uid && activeTeam && <JoinedTeamTour key={user.uid} uid={user.uid} parent={isParent} />}</Shell>
         </ErrorBoundary>
       </div>
     </div>

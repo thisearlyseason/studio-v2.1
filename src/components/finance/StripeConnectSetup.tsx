@@ -10,6 +10,7 @@ import { toast } from '@/hooks/use-toast';
 import { getAuthToken, authHeader } from '@/lib/client-auth';
 import { useUser, useAuth } from '@/firebase';
 import Link from 'next/link';
+import { isStoreDistribution } from '@/lib/app-distribution';
 
 interface ConnectStatus {
   connected: boolean;
@@ -138,7 +139,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
 
   if (platformProfileError) {
     return (
-      <Card className="rounded-[2rem] border-none shadow-md overflow-hidden">
+      <Card className="rounded-4xl border-none shadow-md overflow-hidden">
         <CardContent className="p-6 flex flex-col gap-4">
           <div className="flex items-start gap-3">
             <div className="bg-amber-100 p-2.5 rounded-xl shrink-0">
@@ -154,7 +155,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
               </p>
             </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2">
+          {!isStoreDistribution && <div className="flex flex-col sm:flex-row gap-2">
             <Button
               asChild
               className="h-9 rounded-xl font-black text-[9px] uppercase tracking-widest bg-[#635bff] hover:bg-[#5a52e8] text-white border-none shadow-md"
@@ -172,10 +173,10 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
             >
               Try Again
             </Button>
-          </div>
-          <p className="text-[9px] text-muted-foreground font-bold">
+          </div>}
+          {!isStoreDistribution && <p className="text-[9px] text-muted-foreground font-bold">
             After completing on Stripe: 1) Return here  2) Click "Try Again"
-          </p>
+          </p>}
         </CardContent>
       </Card>
     );
@@ -183,7 +184,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
 
   if (isLoading) {
     return (
-      <Card className="rounded-[2rem] border-none shadow-md bg-muted/30 p-6">
+      <Card className="rounded-4xl border-none shadow-md bg-muted/30 p-6">
         <div className="flex items-center gap-3">
           <Loader2 className="h-5 w-5 animate-spin text-primary/40" />
           <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
@@ -196,20 +197,20 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
 
   if (fetchError) {
     return (
-      <Card className="rounded-[2rem] border-none shadow-md bg-red-50 ring-1 ring-red-100 p-5">
+      <Card className="rounded-4xl border-none shadow-md bg-red-50 ring-1 ring-red-100 p-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <AlertCircle className="h-5 w-5 text-red-500 shrink-0" />
             <p className="text-xs font-black uppercase text-red-700">{fetchError}</p>
           </div>
-          <Button
+          {!isStoreDistribution && <Button
             size="sm"
             variant="ghost"
             onClick={() => { setIsLoading(true); fetchStatus(); }}
             className="h-8 rounded-xl font-black text-[9px] uppercase tracking-widest text-red-600 hover:bg-red-100"
           >
             <RefreshCw className="h-3 w-3 mr-1.5" /> Retry
-          </Button>
+          </Button>}
         </div>
       </Card>
     );
@@ -218,7 +219,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
   // ── Already connected and charges enabled ─────────────────────────────────
   if (status?.connected && status.chargesEnabled) {
     return (
-      <Card className="rounded-[2rem] border-none shadow-md bg-emerald-50 ring-1 ring-emerald-100 overflow-hidden">
+      <Card className="rounded-4xl border-none shadow-md bg-emerald-50 ring-1 ring-emerald-100 overflow-hidden">
         <CardContent className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="bg-emerald-500 p-2.5 rounded-xl text-white shadow-sm shrink-0">
@@ -255,7 +256,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
   // ── Connected but setup incomplete ────────────────────────────────────────
   if (status?.connected && !status.chargesEnabled) {
     return (
-      <Card className="rounded-[2rem] border-none shadow-md bg-amber-50 ring-1 ring-amber-100 overflow-hidden">
+      <Card className="rounded-4xl border-none shadow-md bg-amber-50 ring-1 ring-amber-100 overflow-hidden">
         <CardContent className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="bg-amber-400 p-2.5 rounded-xl text-white shadow-sm shrink-0">
@@ -270,7 +271,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
               </p>
             </div>
           </div>
-          <Button
+          {!isStoreDistribution && <Button
             size="sm"
             onClick={handleConnect}
             disabled={isConnecting}
@@ -278,7 +279,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
           >
             {isConnecting ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <ExternalLink className="h-3.5 w-3.5 mr-1.5" />}
             Complete Setup
-          </Button>
+          </Button>}
         </CardContent>
       </Card>
     );
@@ -286,7 +287,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
 
   // ── Not yet connected ─────────────────────────────────────────────────────
   return (
-    <Card className="rounded-[2rem] border-none shadow-xl bg-black text-white overflow-hidden relative group">
+    <Card className="rounded-4xl border-none shadow-xl bg-black text-white overflow-hidden relative group">
       {/* Subtle background decoration */}
       <div className="absolute top-0 right-0 p-8 opacity-5 -rotate-12 pointer-events-none group-hover:scale-110 transition-transform duration-700">
         <CreditCard className="h-32 w-32" />
@@ -312,7 +313,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 shrink-0">
+          {!isStoreDistribution && <div className="flex flex-col gap-2 shrink-0">
             <Button
               onClick={handleConnect}
               disabled={isConnecting}
@@ -331,7 +332,7 @@ export function StripeConnectSetup({ userId, teamId, onConnected }: StripeConnec
             <p className="text-[8px] font-bold text-white/25 uppercase tracking-widest text-center">
               Free to connect · Powered by Stripe
             </p>
-          </div>
+          </div>}
         </div>
       </CardContent>
     </Card>

@@ -1,0 +1,26 @@
+.legal-layout {max-width: 76rem; margin: auto; padding: 3rem 1.25rem 5rem; display: grid; gap: 2rem}
+.legal-nav {font-size: 1rem; line-height: 1.45}
+.legal-nav li {margin-top: .6rem}
+.legal-nav a:hover,.legal-nav a:focus-visible {text-decoration: underline}
+.legal-copy {min-width: 0; max-width: 74ch; font-size: 1rem; line-height: 1.75}
+.legal-copy h1 {font-size: clamp(2rem,4vw,3rem); line-height: 1.15; font-weight: 800}
+.legal-copy h2 {font-size: 1.4rem; font-weight: 700; margin: 2em 0 .65em; line-height: 1.35; scroll-margin-top: 4rem}
+.legal-copy p,.legal-copy li,.legal-copy blockquote {margin: .8em 0}
+.legal-copy ul {list-style: disc; padding-left: 1.5rem}
+.legal-copy .check-item {list-style: none}
+.legal-copy a {text-decoration: underline; overflow-wrap:anywhere}
+.legal-copy blockquote {padding-left: 1rem; border-left: .2rem solid #a1a1aa}
+.legal-copy .table-scroll {overflow-x:auto}
+.legal-copy th,.legal-copy td {text-align:left; vertical-align:top; border:1px solid #bbb; padding:.5rem}
+@media(min-width:1024px) {
+ .legal-layout {grid-template-columns: minmax(12rem,18rem) minmax(0,1fr); gap:4rem}
+ .legal-nav {position:sticky; top:2rem; max-height:calc(100vh - 4rem); align-self:start; overflow-y:auto}
+}
+
+.legal-copy ol {list-style: decimal; padding-left: 1.75rem}
+.legal-copy ol[type="a"] {list-style-type: lower-alpha}
+.legal-toggle {display: none}
+@media(max-width:1023px) {
+ .legal-toggle {display: inline-flex; gap: .5rem; align-items: center; cursor: pointer}
+ .legal-toggle:not(:has(input:checked)) + #legal-contents {display: none}
+}

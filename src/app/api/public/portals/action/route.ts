@@ -1,3 +1,8 @@
+import { currentSeasonEvent, seasonChild, checkCurrentEvent, seasonDataScope } from '@/lib/server-season-access';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
+import { CompetitionError } from '@/lib/competition/types';
+import { enrollmentPatch } from "@/lib/competition/enrollment";
+import { registeredRosterPatch } from "@/lib/competition/registration-roster";
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { LEAGUE_DEFAULT_WAIVER, TOURNAMENT_DEFAULT_WAIVER } from '@/lib/registration-waiver-text';
@@ -16,7 +21,7 @@ import {
 } from '@/lib/server-request-guards';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import { getTeamAuthority } from '@/lib/server-team-access';
-import { canDeleteLeagueRegistration } from '@/lib/server-league-registration-authority';
+import { canDeleteLeagueRegistration, leagueTeamApprovalError } from '@/lib/server-league-registration-authority';
 import { effectiveLeagueRegistrationConfig, isCalendarDate, nextRegistrationCount, registrationArchiveMatches, registrationCountFromLegacy, registrationPaymentSnapshot, registrationPayloadHash, RegistrationInputError } from '@/lib/registration-policy';
 import { hasStaffRole } from '@/lib/staff-position';
 import { hashTournamentScorekeeperCode, verifyTournamentScorekeeperCode } from '@/lib/server-competition-credential';
@@ -33,7 +38,8 @@ function isSafeId(value: unknown): value is string {
 }
 
 async function verifiedTournamentEvent(transaction: any, teamRef: DocumentReference, ref: DocumentReference, teamId: string, eventId: string, supplied: unknown) {
-  const privateRef = ref.collection('private').doc('scoring');
+  await checkCurrentEvent(transaction, teamId, ref);
+  const privateRef = seasonChild(ref, 'private').doc('scoring');
   const [team, fresh, credential] = await Promise.all([
     transaction.get(teamRef), transaction.get(ref), transaction.get(privateRef),
   ]);
@@ -140,10 +146,11 @@ export async function POST(req: NextRequest) {
         if (!isSafeId(teamId) || !isSafeId(eventId)) return NextResponse.json({ error: 'Invalid registration identifiers.' }, { status: 400 });
         const authority = await getTeamAuthority(teamId, auth.uid, auth.role);
         if (!authority?.isStaff) return NextResponse.json({ error: 'Tournament staff access required.' }, { status: 403 });
-        const eventRef = authority.teamRef.collection('events').doc(eventId);
+        const eventRef = await currentSeasonEvent(teamId, eventId);
         const legacy = body.legacy === true;
-        const entryRef = legacy ? authority.teamRef.collection('registrationEntries').doc(entryId) : eventRef.collection('registrationEntries').doc(entryId);
+        const entryRef = legacy ? (await seasonDataScope(teamId, new Headers())).collection('registrationEntries').doc(entryId) : seasonChild(eventRef, 'registrationEntries').doc(entryId);
         await adminDb.runTransaction(async transaction => {
+          await checkCurrentEvent(transaction, teamId, eventRef);
           const [freshEvent, entry, team] = await Promise.all([transaction.get(eventRef), transaction.get(entryRef), transaction.get(authority.teamRef)]);
           const member = authority.member ? await transaction.get(authority.member.ref) : null;
           const memberData = member?.data();
@@ -162,17 +169,19 @@ export async function POST(req: NextRequest) {
           if(!sameNameRemains&&agreement){
             const expectedArchiveId=`arch_tournament_${createHash('sha256').update(`${eventId}:${agreement.sourceTeamId}:${agreement.waiverHash}`).digest('hex')}`;
             if(agreement.archiveId!==expectedArchiveId||!agreement.receiptHash)throw new RegistrationInputError('Tournament waiver receipt pointer is invalid.',409);
-            tournamentArchiveRef=authority.teamRef.collection('archived_waivers').doc(agreement.archiveId);
+            tournamentArchiveRef=(await seasonDataScope(teamId, new Headers())).collection('archived_waivers').doc(agreement.archiveId);
             const archive=await transaction.get(tournamentArchiveRef),archiveData=archive.data()||{};
             const {receiptHash,...archiveIdentity}=archiveData;
             if(!archive.exists||receiptHash!==agreement.receiptHash||registrationPayloadHash(archiveIdentity)!==receiptHash||!registrationArchiveMatches({eventId:archiveData.eventId,teamId:archiveData.teamId,tournamentTeamName:archiveData.tournamentTeamName,sourceTeamId:archiveData.sourceTeamId,waiverHash:archiveData.waiverHash,waiverVersion:archiveData.waiverVersion,configHash:archiveData.configHash},{eventId,teamId,tournamentTeamName:removedName,sourceTeamId:agreement.sourceTeamId,waiverHash:agreement.waiverHash,waiverVersion:agreement.waiverVersion,configHash:agreement.configHash}))throw new RegistrationInputError('Tournament waiver receipt does not match this registration.',409);
           }
           let currentCount=freshEvent.data()?.registrationEntryCount;
-          if(!legacy&&!Number.isInteger(Number(currentCount))){const entries=await transaction.get(eventRef.collection('registrationEntries').limit(LEGACY_REGISTRATION_SCAN_LIMIT));currentCount=registrationCountFromLegacy(currentCount,entries.size,entries.size===LEGACY_REGISTRATION_SCAN_LIMIT);}
+          if(!legacy&&!Number.isInteger(Number(currentCount))){const entries=await transaction.get(seasonChild(eventRef, 'registrationEntries').limit(LEGACY_REGISTRATION_SCAN_LIMIT));currentCount=registrationCountFromLegacy(currentCount,entries.size,entries.size===LEGACY_REGISTRATION_SCAN_LIMIT);}
+          const rosterPatch=registeredRosterPatch(freshEvent.data()||{},remainingTeams);
           transaction.delete(entryRef);
           transaction.delete((legacy ? authority.teamRef : eventRef).collection('archived_waivers').doc(`arch_waiver_${entryId}`));
           if(tournamentArchiveRef)transaction.delete(tournamentArchiveRef);
           transaction.update(eventRef, {
+            ...rosterPatch,
             tournamentTeams: [...new Set(remainingTeams.map((teamEntry:any)=>String(teamEntry.name||teamEntry.teamName||'')).filter(Boolean))],
             tournamentTeamsData: remainingTeams,
             ...(legacy?{}:{registrationEntryCount:Math.max(0,Number(currentCount)-1)}),
@@ -219,18 +228,33 @@ export async function POST(req: NextRequest) {
       const teamId=String(body.teamId||''),eventId=String(body.eventId||''),entryId=String(body.entryId||''),status=String(body.status||'');
       if(!isSafeId(teamId)||!isSafeId(eventId)||!isSafeId(entryId)||!['pending','accepted','declined'].includes(status))return NextResponse.json({error:'Invalid registration update.'},{status:400});
       const authority=await getTeamAuthority(teamId,auth.uid,auth.role);if(!authority?.isStaff)return NextResponse.json({error:'Tournament staff access required.'},{status:403});
-      const eventRef=authority.teamRef.collection('events').doc(eventId),legacy=body.legacy===true,entryRef=legacy?authority.teamRef.collection('registrationEntries').doc(entryId):eventRef.collection('registrationEntries').doc(entryId);
-      await adminDb.runTransaction(async transaction=>{const [team,event,entry]=await Promise.all([transaction.get(authority.teamRef),transaction.get(eventRef),transaction.get(entryRef)]);const member=authority.member?await transaction.get(authority.member.ref):null,memberData=member?.data();const active=authority.isSuperAdmin||team.data()?.ownerUserId===auth.uid||Boolean(member?.exists&&(memberData?.userId===auth.uid||(!memberData?.userId&&member.id===auth.uid))&&memberData?.status!=='removed'&&memberData?.isDeleted!==true&&hasStaffRole(memberData));if(!active)throw new RegistrationInputError('Tournament staff access required.',403);if(!team.exists||!event.exists||event.data()?.isTournament!==true||!entry.exists||(legacy&&entry.data()?.event_id!==eventId))throw new RegistrationInputError('Registration not found.',404);transaction.update(entryRef,{status,updatedAt:new Date().toISOString(),updatedBy:auth.uid});});
+      const eventRef=await currentSeasonEvent(teamId, eventId),legacy=body.legacy===true,entryRef=legacy?(await seasonDataScope(teamId, new Headers())).collection('registrationEntries').doc(entryId):seasonChild(eventRef, 'registrationEntries').doc(entryId);
+      await adminDb.runTransaction(async transaction=>{await checkCurrentEvent(transaction, teamId, eventRef);const [team,event,entry]=await Promise.all([transaction.get(authority.teamRef),transaction.get(eventRef),transaction.get(entryRef)]);const member=authority.member?await transaction.get(authority.member.ref):null,memberData=member?.data();const active=authority.isSuperAdmin||team.data()?.ownerUserId===auth.uid||Boolean(member?.exists&&(memberData?.userId===auth.uid||(!memberData?.userId&&member.id===auth.uid))&&memberData?.status!=='removed'&&memberData?.isDeleted!==true&&hasStaffRole(memberData));if(!active)throw new RegistrationInputError('Tournament staff access required.',403);if(!team.exists||!event.exists||event.data()?.isTournament!==true||!entry.exists||(legacy&&entry.data()?.event_id!==eventId))throw new RegistrationInputError('Registration not found.',404);const saved=entry.data()!;
+        const paid=Number(saved.payment?.amount??saved.registrationCost??0)>0;
+        if(status==='accepted'&&paid&&saved.payment?.mode==='stripe'&&saved.payment?.status!=='paid')throw new RegistrationInputError('Stripe must confirm payment before this team can be accepted.',409);
+        const confirmingOffline=status==='accepted'&&paid&&saved.payment?.mode!=='stripe';
+        const entryUpdates={status,...(confirmingOffline?{payment_received:true,payment:{...saved.payment,status:'confirmed'},paymentConfirmedBy:auth.uid}:{}),updatedAt:new Date().toISOString(),updatedBy:auth.uid};
+        if(event.data()?.competition?.version===2){const patch=enrollmentPatch(event.data()!,entryId,{...saved,...entryUpdates},status==='accepted');if(Object.keys(patch).length)transaction.update(eventRef,patch);}
+        transaction.update(entryRef,entryUpdates);});
       return NextResponse.json({success:true});
     }
 
     if (action === 'update-registration' && kind === 'league') {
       const auth=await verifyFirebaseToken(req);if(auth instanceof NextResponse)return auth;
       const leagueId=String(body.leagueId||''),entryId=String(body.entryId||'');
-      const updates:Record<string,boolean>={};if(typeof body.verified==='boolean')updates.verified=body.verified;if(typeof body.payment_received==='boolean')updates.payment_received=body.payment_received;
+      const updates:Record<string,boolean|string>={};if(body.status==='accepted')updates.status='accepted';if(typeof body.verified==='boolean')updates.verified=body.verified;if(typeof body.payment_received==='boolean')updates.payment_received=body.payment_received;
       if(!isSafeId(leagueId)||!isSafeId(entryId)||Object.keys(updates).length!==1)return NextResponse.json({error:'Invalid registration update.'},{status:400});
       const leagueRef=adminDb.collection('leagues').doc(leagueId),entryRef=leagueRef.collection('registrationEntries').doc(entryId);
-      await adminDb.runTransaction(async transaction=>{const [league,entry]=await Promise.all([transaction.get(leagueRef),transaction.get(entryRef)]);if(!league.exists||!canDeleteLeagueRegistration({creatorId:league.data()?.creatorId,actorUid:auth.uid,actorRole:auth.role}))throw new RegistrationInputError('League organizer access required.',403);if(!entry.exists)throw new RegistrationInputError('Registration not found.',404);transaction.update(entryRef,{...updates,updatedAt:new Date().toISOString(),updatedBy:auth.uid});});
+      await adminDb.runTransaction(async transaction=>{const [league,entry]=await Promise.all([transaction.get(leagueRef),transaction.get(entryRef)]);if(!league.exists||!canDeleteLeagueRegistration({creatorId:league.data()?.creatorId,actorUid:auth.uid,actorRole:auth.role}))throw new RegistrationInputError('League organizer access required.',403);if(!entry.exists)throw new RegistrationInputError('Registration not found.',404);
+        if(updates.status==='accepted') {
+          const saved=entry.data()!, data=league.data()!, recruitId=`recruit_${entryId}`;
+          const approvalError=leagueTeamApprovalError(data,saved,entryId);
+          if(approvalError)throw new RegistrationInputError(approvalError,409);
+          if(saved.status!=='accepted') {
+            transaction.update(leagueRef,{[`teams.${recruitId}.status`]:'accepted',lifecycleVersion:(data.lifecycleVersion??0)+1});
+          }
+        }
+        transaction.update(entryRef,{...updates,updatedAt:new Date().toISOString(),updatedBy:auth.uid});});
       return NextResponse.json({success:true});
     }
 
@@ -284,7 +308,7 @@ export async function POST(req: NextRequest) {
         const creator = billingOwnerId
           ? await adminDb.collection('users').doc(billingOwnerId).get()
           : null;
-        if (!creator?.exists || !permitsLegacyOrPaidPortals(creator.data()?.plan_type)) {
+        if (!creator?.exists || !permitsLegacyOrPaidPortals(creator.data()?.planId, creator.data()?.plan_type, creator.data()?.subscriptionPlanId)) {
           return NextResponse.json({ error: 'This subscription does not include public registration.' }, { status: 403 });
         }
         parentRef = leagueSnap.ref;
@@ -306,12 +330,12 @@ export async function POST(req: NextRequest) {
         )) {
           return NextResponse.json({ error: 'This subscription does not include public registration.' }, { status: 403 });
         }
-        const eventRef = parentRef.collection('events').doc(eventId);
+        const eventRef = await currentSeasonEvent(parentRef.id, eventId);
         registrationEventRef = eventRef;
         const eventSnap = await eventRef.get();
         if (!eventSnap.exists || !eventSnap.data()?.isTournament) return NextResponse.json({ error: 'Tournament portal not found.' }, { status: 404 });
         entryParentRef = eventRef;
-        configRef = eventRef.collection('registration').doc(protocolId);
+        configRef = seasonChild(eventRef, 'registration').doc(protocolId);
       }
 
       if(rawAnswers.manual_enrollment===true){const actor=await verifyFirebaseToken(req);if(actor instanceof NextResponse)return actor;manualSuperAdmin=actor.role==='superadmin';if(kind==='league'){const parent=await parentRef.get();if(!manualSuperAdmin&&parent.data()?.creatorId!==actor.uid)return NextResponse.json({error:'League organizer access required.'},{status:403});}else{const authority=await getTeamAuthority(parentRef.id,actor.uid,actor.role);if(!authority?.isStaff)return NextResponse.json({error:'Tournament staff access required.'},{status:403});manualMemberRef=authority.member?.ref||null;}manualActorUid=actor.uid;}
@@ -379,7 +403,7 @@ export async function POST(req: NextRequest) {
 
       if (kind === 'tournament') {
         const registrationType = String(config.type || (protocolId === 'team_config' ? 'team' : 'player')).toLowerCase();
-        const requiredCore = registrationType === 'team' ? ['teamName', 'name', 'email'] : ['fullName', 'email', 'dateOfBirth'];
+        const requiredCore = registrationType === 'team' ? (manualActorUid ? ['teamName'] : ['teamName', 'name', 'email']) : ['fullName', 'email', 'dateOfBirth'];
         if (requiredCore.some(key => typeof answers[key] !== 'string' || !answers[key].trim())) {
           return NextResponse.json({ error: `Please complete the required ${registrationType === 'team' ? 'team and contact' : 'participant'} details.` }, { status: 400 });
         }
@@ -400,7 +424,7 @@ export async function POST(req: NextRequest) {
       if (kind === 'league') {
         const registrationType = config.type || (protocolId === 'team_config' ? 'team' : protocolId === 'waiver_config' ? 'waiver' : 'player');
         const requiredCore = registrationType === 'team'
-          ? (manualActorUid ? ['teamName', 'name', 'email'] : ['teamName', 'name', 'email', 'phone'])
+          ? (manualActorUid ? ['teamName'] : ['teamName', 'name', 'email', 'phone'])
           : registrationType === 'waiver'
             ? ['fullName', 'email', 'phone']
             : (manualActorUid ? ['name', 'email'] : ['fullName', 'email', 'phone', 'dateOfBirth']);
@@ -425,6 +449,10 @@ export async function POST(req: NextRequest) {
       }
       const missingRequired = schema.some((field: any) => {
         if (field.required !== true || ['header', 'information_box'].includes(field.type)) return false;
+        if (manualActorUid && isTeamRegistration && (
+          ['f_core_co', 'f_core_em', 'f_coach_name', 'f_email'].includes(field.id) ||
+          /^(?:(?:authorized contact|head coach|coach|primary contact|contact|representative)(?: name)?|(?:(?:contact|coach) )?email(?: address)?)$/i.test(String(field.label || '').trim())
+        )) return false;
         const value = answers[String(field.id || '')];
         if (field.type === 'checkbox') return Array.isArray(value) ? value.length === 0 : value !== true;
         return value == null || value === '' || (Array.isArray(value) && value.length === 0);
@@ -432,21 +460,24 @@ export async function POST(req: NextRequest) {
       if (missingRequired) {
         return NextResponse.json({ error: 'Please complete every required registration field.' }, { status: 400 });
       }
-      if(typeof answers.email==='string'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.email))return NextResponse.json({error:'Enter a valid email address.'},{status:400});
+      if(typeof answers.email==='string'&&answers.email!==''&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.email))return NextResponse.json({error:'Enter a valid email address.'},{status:400});
       if(typeof answers.phone==='string'&&answers.phone.replace(/\D/g,'').length<7)return NextResponse.json({error:'Enter a valid phone number.'},{status:400});
       const waiverParts = [
         config.require_default_waiver ? (config.default_waiver_text || (kind === 'tournament' ? TOURNAMENT_DEFAULT_WAIVER : LEAGUE_DEFAULT_WAIVER)) : '',
         config.custom_waiver_text || '',
         ...(config.team_waivers_content || []).map((waiver: any) => waiver.content || ''),
       ].filter(Boolean);
+      const hasSignature = Boolean(signature || schema.some((field: any) => field.type === 'signature' && answers[field.id]));
+      if (hasSignature && body.consentVersion !== ESIGN_CONSENT_VERSION) return NextResponse.json({ error: 'Review and accept the current electronic signature consent.' }, { status: 400 });
       if (waiverParts.length > 0 && !signature) {
         return NextResponse.json({ error: 'A signature is required for this registration.' }, { status: 400 });
       }
       const createdAt = new Date().toISOString();
       const registrantEmail=String(answers.email||'').trim().toLowerCase();
       if (registrantEmail) answers.email = registrantEmail;
-      const entryId = createHash('sha256').update(`${kind}:${entryParentRef.path}:${protocolId}:${registrantEmail}`).digest('hex');
-      const entry = entryParentRef.collection('registrationEntries').doc(entryId);
+      const registrationIdentity = registrantEmail || `manual-team:${String(answers.teamName).trim().toLowerCase()}`;
+      const entryId = createHash('sha256').update(`${kind}:${entryParentRef.path}:${protocolId}:${registrationIdentity}`).digest('hex');
+      const entry = seasonChild(entryParentRef, 'registrationEntries').doc(entryId);
       const payloadHash = registrationPayloadHash({ answers, signature, submittedVersion, submittedHash });
       const entryData = {
         league_id: kind === 'league' ? parentRef.id : null,
@@ -458,15 +489,16 @@ export async function POST(req: NextRequest) {
         request_id: requestId,
         payload_hash: payloadHash,
         waiver_signed_text: waiverParts.join('\n\n') || signature || null,
-        signature_date: signature ? createdAt : null,
+        ...(hasSignature ? { consentVersion: body.consentVersion } : {}),
+        signature_date: hasSignature ? createdAt : null,
         status: manualActorUid ? 'accepted' : 'pending', manualActorUid, registrationCost, payment, payment_received: false,
         created_at: createdAt, createdAt,
       };
-      const waiverArchiveRef=entryParentRef.collection('archived_waivers').doc(`arch_waiver_${entry.id}`);
-      const archiveFromEntry=(stored:Record<string,any>)=>({id:waiverArchiveRef.id,entryId:entry.id,protocolId,title:configuredAnswer(stored.answers||{},schema,['teamName','name','fullName'],/team name|participant|athlete|full name/i)||'Participant Registration',signer:signature,signedAt:stored.signature_date,waiverText:stored.waiver_signed_text||'',type:protocolId==='player_config'?'Individual':'Squad',answers:stored.answers||{},formVersion:stored.form_version,configHash:stored.config_hash,payloadHash:stored.payload_hash,immutable:true});
+      const waiverArchiveRef=seasonChild(entryParentRef, 'archived_waivers').doc(`arch_waiver_${entry.id}`);
+      const archiveFromEntry=(stored:Record<string,any>)=>({...((stored.consentVersion) ? { consentVersion: stored.consentVersion } : {}),id:waiverArchiveRef.id,entryId:entry.id,protocolId,title:configuredAnswer(stored.answers||{},schema,['teamName','name','fullName'],/team name|participant|athlete|full name/i)||'Participant Registration',signer:signature,signedAt:stored.signature_date,waiverText:stored.waiver_signed_text||'',type:protocolId==='player_config'?'Individual':'Squad',answers:stored.answers||{},formVersion:stored.form_version,configHash:stored.config_hash,payloadHash:stored.payload_hash,immutable:true});
       const waiverArchiveData=archiveFromEntry(entryData);
 
-      if (kind === 'tournament' && protocolId === 'team_config' && eventId) {
+      if (kind === 'tournament' && (config.type === 'team' || protocolId === 'team_config') && eventId) {
         const teamName = configuredAnswer(answers, schema, ['teamName'], /team name|squad name/i).slice(0, 200);
         const coachName = configuredAnswer(answers, schema, ['name', 'fullName'], /coach|contact name|captain/i).slice(0, 200);
         const logoUrl = typeof answers.teamLogoUrl === 'string' && /^https:\/\//i.test(answers.teamLogoUrl)
@@ -474,8 +506,9 @@ export async function POST(req: NextRequest) {
           : '';
         if (!teamName) return NextResponse.json({ error: 'A team name is required.' }, { status: 400 });
 
-        const tournamentEventRef = parentRef.collection('events').doc(eventId);
+        const tournamentEventRef = entryParentRef;
         const result = await adminDb.runTransaction(async transaction => {
+          await checkCurrentEvent(transaction, parentRef.id, tournamentEventRef);
           const [freshEvent, freshConfig, existingEntry, freshTeam, existingArchive, freshManualMember] = await Promise.all([
             transaction.get(tournamentEventRef),
             transaction.get(configRef),
@@ -514,24 +547,20 @@ export async function POST(req: NextRequest) {
           if(!Number.isInteger(Number(rawCapacity))||Number(rawCapacity)<0||Number(rawCapacity)>100000)return {accepted:false as const,code:'INVALID_CAPACITY',message:'Tournament registration configuration is invalid.',status:409};
           const capacity = Number(rawCapacity);
           let currentCount=freshEvent.data()?.registrationEntryCount;
-          if(!Number.isInteger(Number(currentCount))){const legacy=await transaction.get(entryParentRef.collection('registrationEntries').limit(LEGACY_REGISTRATION_SCAN_LIMIT));currentCount=registrationCountFromLegacy(currentCount,legacy.size,legacy.size===LEGACY_REGISTRATION_SCAN_LIMIT);}
+          if(!Number.isInteger(Number(currentCount))){const legacy=await transaction.get(seasonChild(entryParentRef, 'registrationEntries').limit(LEGACY_REGISTRATION_SCAN_LIMIT));currentCount=registrationCountFromLegacy(currentCount,legacy.size,legacy.size===LEGACY_REGISTRATION_SCAN_LIMIT);}
           const nextCount=nextRegistrationCount(Number(currentCount??0),capacity);
           if(!nextCount.accepted)return { accepted: false as const, code: 'REGISTRATION_FULL', message: 'Tournament registration is at capacity.', status: 409 };
 
-          transaction.create(entry, entryData);
+          const eligible=freshEvent.data()?.competition?.version!==2 || payment.amount===0;
+          const registeredTeam={id:`p_${entry.id}`,name:teamName,coach:coachName||'Pipeline Coach',logoUrl,source:'pipeline',sourceTeamId:typeof answers.team_id==='string'?answers.team_id.slice(0,200):null};
+          let rosterPatch;try{rosterPatch=eligible?registeredRosterPatch(freshEvent.data()||{},[...(freshEvent.data()?.tournamentTeamsData||[]),registeredTeam]):{};}catch(error){return {accepted:false as const,code:'ROSTER_CONFIGURATION',message:error instanceof Error?error.message:'Organizer must update tournament setup before accepting this team.',status:409};}
+          transaction.create(entry, {...entryData,entrant:registeredTeam,status:eligible?'accepted':'pending'});
           if (signature) {
             transaction.create(waiverArchiveRef,waiverArchiveData);
           }
           transaction.update(tournamentEventRef, {
-            tournamentTeams: FieldValue.arrayUnion(teamName),
-            tournamentTeamsData: FieldValue.arrayUnion({
-              id: `p_${entry.id}`,
-              name: teamName,
-              coach: coachName || 'Pipeline Coach',
-              logoUrl,
-              source: 'pipeline',
-              sourceTeamId: typeof answers.team_id === 'string' ? answers.team_id.slice(0, 200) : null,
-            }),
+            ...rosterPatch,
+            ...(eligible?{tournamentTeams:FieldValue.arrayUnion(teamName),tournamentTeamsData:FieldValue.arrayUnion(registeredTeam)}:{}),
             registrationEntryCount: nextCount.count,
           });
           return { accepted: true as const };
@@ -570,7 +599,7 @@ export async function POST(req: NextRequest) {
         if (freshScope?.isActive === false || freshScope?.registrationOpen === false || (closeAt != null && Number.isFinite(closeAt) && closeAt <= Date.now())) {
           return { accepted: false as const, message: 'Registration portal is closed.', status: 409 };
         }
-        if (kind === 'league' && (!freshEntitlement?.exists || !permitsLegacyOrPaidPortals(freshEntitlement.data()?.plan_type))) {
+        if (kind === 'league' && (!freshEntitlement?.exists || !permitsLegacyOrPaidPortals(freshEntitlement.data()?.planId, freshEntitlement.data()?.plan_type, freshEntitlement.data()?.subscriptionPlanId))) {
           return { accepted: false as const, message: 'This subscription does not include public registration.', status: 403 };
         }
         if (kind === 'tournament' && !permitsLegacyOrPaidPortals(freshParent.data()?.planId, freshParent.data()?.plan_type, freshParent.data()?.subscriptionPlanId)) {
@@ -601,7 +630,7 @@ export async function POST(req: NextRequest) {
         if(!Number.isInteger(Number(rawCapacity))||Number(rawCapacity)<0||Number(rawCapacity)>100000)return {accepted:false as const,message:'Registration capacity configuration is invalid.',status:409};
         const capacity = Number(rawCapacity);
         let currentCount=freshScope?.registrationEntryCount;
-        if(!Number.isInteger(Number(currentCount))){const legacy=await batch.get(entryParentRef.collection('registrationEntries').limit(LEGACY_REGISTRATION_SCAN_LIMIT));currentCount=registrationCountFromLegacy(currentCount,legacy.size,legacy.size===LEGACY_REGISTRATION_SCAN_LIMIT);}
+        if(!Number.isInteger(Number(currentCount))){const legacy=await batch.get(seasonChild(entryParentRef, 'registrationEntries').limit(LEGACY_REGISTRATION_SCAN_LIMIT));currentCount=registrationCountFromLegacy(currentCount,legacy.size,legacy.size===LEGACY_REGISTRATION_SCAN_LIMIT);}
         const nextCount=nextRegistrationCount(Number(currentCount??0),capacity);
         if(!nextCount.accepted)return { accepted: false as const, message: 'Registration is at capacity.', status: 409 };
         batch.create(entry, entryData);
@@ -690,7 +719,7 @@ export async function POST(req: NextRequest) {
     if (kind === 'tournament') {
       const { teamId, eventId } = body;
       if (!isSafeId(teamId) || !isSafeId(eventId)) return NextResponse.json({ error: 'Missing or invalid tournament identifiers.' }, { status: 400 });
-      const ref = adminDb.collection('teams').doc(teamId).collection('events').doc(eventId);
+      const ref = await currentSeasonEvent(teamId, eventId);
       const teamRef = adminDb.collection('teams').doc(teamId);
       const [snap, teamSnap] = await Promise.all([
         ref.get(),
@@ -733,6 +762,7 @@ export async function POST(req: NextRequest) {
         const parsedSignedDate = /^\d{4}-\d{2}-\d{2}$/.test(signedDate)
           ? new Date(`${signedDate}T00:00:00.000Z`)
           : null;
+        if (body.consentVersion !== ESIGN_CONSENT_VERSION) return NextResponse.json({ error: 'Review and accept the current electronic signature consent.' }, { status: 400 });
         const signatureTimeZone = String(body.signatureTimeZone ?? 'UTC');
         let today: string;
         try {
@@ -756,9 +786,10 @@ export async function POST(req: NextRequest) {
         const teamAuthority = await getTeamAuthority(sourceTeamId, auth.uid, auth.role);
         if (!teamAuthority?.isStaff) return NextResponse.json({ error: 'Verified squad staff access is required to sign this waiver.' }, { status: 403 });
         const signedAt = new Date().toISOString();
-        const configRef = ref.collection('registration').doc('team_config');
+        const configRef = seasonChild(ref, 'registration').doc('team_config');
         const codeRef = adminDb.collection('tournamentRegistrationCodes').doc(registrationCode);
         const result = await adminDb.runTransaction(async transaction => {
+          await checkCurrentEvent(transaction, teamId, ref);
           const reads = [transaction.get(ref), transaction.get(codeRef), transaction.get(configRef), transaction.get(teamAuthority.teamRef)];
           if (teamAuthority.member) reads.push(transaction.get(teamAuthority.member.ref));
           const [freshEvent, codeMapping, config, sourceTeam, freshMember] = await Promise.all(reads);
@@ -776,17 +807,21 @@ export async function POST(req: NextRequest) {
           if (!waiverText) return { ok: false as const, status: 409, error: 'Tournament waiver configuration is unavailable.' };
           const waiverHash = createHash('sha256').update(`${configData.form_version}:${configData.config_hash}:${waiverText}`).digest('hex');
           const archiveId = `arch_tournament_${createHash('sha256').update(`${eventId}:${sourceTeamId}:${waiverHash}`).digest('hex')}`;
-          const archiveRef = adminDb.collection('teams').doc(teamId).collection('archived_waivers').doc(archiveId);
+          const archiveRef = (await seasonDataScope(teamId, new Headers())).collection('archived_waivers').doc(archiveId);
           const prior = await transaction.get(archiveRef);
           const receiptIdentityBase = {id:archiveId,eventId,tournamentTeamName:teamName,signer,signedBy:auth.uid,sourceTeamId,signedDate,title:configData.title||`${freshEvent.data()?.title||'Tournament'} Waiver`,documentId:`registration_team_config_v${configData.form_version}`,waiverText,waiverHash,waiverVersion:configData.form_version,configHash:configData.config_hash,teamId,tournamentId:eventId,type:'Tournament Waiver',status:'verified',immutable:true};
           if (prior.exists) {
-            const receiptIdentity={...receiptIdentityBase,signedAt:prior.data()?.signedAt};
+            const receiptIdentity = {
+              ...receiptIdentityBase, signedAt: prior.data()?.signedAt,
+              ...(prior.data()?.consentVersion === undefined ? {} : { consentVersion: body.consentVersion }),
+            };
             const receiptHash=registrationPayloadHash(receiptIdentity);
             return prior.data()?.receiptHash === receiptHash && registrationArchiveMatches(Object.fromEntries(Object.keys(receiptIdentity).map(key=>[key,prior.data()?.[key]])),receiptIdentity)
               ? { ok: true as const, replay: true }
               : { ok: false as const, status: 409, error: 'This waiver version was already signed with different details.' };
           }
-          const receiptIdentity={...receiptIdentityBase,signedAt},receiptHash=registrationPayloadHash(receiptIdentity);
+          const receiptIdentity = { ...receiptIdentityBase, signedAt, consentVersion: body.consentVersion };
+          const receiptHash = registrationPayloadHash(receiptIdentity);
           transaction.update(ref, new FieldPath('teamAgreements', teamName), { agreed: true, captainName: signer, signedAt, signedDate, signedBy: auth.uid, sourceTeamId, waiverHash, waiverVersion: configData.form_version,configHash:configData.config_hash,archiveId,receiptHash });
           transaction.create(archiveRef, { ...receiptIdentity, receiptHash });
           return { ok: true as const, replay: false };
@@ -819,6 +854,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid portal action.' }, { status: 400 });
   } catch (error: any) {
+    if (error instanceof CompetitionError) return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
     if (error instanceof ScheduleDeploymentError) return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
     if (error?.message === 'Request collision.') return NextResponse.json({ error: error.message }, { status: 409 });
     if (error?.message?.startsWith('Forbidden competition')) return NextResponse.json({ error: 'League access denied.' }, { status: 403 });

@@ -1,5 +1,16 @@
 "use client";
+import { canConnectParent, canConnectYouth } from "@/lib/family-connection-eligibility";
+import { GameStatSettings } from '@/components/game-stats/TeamGameStats';
+import { useClockFormat, setClockFormat } from '@/hooks/use-clock-format';
+import { StarterOfferPreference } from '@/components/starter-offer-preference';
+import { HomeLayoutSelector } from '@/components/team-home/layout-selector';
+import { coordinateTodoLogout } from '@/lib/schedule-todos/logout';
 
+import { PasswordInput } from '@/components/ui/password-input';
+
+
+
+import { ParentCompanyBrand } from '@/components/ParentCompanyBrand';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -65,12 +76,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useTeam } from '@/components/providers/team-provider';
-import { useAuth, useStorage } from '@/firebase';
+import { useAuth, useStorage, useDoc, useFirestore, useMemoFirebase } from '@/firebase';
 import { signOut, reauthenticateWithCredential, EmailAuthProvider, verifyBeforeUpdateEmail } from 'firebase/auth';
 import {uploadScopedMedia,mediaReadUrl} from '@/lib/media-client';
 import {getAuthToken} from '@/lib/client-auth';
 import {RASTER_IMAGE_ACCEPT} from '@/lib/storage-upload-policy';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, updateDoc } from '@/firebase/season-firestore';
 import { toast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -78,6 +89,7 @@ import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { Textarea } from '@/components/ui/textarea';
 import { PRICING_CONFIG } from '@/lib/pricing';
+import { isStoreDistribution } from '@/lib/app-distribution';
 import { pwaInstallPromptBroker, type PwaInstallPrompt } from '@/lib/pwa-install-prompt';
 import { deletePushDevice, registerPushDevice } from '@/lib/client-push-registration';
 import { cancelDemoExitPending, clearBrowserSession, clearDemoExitPending, markDemoExitPending, requireDemoExitRetry } from '@/lib/client-auth';
@@ -87,9 +99,25 @@ import {
   TEAM_MODULE_SETTINGS_DEFINITIONS,
   isTeamModuleEnabled,
   teamModuleFeaturePatch,
+  visibleTeamModules,
+  type ModuleAudience,
 } from '@/lib/team-module-visibility';
 
+import { authorizeDashboardRoute } from '@/lib/dashboard-route-policy';
+
+function SquadOptionName({ id, fallback }: { id: string; fallback: string }) {
+  const db = useFirestore();
+  const ref = useMemoFirebase(() => doc(db, 'teams', id), [db, id]);
+  const { data } = useDoc(ref);
+  return <>{data?.name || data?.teamName || fallback}</>;
+}
+
 const TEAM_MODULE_ICONS = {
+  competition: LayoutDashboard,
+  leagues: Users,
+  tournaments: LayoutDashboard,
+  scorekeeping: BookOpen,
+  coachTools: Dumbbell,
   attendance: Users,
   equipment: Dumbbell,
   facilities: LayoutDashboard,
@@ -103,10 +131,19 @@ const TEAM_MODULE_ICONS = {
   tacticalChat: MessageCircle,
 } as const;
 
+function focusNotificationSettings(section: HTMLDivElement | null) {
+  if (section && window.location.hash === '#team-notifications') {
+    section.scrollIntoView({ block: 'start' });
+    section.focus({ preventScroll: true });
+  }
+}
+
 export default function SettingsPage() {
+  const clockMode = useClockFormat();
+  const [savingClock,setSavingClock] = useState(false);
   const { 
-    user, updateUser, members, activeTeam, updateMember, 
-    manageSubscription, isPro, resetSquadData, checkCodeUniqueness, 
+    user, updateUser, members, activeTeam, teams, setActiveTeam, updateMember,
+    manageSubscription, isPro, resetSquadData, 
     updateTeamCode, isStaff, isPlayer, isPrimaryClubAuthority, db
   } = useTeam();
   const auth = useAuth();
@@ -147,6 +184,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     setMounted(true);
+    if (isStoreDistribution) { setIsStandalone(true); return; }
     // Read PWA state from environment
     const standaloneMode =
       window.matchMedia('(display-mode: standalone)').matches ||
@@ -167,6 +205,7 @@ export default function SettingsPage() {
   }, []);
 
   const handleSettingsInstallClick = async () => {
+    if (isStoreDistribution) return;
     if (settingsIsIOS) { setShowSettingsIOSInstructions(true); return; }
     if (!settingsDeferredPrompt) { setShowSettingsGeneralInstructions(true); return; }
     await settingsDeferredPrompt.prompt();
@@ -191,11 +230,11 @@ export default function SettingsPage() {
       });
       // Initialize notifications from user preferences
       const permissionGranted =
-        typeof window !== 'undefined' &&
+        !isStoreDistribution && typeof window !== 'undefined' &&
         'Notification' in window &&
         Notification.permission === 'granted';
       setNotificationPermission(
-        typeof window !== 'undefined' && 'Notification' in window
+        !isStoreDistribution && typeof window !== 'undefined' && 'Notification' in window
           ? Notification.permission
           : 'unsupported'
       );
@@ -236,7 +275,8 @@ export default function SettingsPage() {
     setIsUpdatingAvatar(true);
     try {
       const uploaded=await uploadScopedMedia(`users/${user.id}/avatar.jpg`,file,await getAuthToken(auth));
-      await updateUser({ avatar: uploaded.url });
+      const avatar = `${uploaded.url}&v=${Date.now()}`;
+      await updateUser({ avatar, avatarUrl: avatar });
       toast({ title: 'Avatar Updated', description: 'Profile photo saved.' });
     } catch (error: any) {
       console.error('[Avatar] Upload failed:', error);
@@ -330,7 +370,8 @@ export default function SettingsPage() {
     }
   };
 
-  const handleLogout = async () => {
+  const performLogout = async (assertAuthority: () => void = () => {}, signOutCurrent: () => Promise<void> = () => signOut(auth)) => {
+    assertAuthority();
     // A legacy profile can retain isDemo after becoming a registered beta
     // account. Only Firebase's anonymous identity is allowed to invoke the
     // destructive demo cleanup endpoint.
@@ -344,10 +385,12 @@ export default function SettingsPage() {
     }
     try {
       if (authenticatedUserId && !isDemoLogout) {
+        assertAuthority();
         await deletePushDevice(authenticatedUserId).catch(error => {
           console.warn('[Logout] Notification cleanup was unavailable; continuing sign-out.', error);
         });
       }
+      assertAuthority();
       if (isDemoLogout) {
         const response = await fetch('/api/demo/exit', { method: 'POST' });
         if (!response.ok) {
@@ -355,10 +398,12 @@ export default function SettingsPage() {
           throw new Error('Demo cleanup failed');
         }
       }
-      await clearBrowserSession();
-      await signOut(auth);
+      assertAuthority();
+      await clearBrowserSession(assertAuthority);
+      assertAuthority();
+      await signOutCurrent();
       logoutCompleted = true;
-      router.push('/login');
+      if (!auth.currentUser) router.push('/login');
     } catch (error) {
       toast({ title: "Logout Failed", variant: "destructive" });
     } finally {
@@ -369,7 +414,14 @@ export default function SettingsPage() {
     }
   };
 
+  const handleLogout = async () => {
+    if (auth.currentUser?.isAnonymous === true || process.env.NEXT_PUBLIC_SCHEDULE_TODOS_SYNC_ENABLED !== 'true') return performLogout();
+    try { await coordinateTodoLogout(auth, performLogout); }
+    catch (error) { toast({ title: 'Logout paused', description: error instanceof Error ? error.message : 'Review pending task edits before logout.', variant: 'destructive' }); }
+  };
+
   const enableNotifications = async () => {
+    if (isStoreDistribution) return;
     setIsNotifLoading(true);
     try {
       if (!('Notification' in window) || !('serviceWorker' in navigator)) {
@@ -407,6 +459,7 @@ export default function SettingsPage() {
   };
 
   const handleNotificationsToggle = async (enabled: boolean) => {
+    if (isStoreDistribution) return;
     if (enabled) {
       setIsNotificationConsentOpen(true);
       return;
@@ -430,6 +483,7 @@ export default function SettingsPage() {
   };
 
   const handleUpcomingEventNotificationsToggle = async (enabled: boolean) => {
+    if (isStoreDistribution) return;
     setIsUpcomingEventNotifLoading(true);
     try {
       setUpcomingEventNotifications(enabled);
@@ -495,6 +549,11 @@ export default function SettingsPage() {
         </Button>
       </div>
 
+      {isStaff && activeTeam && <GameStatSettings key={activeTeam.id} teamId={activeTeam.id} />}
+      {(canConnectParent(user) || canConnectYouth(user)) && <a href="/family-connections" className="flex min-h-12 items-center justify-between rounded-xl border bg-card p-4 font-semibold">Manage family connections <span aria-hidden="true">→</span></a>}
+      <StarterOfferPreference />
+      <section id="appearance" className="scroll-mt-24 space-y-3"><h2 className="text-2xl font-bold">Appearance</h2><HomeLayoutSelector /></section>
+
       <Card className="rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5">
         <div className="bg-black h-32 w-full relative overflow-hidden">
           <div className="absolute inset-0 bg-primary opacity-20" />
@@ -544,7 +603,7 @@ export default function SettingsPage() {
               </DialogTrigger>
               <DialogContent className="sm:max-w-2xl rounded-[3rem] p-0 border-none shadow-2xl overflow-hidden">
                 <DialogTitle className="sr-only">Edit Profile Architect</DialogTitle>
-                <div className="h-2 bg-primary w-full" />
+
                 <div className="p-8 lg:p-12 space-y-10">
                   <DialogHeader>
                     <DialogTitle className="text-3xl font-black uppercase tracking-tight">Identity Architect</DialogTitle>
@@ -643,33 +702,53 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <Card className="rounded-3xl">
+        <CardContent className="flex items-center justify-between gap-4 p-6">
+          <div>
+            <Label htmlFor="clock-format" className="font-bold">24-hour clock</Label>
+            <p id="clock-example" className="text-sm text-muted-foreground">
+              {clockMode === '24' ? '19:00' : '7:00 PM'} · Your personal time format
+            </p>
+          </div>
+          <Switch id="clock-format" aria-describedby="clock-example" checked={clockMode === '24'}
+            disabled={savingClock} onCheckedChange={async enabled => {
+              setSavingClock(true);
+              try { await setClockFormat(enabled ? '24' : '12'); }
+              catch { toast({title:'Could not save your time format',description:'Please try again.',variant:'destructive'}); }
+              finally { setSavingClock(false); }
+            }} />
+        </CardContent>
+      </Card>
+
+      <div ref={focusNotificationSettings} tabIndex={-1} id="team-notifications" className="scroll-mt-24 grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card className="rounded-[2.5rem] border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
-          <CardHeader className="bg-muted/30 border-b p-8 flex flex-row items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="bg-primary/10 p-2.5 rounded-xl text-primary"><Bell className="h-5 w-5" /></div>
-              <CardTitle className="text-sm font-black uppercase tracking-widest">Tactical Alerts</CardTitle>
+          <CardHeader className="bg-muted/30 border-b p-5 sm:p-6 flex flex-row items-center justify-between gap-4 space-y-0">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="bg-primary/10 p-2.5 shrink-0 rounded-xl text-primary"><Bell className="h-5 w-5" /></div>
+              <CardTitle className="text-sm font-bold leading-snug wrap-break-word">Team alerts</CardTitle>
             </div>
-            <Switch aria-label="Tactical alerts" checked={notifications} onCheckedChange={handleNotificationsToggle} disabled={isNotifLoading} />
+            <Switch className="shrink-0" aria-label="Team alerts" checked={notifications} onCheckedChange={handleNotificationsToggle} disabled={isNotifLoading || isStoreDistribution || notificationPermission === 'unsupported'} />
           </CardHeader>
-          <CardContent className="p-8 space-y-4">
+          <CardContent className="p-5 sm:p-6 space-y-4">
             <p className="text-[10px] font-bold text-muted-foreground uppercase leading-relaxed">
               Global system for push notifications covering feed updates, match schedule changes, and real-time coordinator alerts.
             </p>
-            {notificationPermission === 'denied' && (
+            {!isStoreDistribution && notificationPermission === 'denied' && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left">
                 <p className="text-[10px] font-black uppercase tracking-widest text-amber-800">
                   The Squad notifications are blocked in this browser
                 </p>
                 <p className="mt-2 text-xs font-medium leading-relaxed text-amber-900/80">
-                  Open your browser&apos;s site settings for The Squad, change Notifications to Allow, then return here and turn Tactical Alerts on.
+                  Open your browser&apos;s site settings for The Squad, change Notifications to Allow, then return here and turn Team alerts on.
                 </p>
               </div>
             )}
-            {notificationPermission === 'unsupported' && (
+            {(isStoreDistribution || notificationPermission === 'unsupported') && (
               <div className="rounded-2xl border border-muted bg-muted/30 p-4 text-left">
                 <p className="text-xs font-medium leading-relaxed text-muted-foreground">
-                  Notifications are unavailable in this browser. On iPhone or iPad, add The Squad to your Home Screen and open the installed app.
+                  {isStoreDistribution
+                    ? 'Push notifications are not available in this version of the app. Open The Squad to check your team updates and schedule.'
+                    : 'Notifications are unavailable in this browser. On iPhone or iPad, add The Squad to your Home Screen and open the installed app.'}
                 </p>
               </div>
             )}
@@ -677,30 +756,31 @@ export default function SettingsPage() {
         </Card>
 
         <Card className="rounded-[2.5rem] border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
-            <CardHeader className="bg-muted/30 border-b p-8 flex flex-row items-center justify-between">
-              <div className="flex items-center gap-4">
-                <div className="bg-blue-100 p-2.5 rounded-xl text-blue-700"><Bell className="h-5 w-5" /></div>
+            <CardHeader className="bg-muted/30 border-b p-5 sm:p-6 flex flex-row items-center justify-between gap-4 space-y-0">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="bg-blue-100 p-2.5 shrink-0 rounded-xl text-blue-700"><Bell className="h-5 w-5" /></div>
                 <div>
-                  <CardTitle className="text-sm font-black uppercase tracking-widest">Game-Day Reminders</CardTitle>
+                  <CardTitle className="text-sm font-bold leading-snug wrap-break-word">Game-Day Reminders</CardTitle>
                   <CardDescription className="mt-1 text-[10px] font-bold uppercase tracking-wider">
                     All active squad members
                   </CardDescription>
                 </div>
               </div>
               <Switch
+                className="shrink-0"
                 aria-label="Game-day reminders"
                 checked={notifications && upcomingEventNotifications}
                 onCheckedChange={handleUpcomingEventNotificationsToggle}
-                disabled={isUpcomingEventNotifLoading || !notifications}
+                disabled={isUpcomingEventNotifLoading || !notifications || isStoreDistribution}
               />
             </CardHeader>
-            <CardContent className="p-8 space-y-3">
+            <CardContent className="p-5 sm:p-6 space-y-3">
               <p className="text-[10px] font-bold text-muted-foreground uppercase leading-relaxed">
                 Receive one same-day alert with the upcoming game, practice, tournament, meeting, or event time and location.
               </p>
               {!notifications && (
                 <p className="text-[10px] font-black uppercase tracking-wider text-amber-700">
-                  Turn on Tactical Alerts first to enable game-day reminders.
+                  {isStoreDistribution ? 'Game-day push reminders are not available in this version of the app. Your upcoming events are listed in Schedule.' : 'Turn on Team alerts first to enable game-day reminders.'}
                 </p>
               )}
             </CardContent>
@@ -708,16 +788,16 @@ export default function SettingsPage() {
 
         {canManageBilling && (
         <Card className="rounded-[2.5rem] border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
-          <CardHeader className="bg-muted/30 border-b p-8 flex flex-row items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="bg-amber-100 p-2.5 rounded-xl text-amber-600"><ShieldCheck className="h-5 w-5" /></div>
-              <CardTitle className="text-sm font-black uppercase tracking-widest">Subscription Intelligence</CardTitle>
+          <CardHeader className="bg-muted/30 border-b p-5 sm:p-6 flex flex-row items-center justify-between gap-4 space-y-0">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="bg-amber-100 p-2.5 shrink-0 rounded-xl text-amber-600"><ShieldCheck className="h-5 w-5" /></div>
+              <CardTitle className="text-sm font-bold leading-snug wrap-break-word">Subscription details</CardTitle>
             </div>
             <Badge className={cn("font-black uppercase text-[8px] tracking-widest", user.subscription_status === 'active' ? "bg-green-100 text-green-700" : "bg-primary/10 text-primary")}>
               {user.subscription_status || 'Free'}
             </Badge>
           </CardHeader>
-          <CardContent className="p-8 space-y-6">
+          <CardContent className="p-5 sm:p-6 space-y-6">
             <div className="flex items-center justify-between">
               <div className="space-y-1">
                 <p className="text-[10px] font-black uppercase tracking-widest opacity-40">Active Tier</p>
@@ -735,9 +815,12 @@ export default function SettingsPage() {
                 Includes {user.extra_teams} Extra Add-on Seats
               </p>
             ) : null}
-            <Button asChild variant="outline" className="w-full rounded-2xl border-2 font-black uppercase text-[10px] h-12 hover:bg-black hover:text-white transition-all">
-              <Link href="/dashboard/billing">Manage Infrastructure <ChevronRight className="ml-1 h-4 w-4" /></Link>
-            </Button>
+            {isStoreDistribution && <Link href="/subscriptions" className="font-semibold underline">Subscriptions &amp; restore purchases</Link>}
+            {!isStoreDistribution && (
+              <Button asChild variant="outline" className="w-full rounded-2xl border-2 font-black uppercase text-[10px] h-12 hover:bg-black hover:text-white transition-all">
+                <Link href="/dashboard/billing">Manage Subscription <ChevronRight className="ml-1 h-4 w-4" /></Link>
+              </Button>
+            )}
           </CardContent>
         </Card>
         )}
@@ -745,25 +828,36 @@ export default function SettingsPage() {
 
       {canManageTeamModules && activeTeam && (
         <div className="space-y-4 pt-10 border-t">
-          <h3 className="text-xs font-black uppercase tracking-[0.3em] text-muted-foreground px-2">Module Visibility</h3>
+          <h3 className="text-xs font-black uppercase tracking-[0.3em] text-muted-foreground px-2">Module Visibility for {activeTeam.name}</h3>
+          {teams.length > 1 && (
+            <Select value={activeTeam.id} onValueChange={id => {
+              const team = teams.find(candidate => candidate.id === id);
+              if (team) setActiveTeam(team);
+            }}>
+              <SelectTrigger aria-label="Team for module visibility"><SelectValue>{activeTeam.name}</SelectValue></SelectTrigger>
+              <SelectContent>{teams.map(team => <SelectItem key={team.id} value={team.id}><SquadOptionName id={team.id} fallback={team.name} /></SelectItem>)}</SelectContent>
+            </Select>
+          )}
           <p className="text-[10px] text-muted-foreground px-2 mb-4 font-bold uppercase tracking-widest leading-relaxed">
-            Toggle which squad modules are visible in the sidebar. Disabled modules are completely hidden and inaccessible to all users in this squad.
+            Choose which modules players and parents see on this team. Coaches and staff keep their full view. Team permissions and plan limits still apply.
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] gap-4">
             {TEAM_MODULE_SETTINGS_DEFINITIONS.map(module => {
               const Icon = TEAM_MODULE_ICONS[module.key];
-              // features is undefined by default, so we treat undefined as true (enabled)
-              const isEnabled = isTeamModuleEnabled(module, activeTeam.features);
-              
-              const handleToggle = async (checked: boolean) => {
+              const audiences = (['player', 'parent'] as const).filter(audience =>
+                authorizeDashboardRoute(module.route, { role: audience === 'player' ? 'adult_player' : 'parent' }).allowed
+              );
+              if (!audiences.length) return null;
+
+              const handleToggle = async (audience: ModuleAudience, checked: boolean) => {
                 if (!db) return;
                 try {
                   const teamRef = doc(db, 'teams', activeTeam.id);
                   const patch = teamModuleFeaturePatch(module, checked);
                   await updateDoc(teamRef, Object.fromEntries(
-                    Object.entries(patch).map(([key, value]) => [`features.${key}`, value]),
+                    Object.entries(patch).map(([key, value]) => [`features.byRole.${audience}.${key}`, value]),
                   ));
-                  toast({ title: 'Module Updated', description: `${module.name} is now ${checked ? 'visible' : 'hidden'}.` });
+                  toast({ title: 'Module Updated', description: `${module.name} is now ${checked ? 'visible' : 'hidden'} for ${audience}s on ${activeTeam.name}.` });
                 } catch (e) {
                   console.error('Failed to update feature', e);
                   toast({ title: 'Error', description: 'Failed to update module visibility.', variant: 'destructive' });
@@ -771,19 +865,18 @@ export default function SettingsPage() {
               };
 
               return (
-                <div key={module.key} className={cn(
-                  "p-4 rounded-[2rem] border shadow-sm flex items-center justify-between transition-all",
-                  isEnabled ? "bg-white" : "bg-muted/50 grayscale-[0.5]"
-                )}>
-                  <div className="flex items-center gap-3">
-                    <div className={cn("p-2 rounded-xl", isEnabled ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
-                      {isEnabled ? <Icon className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-                    </div>
-                    <span className={cn("text-xs font-black uppercase tracking-widest", !isEnabled && "text-muted-foreground")}>
-                      {module.name}
-                    </span>
-                  </div>
-                  <Switch aria-label={`${module.name} visibility`} checked={isEnabled} onCheckedChange={handleToggle} />
+                <div key={module.key} className="min-w-0 space-y-3 rounded-2xl border bg-background p-4">
+                  <div className="flex items-center gap-2 font-semibold"><Icon className="h-4 w-4" />{module.name}</div>
+                  {audiences.map(audience => {
+                    const unavailable = (module.key === 'feed' && audience === 'parent' && activeTeam.parentFeedEnabled === false)
+                      || (module.key === 'tacticalChat' && activeTeam.features?.tacticalChat === false);
+                    return <label key={audience} className="flex items-center justify-between gap-2 text-sm capitalize">
+                      {audience}{unavailable && <small className="normal-case">Disabled for team</small>}
+                      <Switch aria-label={`${module.name} visibility for ${audience}s`} disabled={unavailable}
+                        checked={!unavailable && isTeamModuleEnabled(module, visibleTeamModules(activeTeam.features, false, audience === 'parent'))}
+                        onCheckedChange={checked => handleToggle(audience, checked)} />
+                    </label>;
+                  })}
                 </div>
               );
             })}
@@ -792,7 +885,7 @@ export default function SettingsPage() {
       )}
 
       <div className="space-y-4 pt-10 border-t">
-        <h3 className="text-xs font-black uppercase tracking-[0.3em] text-muted-foreground px-2">Account Logistics</h3>
+        <h3 className="text-xs font-black uppercase tracking-[0.3em] text-muted-foreground px-2">Account details</h3>
 
         {hasLeagueMembership && (
           <Link href="/teams/join" className="w-full p-6 bg-black text-white rounded-3xl flex items-center justify-between border-2 border-transparent hover:border-primary/40 shadow-sm transition-all group">
@@ -807,6 +900,7 @@ export default function SettingsPage() {
           </Link>
         )}
 
+        <Link href="/review" className="block rounded-2xl border bg-card p-5 font-semibold underline">Review The Squad</Link>
         <Link href="/how-to" className="w-full p-6 bg-white rounded-3xl flex items-center justify-between border-2 border-transparent hover:border-primary/20 shadow-sm transition-all group block">
           <div className="flex items-center gap-4">
             <div className="bg-blue-100 p-3 rounded-2xl text-blue-600 group-hover:bg-primary group-hover:text-white transition-colors"><BookOpen className="h-6 w-6" /></div>
@@ -818,7 +912,7 @@ export default function SettingsPage() {
           <ExternalLink className="h-5 w-5 text-muted-foreground opacity-30 group-hover:opacity-100 group-hover:translate-x-1 transition-all" />
         </Link>
         
-        {isPro && !isDemo && (isStaff || isPrimaryClubAuthority) && (
+        {!isStoreDistribution && isPro && !isDemo && (isStaff || isPrimaryClubAuthority) && (
           <button onClick={() => router.push('/dashboard/billing')} className="w-full p-6 bg-white rounded-3xl flex items-center justify-between border-2 border-transparent hover:border-primary/20 shadow-sm transition-all group">
             <div className="flex items-center gap-4">
               <div className="bg-amber-100 p-3 rounded-2xl text-amber-600 group-hover:bg-primary group-hover:text-white transition-colors"><CreditCard className="h-6 w-6" /></div>
@@ -837,7 +931,7 @@ export default function SettingsPage() {
               <div className="bg-red-100 p-3 rounded-2xl text-red-600 group-hover:bg-red-600 group-hover:text-white transition-colors"><RotateCcw className="h-6 w-6" /></div>
               <div className="text-left">
                 <p className="font-black text-sm uppercase tracking-tight">Initialize Season Reset</p>
-                <p className="text-[10px] text-muted-foreground font-bold uppercase">Irreversible Data Purge Protocol</p>
+                <p className="text-[10px] text-muted-foreground font-bold uppercase">Permanent deletion</p>
               </div>
             </div>
             <AlertTriangle className="h-5 w-5 text-destructive opacity-30 group-hover:opacity-100 transition-all" />
@@ -846,11 +940,11 @@ export default function SettingsPage() {
       </div>
 
       {/* ── App Installation Card ── */}
-      {!isStandalone && (
+      {!isStoreDistribution && !isStandalone && (
         <div className="space-y-4 pt-10 border-t">
           <h3 className="text-xs font-black uppercase tracking-[0.3em] text-muted-foreground px-2">App Installation</h3>
           <Card className="rounded-[2.5rem] border-none shadow-xl bg-white ring-1 ring-black/5 overflow-hidden">
-            <CardHeader className="bg-muted/30 border-b p-8 flex flex-row items-center justify-between">
+            <CardHeader className="bg-muted/30 border-b p-5 sm:p-6 flex flex-row items-center justify-between gap-4 space-y-0">
               <div className="flex items-center gap-4">
                 <div className="bg-primary/10 p-2.5 rounded-xl text-primary"><Smartphone className="h-5 w-5" /></div>
                 <div>
@@ -896,12 +990,13 @@ export default function SettingsPage() {
         </div>
       )}
 
+      <ParentCompanyBrand />
       <p className="text-center text-[9px] font-black uppercase text-muted-foreground tracking-[0.3em] opacity-30 pt-10 pb-20">The Squad Coordination Hub v1.0.0 • Verified Global ID: {user.id.slice(-8)}</p>
 
       <Dialog open={isResetOpen} onOpenChange={setIsResetOpen}>
         <DialogContent className="rounded-[2.5rem] sm:max-w-md border-none shadow-2xl p-0 overflow-hidden">
           <DialogTitle className="sr-only">Season Reset Selection</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-8 space-y-6">
             <DialogHeader>
               <div className="flex items-center gap-3 mb-2">
@@ -956,7 +1051,7 @@ export default function SettingsPage() {
       </AlertDialog>
 
       <AlertDialog open={isNotificationConsentOpen} onOpenChange={setIsNotificationConsentOpen}>
-        <AlertDialogContent className="rounded-[2rem] border-none shadow-2xl">
+        <AlertDialogContent className="rounded-4xl border-none shadow-2xl">
           <AlertDialogHeader>
             <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
               <Bell className="h-7 w-7" />
@@ -992,9 +1087,11 @@ export default function SettingsPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-3 py-2">
-            <Label className="text-xs font-black uppercase tracking-widest">Current Password</Label>
-            <Input
-              type="password"
+            <Label htmlFor="reauth-password" className="text-xs font-black uppercase tracking-widest">Current Password</Label>
+            <PasswordInput
+              id="reauth-password"
+              autoComplete="current-password"
+              
               placeholder="Enter your password"
               value={reauthPassword}
               onChange={e => setReauthPassword(e.target.value)}

@@ -1,4 +1,7 @@
 "use client";
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import CompetitionController from "@/components/tournaments/CompetitionController";
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -42,6 +45,7 @@ function formatTeamName(name?: string) {
 }
 
 export default function PublicSpectatorHub() {
+  const clockMode = useClockFormat();
   const { teamId, eventId } = useParams();
   const [activeTab, setActiveTab] = useState('schedule');
   const [teamFilter, setTeamFilter] = useState<string | 'all'>('all');
@@ -135,6 +139,7 @@ export default function PublicSpectatorHub() {
     </div>
   );
 
+  if ((event as TeamEvent & {workspaceVersion?:number}).workspaceVersion === 2) return <CompetitionController teamId={String(teamId)} eventId={String(eventId)} publicView readOnly />;
   return (
     <div className="min-h-screen bg-muted/5 flex flex-col items-center py-8 lg:py-12 px-4 md:px-6">
       <BrandLogo variant="light-background" className="h-10 w-40 mb-10" />
@@ -274,7 +279,7 @@ export default function PublicSpectatorHub() {
                             <Card 
                               key={game.id} 
                               className={cn(
-                                "rounded-[2rem] border-none shadow-sm ring-1 transition-all group overflow-hidden flex flex-col",
+                                "rounded-4xl border-none shadow-sm ring-1 transition-all group overflow-hidden flex flex-col",
                                 isPastDay 
                                   ? "bg-muted/5 ring-black/5 p-3 space-y-1 hover:bg-white" 
                                   : "bg-white ring-black/5 p-6 space-y-5 hover:shadow-2xl hover:ring-primary/20"
@@ -283,7 +288,7 @@ export default function PublicSpectatorHub() {
                               <div className={cn("flex justify-between items-center text-[9px] font-black uppercase tracking-widest", isPastDay ? "text-muted-foreground/40" : "text-muted-foreground/60")}>
                                 <div className="flex items-center gap-2">
                                   <Clock className="h-3 w-3 text-primary/40" />
-                                  {game.time}
+                                  {formatActivityTime(game.time, clockMode)}
                                 </div>
                                 {!isPastDay && game.location && (
                                   <div className="flex items-center gap-1.5 max-w-[150px] truncate text-right">

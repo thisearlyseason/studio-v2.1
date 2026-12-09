@@ -1,7 +1,7 @@
 import type { DocumentData, DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
 import { isAccountAccessBlocked } from '@/lib/account-access-policy';
 import { adminDb } from '@/lib/firebase-admin';
-import { authorizeDashboardRoute } from '@/lib/dashboard-route-policy';
+import { authorizeDashboardRoute, canHostBasicLeague, canHostTeamLeague } from '@/lib/dashboard-route-policy';
 import { hasStaffRole } from '@/lib/staff-position';
 
 export type CompetitionAuthority = {
@@ -13,7 +13,7 @@ export type CompetitionAuthority = {
 };
 
 export type CompetitionAuthorityInput = {
-  domain?: 'league' | 'tournament';
+  domain?: 'league' | 'basicLeague' | 'tournament';
   actorUid: string;
   actorRole?: string;
   teamId?: string;
@@ -42,8 +42,10 @@ function planIdOf(team: DocumentData, domain: CompetitionAuthorityInput['domain'
   const planId = [team.planId, team.plan_type, team.subscriptionPlanId]
     .find(value => typeof value === 'string' && value.trim()) as string | undefined;
   const normalized = planId?.trim().toLowerCase() || '';
-  const entitlement = authorizeDashboardRoute(domain === 'tournament' ? '/manage-tournaments' : '/competition', { role: 'coach', planId: normalized });
-  if (!normalized || !entitlement.allowed) forbidden();
+  const allowed = domain === 'tournament'
+    ? authorizeDashboardRoute('/manage-tournaments', { role: 'coach', planId: normalized }).allowed
+    : domain === 'basicLeague' ? canHostBasicLeague(normalized, team.isPro) : canHostTeamLeague(normalized, team.isPro);
+  if (!normalized || !allowed) forbidden();
   return normalized;
 }
 
@@ -71,7 +73,11 @@ async function findActorMember(
   actorUid: string,
   transaction?: Transaction,
 ) {
-  const members = db.collection('teams').doc(teamId).collection('members');
+  const workspace = db.collection('seasonWorkspaces').doc(teamId);
+  const current = (await read(workspace, transaction)).data()?.currentSeasonId || 'original';
+  const members = current === 'original'
+    ? db.collection('teams').doc(teamId).collection('members')
+    : workspace.collection('seasons').doc(current).collection('seasonMembers');
   const direct = await read(members.doc(actorUid), transaction);
   const directData = direct.data();
   if (direct.exists && activeMember(directData) && (!directData?.userId || directData.userId === actorUid)) {

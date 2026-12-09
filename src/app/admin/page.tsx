@@ -1,9 +1,13 @@
 'use client';
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { useActionReady } from '@/hooks/use-action-ready';
+import { ARTICLE_REDIRECTS } from '@/lib/sports-hub-article-redirects';
+
 import { useState, useCallback, useEffect } from 'react';
 import { useTeam } from '@/components/providers/team-provider';
 import { useFirestore } from '@/firebase';
-import { collection, query, where, getDocs, doc, getDoc, updateDoc, orderBy, limit, deleteDoc, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc, updateDoc, orderBy, limit, deleteDoc, addDoc, serverTimestamp, Timestamp } from '@/firebase/season-firestore';
 import { useRouter } from 'next/navigation';
 import { getApp } from 'firebase/app';
 import { Badge } from '@/components/ui/badge';
@@ -67,6 +71,7 @@ interface TeamResult {
 }
 
 export default function AdminPortalPage() {
+  const clockMode = useClockFormat();
   const { isSuperAdmin, user, firebaseUser } = useTeam();
   const db = useFirestore();
   const router = useRouter();
@@ -152,6 +157,7 @@ export default function AdminPortalPage() {
   const [addingFeed, setAddingFeed] = useState(false);
   const [refreshingFeed, setRefreshingFeed] = useState<string | null>(null);
   const [shComposeTitle, setShComposeTitle] = useState('');
+  const [shComposeSearchTitle, setShComposeSearchTitle] = useState('');
   const [shComposeExcerpt, setShComposeExcerpt] = useState('');
   const [shComposeContent, setShComposeContent] = useState('');
   const [shComposeSection, setShComposeSection] = useState('news');
@@ -400,11 +406,18 @@ export default function AdminPortalPage() {
 
   const publishHubArticle = async () => {
     if (!db || !shComposeTitle.trim() || !shComposeExcerpt.trim() || !shComposeContent.trim()) return;
+    const searchTitle = (shComposeSearchTitle || shComposeTitle).trim();
+    if (searchTitle.length < 30 || searchTitle.length > 60) {
+      toast({ title: 'Check the search title', description: 'Use a clear search title between 30 and 60 characters before publishing.', variant: 'destructive' });
+      return;
+    }
     setPublishingArticle(true);
     try {
       const slug = shComposeTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      if (ARTICLE_REDIRECTS[slug]) throw new Error('That title uses a consolidated guide URL. Choose a distinct article title before publishing.');
       await addDoc(collection(db, 'sports_hub_articles'), {
         title: shComposeTitle.trim(),
+        seoTitle: searchTitle,
         excerpt: shComposeExcerpt.trim(),
         slug,
         section: shComposeSection,
@@ -424,7 +437,17 @@ export default function AdminPortalPage() {
         tags: [],
         content: shComposeContent,
       });
+      // A publishing success is independent of the search engine notification.
+      try {
+        const token = await firebaseUser?.getIdToken();
+        if (token) await fetch('/api/admin/indexnow', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ slug }),
+        });
+      } catch (error) { console.warn('[Sports Hub] IndexNow notification failed:', error); }
       setShComposeTitle('');
+      setShComposeSearchTitle('');
       setShComposeExcerpt('');
       setShComposeContent('');
       toast({ title: '✅ Article Published', description: `"${shComposeTitle}" is now live in the Sports Hub.` });
@@ -662,6 +685,7 @@ export default function AdminPortalPage() {
     }
   };
 
+  useActionReady('admin', user?.role, user?.id, isSuperAdmin && activeTab === 'accounts');
   if (!isSuperAdmin) {
     return (
       <div className="min-h-screen bg-black flex items-center justify-center">
@@ -1011,7 +1035,7 @@ export default function AdminPortalPage() {
             <Button size="sm" variant="ghost" className="text-gray-500 dark:text-gray-500 dark:text-gray-900 dark:text-white/40 hover:text-black dark:hover:text-gray-900 dark:text-white mr-2" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
       {theme === 'light' ? '🌙 Dark Mode' : '☀️ Light Mode'}
     </Button>
-    <Button size="sm" variant="ghost" className="text-gray-500 dark:text-gray-500 dark:text-gray-900 dark:text-white/40 hover:text-black dark:hover:text-gray-900 dark:text-white" onClick={() => router.push('/dashboard')}>
+    <Button size="sm" variant="ghost" className="text-gray-500 dark:text-gray-500 dark:text-gray-900 dark:text-white/40 hover:text-black dark:hover:text-gray-900 dark:text-white" onClick={() => window.location.assign('/dashboard')}>
               <LogOut className="h-4 w-4 mr-2" /> Exit Admin
             </Button>
           </div>
@@ -1022,7 +1046,7 @@ export default function AdminPortalPage() {
         
         {/* ── Activity-since-last-login banner ── */}
         {loginSummary && !loginSummary.dismissed && (
-          <div className="relative flex flex-col sm:flex-row items-start sm:items-center gap-4 bg-gradient-to-r from-violet-600 via-indigo-600 to-sky-600 text-white rounded-2xl px-6 py-4 shadow-xl shadow-indigo-500/20 animate-in slide-in-from-top-4 fade-in duration-500">
+          <div className="relative flex flex-col sm:flex-row items-start sm:items-center gap-4 bg-linear-to-r from-violet-600 via-indigo-600 to-sky-600 text-white rounded-2xl px-6 py-4 shadow-xl shadow-indigo-500/20 animate-in slide-in-from-top-4 fade-in duration-500">
             {/* pulsing ring */}
             <div className="shrink-0 relative flex h-10 w-10 items-center justify-center">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white/30" />
@@ -1033,7 +1057,7 @@ export default function AdminPortalPage() {
 
             <div className="flex-1 space-y-1 min-w-0">
               <p className="font-black uppercase tracking-widest text-[10px] text-white/60">
-                Since your last visit{loginSummary.lastLogin ? ` · ${loginSummary.lastLogin.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ' (first login)'}
+                Since your last visit{loginSummary.lastLogin ? ` · ${loginSummary.lastLogin.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: clockMode === '12' })}` : ' (first login)'}
               </p>
               <div className="flex flex-wrap gap-4">
                 {loginSummary.newNewsletters > 0 && (
@@ -1744,7 +1768,7 @@ export default function AdminPortalPage() {
             </div>
 
             {/* ── NOTIFY BETA USERS ── */}
-            <div className="bg-gradient-to-br from-primary/10 via-primary/5 to-transparent border border-primary/30 rounded-[2rem] p-8 space-y-6">
+            <div className="bg-linear-to-br from-primary/10 via-primary/5 to-transparent border border-primary/30 rounded-4xl p-8 space-y-6">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-primary/20 flex items-center justify-center">
                   <Bell className="w-5 h-5 text-primary" />
@@ -1838,7 +1862,7 @@ export default function AdminPortalPage() {
                   <div className="flex flex-col lg:flex-row">
                     
                     {/* LEFT COLUMN */}
-                    <div className="w-full lg:w-1/2 bg-gray-50/50 dark:bg-white/[0.02] p-8 md:p-12 space-y-10 lg:border-r border-gray-200 dark:border-white/10">
+                    <div className="w-full lg:w-1/2 bg-gray-50/50 dark:bg-white/2 p-8 md:p-12 space-y-10 lg:border-r border-gray-200 dark:border-white/10">
                       <DialogHeader className="mb-8">
                         <DialogTitle className="text-3xl md:text-4xl font-black uppercase tracking-tight text-gray-900 dark:text-white">Application Review</DialogTitle>
                         <p className="text-xs font-bold uppercase tracking-widest text-gray-500 dark:text-white/40 mt-1">Reviewing {selectedBetaApp?.fullName || 'Applicant'}</p>
@@ -1932,7 +1956,7 @@ export default function AdminPortalPage() {
 
                       {/* Admin Action Box */}
                       {selectedBetaApp.status !== 'approved' && selectedBetaApp.status !== 'denied' && (
-                        <div className="mt-8 p-8 bg-white dark:bg-[#0a0a0a] border-2 border-gray-200 dark:border-white/10 rounded-[2rem] shadow-xl space-y-6 relative overflow-hidden group">
+                        <div className="mt-8 p-8 bg-white dark:bg-[#0a0a0a] border-2 border-gray-200 dark:border-white/10 rounded-4xl shadow-xl space-y-6 relative overflow-hidden group">
                           <div className="absolute top-0 right-0 p-8 opacity-5 -rotate-12 group-hover:scale-110 transition-transform duration-1000">
                              <Shield className="h-48 w-48 text-primary" />
                           </div>
@@ -1994,14 +2018,14 @@ export default function AdminPortalPage() {
                         </div>
                       )}
                       {selectedBetaApp.status === 'approved' && (
-                        <div className="mt-8 bg-emerald-500/10 border-2 border-emerald-500/20 text-emerald-600 dark:text-emerald-400 p-6 rounded-[2rem] text-center space-y-2">
+                        <div className="mt-8 bg-emerald-500/10 border-2 border-emerald-500/20 text-emerald-600 dark:text-emerald-400 p-6 rounded-4xl text-center space-y-2">
                           <CheckCircle className="w-8 h-8 mx-auto" />
                           <h4 className="font-black uppercase text-lg tracking-widest">Application Approved</h4>
                           <p className="text-sm font-medium">This beta tester's account has been created successfully.</p>
                         </div>
                       )}
                       {selectedBetaApp.status === 'denied' && (
-                        <div className="mt-8 bg-red-500/10 border-2 border-red-500/20 text-red-600 dark:text-red-400 p-6 rounded-[2rem] text-center space-y-2">
+                        <div className="mt-8 bg-red-500/10 border-2 border-red-500/20 text-red-600 dark:text-red-400 p-6 rounded-4xl text-center space-y-2">
                           <XCircle className="w-8 h-8 mx-auto" />
                           <h4 className="font-black uppercase text-lg tracking-widest">Application Denied</h4>
                           <p className="text-sm font-medium">This beta application was rejected.</p>
@@ -2146,9 +2170,9 @@ export default function AdminPortalPage() {
                         <p className="text-[10px] font-black uppercase tracking-widest text-orange-500">URL</p>
                         <a href={bug.url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-400 hover:underline break-all">{bug.url}</a>
                       </div>
-                      <p className="text-[10px] text-gray-400 dark:text-gray-900 dark:text-white/30 font-mono mt-2">{bug.createdAt?.toDate?.()?.toLocaleString()}</p>
+                      <p className="text-[10px] text-gray-400 dark:text-gray-900 dark:text-white/30 font-mono mt-2">{bug.createdAt?.toDate?.()?.toLocaleString(undefined, { hour12: clockMode === '12' })}</p>
                       {bug.fixed && bug.fixedAt && (
-                        <p className="text-[10px] text-emerald-500 font-mono">Fixed: {new Date(bug.fixedAt).toLocaleString()}</p>
+                        <p className="text-[10px] text-emerald-500 font-mono">Fixed: {new Date(bug.fixedAt).toLocaleString(undefined, { hour12: clockMode === '12' })}</p>
                       )}
 
                       {/* Mark as Fixed / Reopen */}
@@ -2515,12 +2539,12 @@ export default function AdminPortalPage() {
                     </div>
                   ) : (
                     <div className="bg-white dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/10 overflow-hidden">
-                      <div className="grid grid-cols-[2fr_1fr_1fr_auto] gap-0 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-white/30 px-6 py-3 border-b border-gray-100 dark:border-white/10">
+                      <div className="hidden sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-0 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-white/30 px-6 py-3 border-b border-gray-100 dark:border-white/10">
                         <span>Feed</span><span>Category</span><span>Status</span><span>Actions</span>
                       </div>
                       <div className="divide-y divide-gray-100 dark:divide-white/10">
                         {shFeeds.map(feed => (
-                          <div key={feed.id} className="grid grid-cols-[2fr_1fr_1fr_auto] gap-0 px-6 py-4 items-center hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
+                          <div key={feed.id} className="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 sm:gap-0 px-6 py-4 items-center hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
                             <div className="min-w-0 pr-4">
                               <p className="text-sm font-black text-gray-900 dark:text-white truncate">{feed.name}</p>
                               <p className="text-[10px] text-gray-400 dark:text-white/30 font-mono truncate">{feed.url}</p>
@@ -2636,6 +2660,9 @@ export default function AdminPortalPage() {
                         onChange={e => setShComposeTitle(e.target.value)}
                         className="h-12 rounded-xl bg-gray-50 dark:bg-white/5 font-bold text-base"
                       />
+                      <Label className="mt-3 block text-sm">Search title (30–60 characters)</Label>
+                      <Input value={shComposeSearchTitle} onChange={e => setShComposeSearchTitle(e.target.value)} placeholder="Use the article title, or write a shorter search title" className="mt-2" />
+                      <p className="mt-1 text-xs text-muted-foreground">{(shComposeSearchTitle || shComposeTitle).trim().length} characters. The article headline can stay longer; the search title is never cut automatically.</p>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div>

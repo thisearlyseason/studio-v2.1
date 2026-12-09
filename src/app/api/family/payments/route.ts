@@ -1,3 +1,5 @@
+import {delegatedRole} from '@/lib/server-team-roles';
+import {getSeasonAuthority,checkSeasonWrite} from '@/lib/server-season-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { assertNonAnonymous, verifyFirebaseToken } from '@/lib/api-auth';
 import { adminDb } from '@/lib/firebase-admin';
@@ -16,8 +18,11 @@ async function input(req: NextRequest) {
   const teamId = typeof body.teamId === 'string' && ID_PATTERN.test(body.teamId) ? body.teamId : '';
   if (!teamId) return NextResponse.json({ error: 'Valid squad required.' }, { status: 400 });
   const access = await getTeamFinanceAccess(auth.uid, teamId, auth.role === 'superadmin', false);
-  if (!access.allowed) return NextResponse.json({ error: access.error }, { status: access.status });
-  return { auth, body, teamId, team: access.team || {} };
+  const season = await getSeasonAuthority(teamId,auth.uid,auth.role,req.headers,true, auth);
+  if (!season || season.status !== 'current') return NextResponse.json({error:'Open the current season to manage payments.'},{status:403});
+  const restricted=!access.allowed && !season.isStaff;
+  if(restricted&&!await delegatedRole(season,auth.uid,'payments'))return NextResponse.json({error:'Payment Manager access required.'},{status:403});
+  return { auth, body, teamId, season, restricted, team: season.teamData };
 }
 
 export async function POST(req: NextRequest) {
@@ -32,19 +37,27 @@ export async function POST(req: NextRequest) {
     if (!childId || !requestId) return NextResponse.json({ error: 'Valid athlete and request identity required.' }, { status: 400 });
     const [childSnapshot, existing] = await Promise.all([
       adminDb.collection('players').doc(childId).get(),
-      adminDb.collection('teams').doc(teamId).collection('householdPayments').doc(requestId).get(),
+      context.season.collection('householdPayments').doc(requestId).get(),
     ]);
     if (!childSnapshot.exists) return NextResponse.json({ error: 'Athlete not found.' }, { status: 404 });
     if (existing.exists) return NextResponse.json({ error: 'Payment request already exists.' }, { status: 409 });
     const now = new Date().toISOString();
     const payment = buildHouseholdPaymentProjection({ paymentId: requestId, teamId, team, childId, child: childSnapshot.data() || {}, input: body, actorUid: auth.uid, now });
     const parentId = String(payment.parentId);
-    const sourceRef = adminDb.collection('teams').doc(teamId).collection('householdPayments').doc(requestId);
+    const sourceRef = context.season.collection('householdPayments').doc(requestId);
     const projectionRef = adminDb.collection('users').doc(parentId).collection('payments').doc(requestId);
     await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,context.season);
+      if(context.restricted&&!await delegatedRole(context.season,context.auth.uid,'payments',transaction))throw new HouseholdPaymentMutationError('Payment Manager access changed.',403);
+      if(context.restricted){
+        const roster=await transaction.get(context.season.collection('members').where('playerId','==',childId));
+        if(!roster.docs.some(d=>d.get('isDeleted')!==true && d.get('status')!=='removed' &&
+           (d.get('parentId')===parentId || (Array.isArray(d.get('guardianIds'))&&d.get('guardianIds').includes(parentId)))))
+          throw new HouseholdPaymentMutationError('Choose an athlete linked to this household on the current roster.',403);
+      }
       if ((await transaction.get(sourceRef)).exists) throw new HouseholdPaymentMutationError('Payment request already exists.', 409);
       transaction.create(sourceRef, { ...payment, projectionPath: projectionRef.path });
-      transaction.create(projectionRef, payment);
+      transaction.create(projectionRef, {...payment,seasonId:context.season.seasonId});
     });
     return NextResponse.json({ ok: true, paymentId: requestId }, { status: 201 });
   } catch (error) {
@@ -60,8 +73,10 @@ export async function PATCH(req: NextRequest) {
     const { auth, body, teamId } = context;
     const paymentId = typeof body.paymentId === 'string' && ID_PATTERN.test(body.paymentId) ? body.paymentId : '';
     if (!paymentId) return NextResponse.json({ error: 'Valid payment required.' }, { status: 400 });
-    const sourceRef = adminDb.collection('teams').doc(teamId).collection('householdPayments').doc(paymentId);
+    const sourceRef = context.season.collection('householdPayments').doc(paymentId);
     const result = await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,context.season);
+      if(context.restricted&&!await delegatedRole(context.season,context.auth.uid,'payments',transaction))throw new HouseholdPaymentMutationError('Payment Manager access changed.',403);
       const source = await transaction.get(sourceRef);
       if (!source.exists) return false;
       const current = source.data() || {};
@@ -88,8 +103,10 @@ export async function DELETE(req: NextRequest) {
     const { body, teamId } = context;
     const paymentId = typeof body.paymentId === 'string' && ID_PATTERN.test(body.paymentId) ? body.paymentId : '';
     if (!paymentId) return NextResponse.json({ error: 'Valid payment required.' }, { status: 400 });
-    const sourceRef = adminDb.collection('teams').doc(teamId).collection('householdPayments').doc(paymentId);
+    const sourceRef = context.season.collection('householdPayments').doc(paymentId);
     const result = await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,context.season);
+      if(context.restricted&&!await delegatedRole(context.season,context.auth.uid,'payments',transaction))throw new HouseholdPaymentMutationError('Payment Manager access changed.',403);
       const source = await transaction.get(sourceRef);
       if (!source.exists) return false;
       const projectionPath = String(source.data()?.projectionPath || '');

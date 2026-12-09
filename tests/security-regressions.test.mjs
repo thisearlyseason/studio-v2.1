@@ -136,10 +136,10 @@ test('anonymous demo leagues are server-seeded and edited only through lifecycle
 });
 
 test('live deletion immediately revokes access and purges on a short schedule', async () => {
-  const route = await readSource('../src/app/api/account/deletion-request/route.ts');
+  const route = await readSource('../src/lib/server-account-deletion.ts');
   const functions = await readSource('../functions/src/index.ts');
-  assert.match(route, /revokeRefreshTokens\(auth\.uid\)/);
-  assert.match(route, /updateUser\(auth\.uid, \{ disabled: true \}\)/);
+  assert.match(route, /revokeRefreshTokens\(uid\)/);
+  assert.match(route, /updateUser\(uid, \{ disabled: true \}\)/);
   assert.match(functions, /purgeExpiredDeletionRequests = onSchedule\(\{[\s\S]*?schedule: 'every 15 minutes',[\s\S]*?region: 'us-central1'/);
 });
 
@@ -254,8 +254,8 @@ test('offline payments are validated and written only through the finance-author
   assert.match(route, /getTeamFinanceAccess/);
   assert.match(route, /payment_method: 'offline'/);
   assert.match(route, /recorded_by: auth\.uid/);
-  assert.match(memberPayments, /where\('payer_email', '==', userEmail\.toLowerCase\(\)\)/);
-  assert.match(memberPayments, /orderBy\('createdAt', 'desc'\)/);
+  assert.match(memberPayments, /where\('payer_email', '==', userEmail\.trim\(\)\.toLowerCase\(\)\)/);
+  assert.match(memberPayments, /localeCompare\(String\(a\.createdAt/);
   assert.ok(indexes.indexes.some(index =>
     index.collectionGroup === 'payments' &&
     index.queryScope === 'COLLECTION' &&

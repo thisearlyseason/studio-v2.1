@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useTeam } from '@/components/providers/team-provider';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, where } from 'firebase/firestore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -84,19 +84,19 @@ function downloadInvoice(payment: Payment) {
 }
 
 export default function PaymentsPage() {
-  const { user, isParent } = useTeam();
+  const { user, isParent, activeTeam } = useTeam();
   const db = useFirestore();
   const router = useRouter();
   const [filterStatus, setFilterStatus] = useState<'all' | 'paid' | 'pending' | 'overdue'>('all');
 
   const paymentsQuery = useMemoFirebase(() => {
-    if (!db || !user?.id) return null;
-    return query(collection(db, 'users', user.id, 'payments'), orderBy('date', 'desc'));
-  }, [db, user?.id]);
+    if (!isParent || !db || !user?.id || !activeTeam?.id) return null;
+    return query(collection(db, 'users', user.id, 'payments'), where('teamId', '==', activeTeam.id));
+  }, [db, user?.id, isParent, activeTeam?.id]);
 
   const { data: rawPayments, isLoading } = useCollection<Payment>(paymentsQuery);
 
-  const payments = useMemo(() => rawPayments || [], [rawPayments]);
+  const payments = useMemo(() => [...(rawPayments || [])].sort((a, b) => String(b.date).localeCompare(String(a.date))), [rawPayments]);
 
   const stats = useMemo(() => {
     return calculateHouseholdPayments(payments) as {
@@ -130,19 +130,20 @@ export default function PaymentsPage() {
         </div>
       </div>
 
+      <div className="rounded-xl border p-4 space-y-2"><p>Household charges and their status are maintained by your organizer. View receipts and recorded team payments in your payment history.</p><Button variant="outline" onClick={() => router.push('/payments')}>View my team payments</Button></div>
       {/* Stats Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card data-testid="family-payment-total-paid" className="rounded-[2rem] border-none shadow-xl bg-black text-white overflow-hidden">
+        <Card data-testid="family-payment-total-paid" className="rounded-4xl border-none shadow-xl bg-black text-white overflow-hidden">
           <CardContent className="p-6">
             <div className="flex items-center justify-between mb-3">
               <div className="bg-green-500/20 p-2 rounded-xl"><CheckCircle2 className="h-5 w-5 text-green-400" /></div>
-              <Badge className="bg-white/10 text-white border-none font-black text-[8px] uppercase">YTD</Badge>
+              <Badge className="bg-white/10 text-white border-none font-black text-[8px] uppercase">Recorded</Badge>
             </div>
             <p className="text-[9px] font-black uppercase tracking-widest opacity-50 mb-1">Total Paid</p>
             <p className="text-3xl font-black">${stats.paid.toFixed(2)}</p>
           </CardContent>
         </Card>
-        <Card data-testid="family-payment-outstanding" className="rounded-[2rem] border-none shadow-md bg-white ring-1 ring-black/5 overflow-hidden">
+        <Card data-testid="family-payment-outstanding" className="rounded-4xl border-none shadow-md bg-white ring-1 ring-black/5 overflow-hidden">
           <CardContent className="p-6">
             <div className="mb-3">
               <div className="bg-amber-500/10 p-2 rounded-xl w-fit"><Clock className="h-5 w-5 text-amber-500" /></div>
@@ -151,7 +152,7 @@ export default function PaymentsPage() {
             <p className="text-3xl font-black text-amber-600">${stats.outstanding.toFixed(2)}</p>
           </CardContent>
         </Card>
-        <Card data-testid="family-payment-overdue" className="rounded-[2rem] border-none shadow-md bg-white ring-1 ring-black/5 overflow-hidden">
+        <Card data-testid="family-payment-overdue" className="rounded-4xl border-none shadow-md bg-white ring-1 ring-black/5 overflow-hidden">
           <CardContent className="p-6">
             <div className="mb-3">
               <div className="bg-red-500/10 p-2 rounded-xl w-fit"><AlertCircle className="h-5 w-5 text-red-500" /></div>
@@ -160,7 +161,7 @@ export default function PaymentsPage() {
             <p className="text-3xl font-black text-red-600">${stats.overdue.toFixed(2)}</p>
           </CardContent>
         </Card>
-        <Card className="rounded-[2rem] border-none shadow-md bg-white ring-1 ring-black/5 overflow-hidden">
+        <Card className="rounded-4xl border-none shadow-md bg-white ring-1 ring-black/5 overflow-hidden">
           <CardContent className="p-6">
             <div className="mb-3">
               <div className="bg-primary/10 p-2 rounded-xl w-fit"><Calendar className="h-5 w-5 text-primary" /></div>
@@ -199,7 +200,7 @@ export default function PaymentsPage() {
       ) : filtered.length === 0 ? (
         <Card className="rounded-[3rem] border-4 border-dashed border-muted/30 bg-muted/5">
           <CardContent className="p-16 flex flex-col items-center justify-center text-center">
-            <div className="bg-white p-6 rounded-[2rem] shadow-xl mb-6 ring-1 ring-black/5">
+            <div className="bg-white p-6 rounded-4xl shadow-xl mb-6 ring-1 ring-black/5">
               <Receipt className="h-12 w-12 text-primary/30" />
             </div>
             <h3 className="text-2xl font-black uppercase tracking-tight mb-2">No Records Found</h3>
@@ -216,7 +217,7 @@ export default function PaymentsPage() {
             const dateStr = (() => { try { return format(parseISO(payment.date), 'MMM d, yyyy'); } catch { return payment.date; } })();
             const dueDateStr = payment.dueDate ? (() => { try { return format(parseISO(payment.dueDate), 'MMM d, yyyy'); } catch { return payment.dueDate; } })() : null;
             return (
-              <Card data-testid={`family-payment-${payment.id}`} key={payment.id} className="rounded-[2rem] border-none shadow-md bg-white ring-1 ring-black/5 hover:shadow-lg transition-all hover:-translate-y-0.5 duration-200 overflow-hidden">
+              <Card data-testid={`family-payment-${payment.id}`} key={payment.id} className="rounded-4xl border-none shadow-md bg-white ring-1 ring-black/5 hover:shadow-lg transition-all hover:-translate-y-0.5 duration-200 overflow-hidden">
                 <CardContent className="p-0">
                   <div className="flex items-stretch">
                     <div className={`w-1.5 shrink-0 ${payment.status === 'paid' ? 'bg-green-500' : payment.status === 'overdue' ? 'bg-red-500' : 'bg-amber-400'}`} />
@@ -280,7 +281,7 @@ export default function PaymentsPage() {
       )}
 
       {/* Security Footer */}
-      <Card className="rounded-[2rem] border-none shadow-md bg-black text-white overflow-hidden">
+      <Card className="rounded-4xl border-none shadow-md bg-black text-white overflow-hidden">
         <CardContent className="p-6 flex items-center gap-4">
           <div className="bg-white/10 p-3 rounded-2xl shrink-0"><ShieldCheck className="h-6 w-6 text-primary" /></div>
           <div>

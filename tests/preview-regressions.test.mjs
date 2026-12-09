@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { dispatchTeamNotification } from '../src/lib/client-team-notification.ts';
 import { communicationDb, loadCommunicationRoute } from './helpers/communication-route-harness.mjs';
+import { signupPostVerificationPath } from '../src/lib/store-signup-policy.ts';
 
 const readSource = path => readFile(new URL(path, import.meta.url), 'utf8');
 
@@ -16,7 +17,8 @@ test('admin Name and Email sort uses the visible fallback value', async () => {
 test('facility rename scans owner-scoped schedules without collection-group indexes', async () => {
   const source = await readSource('../src/app/api/facilities/update/route.ts');
   assert.match(source, /where\('ownerUserId', '==', facilityOwnerId\)/);
-  assert.match(source, /teamDoc\.ref\.collection\('events'\)\.get\(\)/);
+  assert.match(source, /currentSeasonWorkspace\(teamDoc\.id\)/);
+  assert.match(source, /season\.collection\('events'\)\.get\(\)/);
   assert.match(source, /auth\.role === 'superadmin'/);
   assert.doesNotMatch(source, /requesterSnap\.data\(\)\?\.role/);
   assert.doesNotMatch(source, /collectionGroup\('events'\)/);
@@ -49,16 +51,19 @@ test('unused facility deletion scans owner schedules without collection-group in
   const source = await readSource('../src/app/api/facilities/delete/route.ts');
 
   assert.match(source, /where\('ownerUserId', '==', facilityOwnerId\)/);
-  assert.match(source, /teamDoc\.ref\.collection\('events'\)\.get\(\)/);
-  assert.match(source, /const batch = adminDb\.batch\(\)/);
+  assert.match(source, /currentSeasonWorkspace\(teamDoc\.id\)/);
+  assert.match(source, /season\.collection\('events'\)\.get\(\)/);
+  assert.match(source, /await adminDb\.runTransaction\(async tx => \{[\s\S]*?tx\.delete\(facilityRef\)/);
   assert.doesNotMatch(source, /collectionGroup\('events'\)/);
 });
 
 test('squad recruitment links never redirect into league registration', async () => {
   const roster = await readSource('../src/app/(dashboard)/roster/page.tsx');
   const team = await readSource('../src/app/(dashboard)/team/page.tsx');
+  const {teamShareLink}=await import('../src/lib/team-share-link.ts');
+  assert.equal(teamShareLink('https://example.test','squad','ABCD'),'https://example.test/join-team/squad#code=ABCD');
   for (const source of [roster, team]) {
-    assert.match(source, /\/teams\/join\?code=/);
+    assert.match(source, /teamShareLink\(window.location.origin, activeTeam.id, inviteCode\)/);
     assert.doesNotMatch(source, /registrationProtocolId[\s\S]{0,180}register\/league/);
   }
 });
@@ -71,7 +76,7 @@ test('recruitment page resolves the linked squad and requires confirmation', asy
   assert.match(route, /enforceUserRateLimit/);
   assert.match(route, /readJsonBodyWithLimit/);
   assert.match(page, /Join \{invitePreview\?\.teamName/);
-  assert.match(page, /'Join Squad As Player'/);
+  assert.match(page, /'Join as Parent' : 'Join as Player'/);
   assert.match(page, /<AlertDialog/);
   assert.match(page, /Every signed-in account may enroll itself as an ordinary player/);
   assert.doesNotMatch(page, /\{isAthlete && \(/);
@@ -101,21 +106,26 @@ test('tournament enrollment accepts a code, event ID, or registration link', asy
   assert.match(events, /directory\.doc\(eventId\)/);
   assert.match(events, /That tournament code is already in use/);
   assert.match(events, /REGISTRATION_CODE_PATTERN/);
-  assert.match(resolver, /collection\('registration'\)\.doc\('team_config'\)/);
+  assert.match(resolver, /collection\(scope\.seasonId === 'original' \? 'registration' : 'seasonRegistration'\)\.doc\('team_config'\)/);
   assert.match(events, /randomBytes\(5\)\.toString\('hex'\)/);
   assert.match(tournamentAdmin, /Tournament Code \/ ID/);
   assert.match(tournamentAdmin, /Generate Code/);
 });
 
-test('parent recruitment requires a child and preserves the invitation through family setup', async () => {
-  const signup = await readSource('../src/app/signup/page.tsx');
+test('guardian can join directly or choose a child and return from family setup', async () => {
   const join = await readSource('../src/app/(dashboard)/teams/join/page.tsx');
   const family = await readSource('../src/app/(dashboard)/family/page.tsx');
 
-  assert.match(signup, /role === 'parent' && teamJoinPath/);
-  assert.match(signup, /family\?addChild=1&returnTo=/);
-  assert.match(join, /!isParent && <button/);
-  assert.match(join, /disabled=\{isJoining \|\| !effectivePlayerId\}/);
+  assert.equal(
+    signupPostVerificationPath({ target: 'child', joinCode: 'DEMO_C', planChoice: 'starter' }, 'web'),
+    '/teams/join?code=DEMO_C',
+  );
+  assert.equal(
+    signupPostVerificationPath({ target: 'child', joinCode: 'DEMO_C', planChoice: 'starter' }, 'store'),
+    '/teams/join?code=DEMO_C',
+  );
+  assert.match(join, /choice === 'child' && \(hasChildren/);
+  assert.match(join, /disabled=\{isJoining \|\| !effectivePlayerId/);
   assert.match(family, /destination\.searchParams\.set\('playerId', cid\)/);
 });
 
@@ -127,12 +137,12 @@ test('tournament and event registration responses are visible at their event-sco
   const eventDialog = await readSource('../src/app/(dashboard)/events/EventDetailDialog.tsx');
 
   assert.match(publicAction, /entryParentRef = eventRef/);
-  assert.match(publicAction, /entryParentRef\.collection\('registrationEntries'\)/);
+  assert.match(publicAction, /seasonChild\(entryParentRef, 'registrationEntries'\)/);
   assert.doesNotMatch(provider, /collection\(entryParentRef, 'registrationEntries'\)/);
   assert.match(tournament, /events', eventId as string, 'registrationEntries'/);
   assert.match(tournament, /where\('event_id', '==', eventId as string\)/);
   assert.match(tournament, /else if \(!isConfigLoading\)[\s\S]{0,500}is_active: false/);
-  assert.match(tournament, /form_schema: \[DIVISION_FIELD\]/);
+  assert.match(tournament, /form_schema: \[\]/);
   assert.match(tournament, /Required Answer/);
   assert.match(tournament, /Configure a question, answer type, form section/);
   assert.match(tournament, /value=\{editingField\?\.type \|\| ''\}/);
@@ -190,7 +200,7 @@ test('demo bootstrap creates the protected league and server-enriches its bluepr
   assert.match(route, /memberUserIds: \[uid\]/);
   assert.doesNotMatch(route, /if \(plan\.role !== 'parent'\)/);
   assert.match(seeder, /const activeDemoLeagueId = `demo_league_\$\{demoNamespace\}`/);
-  assert.match(seeder, /if \(lDoc\.id !== activeDemoLeagueId\)/);
+  assert.match(seeder, /if \(leagueId !== activeDemoLeagueId\)/);
   assert.match(seeder, /const persistDemoLeague = async/);
   assert.match(seeder, /fetch\('\/api\/demo\/seed', \{\s*method: 'PUT'/);
   assert.match(seeder, /await persistDemoLeague\(\)/);
@@ -201,7 +211,7 @@ test('demo bootstrap creates the protected league and server-enriches its bluepr
 
 test('demo tournament lifecycle data is server-seeded and never written by the browser', async () => {
   const route = await readSource('../src/app/api/demo/seed/route.ts');
-  const seeder = await readSource('../src/lib/db-seeder.ts');
+  const seeder = await readSource('../src/lib/demo-workspace-blueprint.ts');
 
   assert.match(route, /demoTournamentBlueprint/);
   assert.match(route, /collection\('events'\)\.doc\(tournament\.id\)/);
@@ -223,7 +233,7 @@ test('demo blueprint merges only protected team roots created by the server', as
 
 test('demo chat messages are server-seeded through the protected message boundary', async () => {
   const route = await readSource('../src/app/api/demo/seed/route.ts');
-  const seeder = await readSource('../src/lib/db-seeder.ts');
+  const seeder = await readSource('../src/lib/demo-workspace-blueprint.ts');
 
   assert.match(route, /const demoMessages = \[/);
   assert.match(route, /collection\('groupChats'\).*collection\('messages'\)/s);
@@ -232,14 +242,14 @@ test('demo chat messages are server-seeded through the protected message boundar
 });
 
 test('demo recruiting profiles stay private except for the public scout fixture', async () => {
-  const source = await readSource('../src/lib/db-seeder.ts');
+  const source = await readSource('../src/lib/demo-workspace-blueprint.ts');
 
   assert.match(source, /recruitingProfileEnabled: m\.name === 'Alex Rivera'/);
-  assert.match(source, /batch\.set\(doc\(db, 'teams', teamId, 'members', m\.id\), clean\(\{[\s\S]{0,260}recruitingProfileEnabled: m\.name === 'Alex Rivera'/);
+  assert.match(source, /batch\.set\(reference\('teams', teamId, 'members', m\.id\), clean\(\{[\s\S]{0,260}recruitingProfileEnabled: m\.name === 'Alex Rivera'/);
   assert.match(source, /status: 'active'/);
   assert.match(source, /profile: \{[\s\S]{0,500}height: '5 ft 11 in',[\s\S]{0,100}weight: 170/);
-  assert.match(source, /batch\.set\(doc\(db, 'players', video\.playerId, 'recruitingProfile', 'profile'\), clean\(video\.profile\)\)/);
-  assert.match(source, /batch\.set\(doc\(db, 'players', video\.playerId, 'recruitingProfile', 'metrics'\), clean\(video\.metrics\)\)/);
+  assert.match(source, /batch\.set\(reference\('players', video\.playerId, 'recruitingProfile', 'profile'\), clean\(video\.profile\)\)/);
+  assert.match(source, /batch\.set\(reference\('players', video\.playerId, 'recruitingProfile', 'metrics'\), clean\(video\.metrics\)\)/);
   assert.match(source, /if \(m\.name === 'Alex Rivera'\)[\s\S]{0,1800}isPublic: true/);
 });
 
@@ -344,7 +354,7 @@ test('production feed does not ship the retired Tenor integration', async () => 
 
 test('creation workflows reject incomplete required fields', async () => {
   const [events, practice, leagues, tournaments] = await Promise.all([
-    readSource('../src/app/(dashboard)/events/page.tsx'),
+    readSource('../src/app/(dashboard)/events/ScheduleActivity.tsx'),
     readSource('../src/app/(dashboard)/practice/page.tsx'),
     readSource('../src/app/(dashboard)/leagues/leagues-page-content.tsx'),
     readSource('../src/app/(dashboard)/manage-tournaments/manage-tournaments-page-content.tsx'),
@@ -352,7 +362,7 @@ test('creation workflows reject incomplete required fields', async () => {
 
   assert.match(events, /Activity Incomplete/);
   assert.match(practice, /validatePracticeTemplate\(\{ title: newTitle, description: newDesc, drillIds: selectedDrills \}/);
-  assert.match(practice, /title: 'Invalid Protocol'/);
+  assert.match(practice, /if \(validationError\) \{[\s\S]*?description: validationError,[\s\S]*?return;/);
   assert.match(leagues, /disabled=\{isProcessing \|\| !leagueName\.trim\(\)\}/);
   assert.match(tournaments, /Base Configuration Incomplete/);
   assert.match(tournaments, /form\.endDate < form\.startDate/);
@@ -475,28 +485,33 @@ test('event date override preserves collection sorting indexes', async () => {
 });
 
 test('demo role selector has an accessible description', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
 
   assert.match(landing, /Choose a demo role to open an isolated sample workspace/);
 });
 
 test('landing navigation sends authenticated users to the dashboard', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
 
   assert.match(landing, /const accountHref = user \? '\/dashboard' : '\/login'/);
   assert.match(landing, /const accountLabel = user \? 'Dashboard' : 'Log In'/);
   assert.equal((landing.match(/href=\{accountHref\}/g) || []).length, 3);
 });
 
-test('landing reveal curtain never blocks visible hero controls', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+test('landing hero exposes signup and demo controls without a reveal gate', async () => {
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
+  const hero = landing.slice(landing.lastIndexOf('<section', landing.indexOf('id="hero"')), landing.indexOf('<AdoptionProof />'));
 
-  assert.match(landing, /pointer-events-none absolute inset-x-0 top-0 h-1\/2 bg-black z-50 origin-top/);
-  assert.match(landing, /pointer-events-none absolute inset-x-0 bottom-0 h-1\/2 bg-black z-50 origin-bottom/);
+  assert.ok(hero.includes('id="hero"'));
+  assert.match(hero, /href="\/signup"/);
+  assert.match(hero, /Create Your Squad/);
+  assert.match(hero, /Experience Demo/);
+  assert.doesNotMatch(hero, /heroRevealed|shockwaveFired|initial="hidden"|initial=\{\{/);
+  assert.doesNotMatch(hero, /absolute inset-x-0 (?:top|bottom)-0 h-1\/2 bg-black z-50/);
 });
 
 test('newsletter subscription and sending are handled by protected server routes', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
   const adminRoute = await readSource('../src/app/api/admin/newsletter/send/route.ts');
   const renderer = await readSource('../src/lib/newsletter-content.ts');
 
@@ -599,16 +614,16 @@ test('Sports Hub admin combines built-in and custom articles without one failed 
   assert.match(articlePage, /renderSafeRichTextInline/);
 });
 
-test('Sports Hub exposes every category without horizontal scrolling and includes 20 parent articles', async () => {
+test('Sports Hub exposes every category without horizontal scrolling and includes consolidated parent guides', async () => {
   const sectionNav = await readSource('../src/components/sports-hub/SectionNav.tsx');
   const news = await readSource('../src/app/sports-hub/news/page.tsx');
   const parentsPage = await readSource('../src/app/sports-hub/parents/page.tsx');
   const catalog = await import('../src/lib/sports-hub-articles.ts');
   const parentArticles = catalog.ARTICLES_LIST.filter(article => article.categories.includes('Parents'));
 
-  assert.equal(parentArticles.length, 40);
+  assert.equal(parentArticles.length, 11);
   assert.equal(parentArticles.every(article => article.section === 'parents'), true);
-  assert.equal(parentArticles.every(article => article.content.includes('## What You Can Do This Week')), true);
+  assert.equal(parentArticles.every(article => /## [^\n]*\?/.test(article.content)), true);
   assert.match(sectionNav, /name: 'Parents'/);
   assert.match(sectionNav, /flex flex-wrap/);
   assert.doesNotMatch(sectionNav, /overflow-x-auto/);
@@ -660,7 +675,7 @@ test('topic gap pages publish sport solutions and the recommended articles in th
   assert.match(sportIndex, /Sports management software by sport/i);
   assert.match(sportLanding, /'@type': 'FAQPage'/);
   assert.match(sportLanding, /'@type': 'SoftwareApplication'/);
-  assert.match(sportLanding, /priceCurrency: 'CAD'/);
+  assert.match(sportLanding, /priceCurrency: 'USD'/);
   assert.match(sportLanding, /href="\/#pricing"/);
   assert.match(youthPage, /article\.section\.toLowerCase\(\) === 'youth'/);
   assert.match(sectionNav, /name: 'Youth Sports', href: '\/sports-hub\/youth'/);
@@ -674,11 +689,11 @@ test('topic gap pages publish sport solutions and the recommended articles in th
   assert.match(audienceCatalog, /seoTitle: 'Parks and Recreation Sports Management Software'/);
   assert.match(audiencePage, /'@type': 'BreadcrumbList'/);
   assert.match(rootLayout, /canonical: 'https:\/\/www\.thesquad\.pro'/);
-  assert.match(rootLayout, /priceCurrency: 'CAD'/);
+  assert.match(rootLayout, /priceCurrency: 'USD'/);
 });
 
 test('the Elfsight chatbot and beta reporter are restricted to the landing page', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
   const chatbot = await readSource('../src/components/LandingChatbot.tsx');
   const reporter = await readSource('../src/components/BugReporter.tsx');
   const dashboardLayout = await readSource('../src/app/(dashboard)/layout.tsx');
@@ -722,7 +737,7 @@ test('Resend webhook verifies raw signed payloads and processes each delivery on
 });
 
 test('contact inquiries use a protected server delivery route', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
   const route = await readSource('../src/app/api/contact/route.ts');
 
   assert.match(landing, /fetch\('\/api\/contact'/);
@@ -730,7 +745,7 @@ test('contact inquiries use a protected server delivery route', async () => {
   assert.match(route, /enforcePublicRateLimit/);
   assert.match(route, /CONTACT_RECIPIENT = 'team@thesquad\.pro'/);
   assert.match(route, /replyTo: email/);
-  assert.match(route, /escapeHtml\(inquiry\)/);
+  assert.match(route, /escapeHtml\(message\)/);
   assert.match(route, /deliveryStatus: 'accepted'/);
   assert.match(route, /resendEmailId: data\.id/);
   assert.match(route, /deliveryStatus: 'failed'/);
@@ -749,7 +764,7 @@ test('superadmin account controls link to the admin page without exposing it to 
 });
 
 test('a product transition separates contact from the permanent newsletter signup', async () => {
-  const landing = await readSource('../src/app/page.tsx');
+  const landing = await readSource('../src/components/marketing/landing-page.tsx');
   const contactIndex = landing.indexOf('<section id="contact"');
   const transitionIndex = landing.indexOf('<section id="built-for"');
   const newsletterIndex = landing.indexOf('<section id="newsletter"');
@@ -774,7 +789,7 @@ test('member feed mutations use the validated team feed endpoint', async () => {
   for (const action of ['create-post', 'create-comment', 'delete-post', 'delete-comment', 'toggle-like', 'vote']) {
     assert.match(route, new RegExp(`'${action}'`));
   }
-  assert.match(route, /getTeamAuthority/);
+  assert.match(route, /getSeasonAuthority/);
   assert.match(route, /parentPostingEnabled === true/);
   assert.match(route, /parentCommentsEnabled === true/);
 });
@@ -886,7 +901,7 @@ test('role-gated workflows match their secured routes', async () => {
   assert.match(roster, /router\.push\(`\/chats\/\$\{chatId\}`\)/);
   assert.doesNotMatch(roster, /router\.push\(`\/messages/);
   assert.match(chat, /if \(!isStaff \|\| !newName\.trim\(\)/);
-  assert.match(fundraising, /if \(!isStaff\)[\s\S]{0,180}<AccessRestricted/);
+  assert.match(fundraising, /<TeamAreaSummary area="fundraising"/);
   assert.match(facilities, /activeTeam\.ownerUserId === firebaseUser\?\.uid/);
   assert.match(signup, /autoComplete="name"/);
   assert.match(signup, /autoComplete="email"/);
@@ -900,7 +915,8 @@ test('staff authority uses the shared complete position vocabulary', async () =>
   const notifications = await readSource('../src/lib/notification-targets.ts');
   const positions = await readSource('../src/lib/staff-position.ts');
 
-  for (const source of [provider, events, rsvp, notifications]) assert.match(source, /hasStaffRole/);
+  assert.match(events, /getSeasonAuthority\(teamId, auth.uid/);
+  for (const source of [provider, rsvp, notifications]) assert.match(source, /hasStaffRole/);
   for (const position of ['head coach', 'director of athletics', 'team representative', 'coach guest', 'team lead', 'platform admin']) {
     assert.match(positions, new RegExp(`'${position}'`));
   }
@@ -927,19 +943,16 @@ test('mobile Super Admin headers and newsletter sections stay inside the viewpor
 });
 
 test('household realtime listeners ignore permission errors after authentication ends', async () => {
-  const [provider, shell, layout, collectionHook, firebaseProvider] = await Promise.all([
-    readSource('../src/components/providers/team-provider.tsx'),
+  const [familySchedule, shell, layout, collectionHook, firebaseProvider] = await Promise.all([
+    readSource('../src/hooks/use-family-schedule.ts'),
     readSource('../src/components/layout/Shell.tsx'),
     readSource('../src/app/(dashboard)/layout.tsx'),
     readSource('../src/firebase/firestore/use-collection.tsx'),
     readSource('../src/firebase/provider.tsx'),
   ]);
-  const householdListeners = provider.match(/allTeamIds\.forEach\(tid => \{[\s\S]*?unsubscribers\.push\(eu, gu\);/)?.[0] || '';
-
-  assert.match(householdListeners, /if \(!firebaseAuth\?\.currentUser\) return;/);
-  assert.match(householdListeners, /localStorage\.getItem\(DEMO_EXIT_PENDING_KEY\) === 'true'/);
-  assert.match(householdListeners, /Event Sync Error:/);
-  assert.match(householdListeners, /Game Sync Error:/);
+  assert.match(familySchedule, /useScopedSnapshotState/);
+  assert.match(familySchedule, /if \(!active\) return;\s*if \(error.code === 'permission-denied'[^{]+\{ void refreshFamily\(teamId\); return; \}\s*target\.delete\(teamId\);/);
+  assert.match(familySchedule, /active = false;[^\n]*?stops\.forEach\(stop => stop\(\)\)/);
   assert.ok(
     shell.indexOf('markDemoExitPending()') < shell.indexOf("await fetch('/api/demo/exit'"),
     'demo logout must mark listener teardown before the server revokes the anonymous session',
@@ -963,7 +976,7 @@ test('household realtime listeners ignore permission errors after authentication
   assert.match(collectionHook, /let snapshotPaused = localStorage\.getItem\(DEMO_EXIT_PENDING_KEY\) === 'true'/);
   assert.match(collectionHook, /if \(!snapshotPaused\) subscribeSnapshot\(\)/);
   assert.match(collectionHook, /const pauseSnapshot = \(\) => \{\s+snapshotPaused = true;\s+unsubscribeSnapshot\?\.\(\);\s+unsubscribeSnapshot = null;/);
-  assert.match(collectionHook, /if \(!isMounted \|\| snapshotPaused\) return;/);
+  assert.match(collectionHook, /if \(!isMounted \|\| snapshotPaused \|\| !isCurrent\(\)\) return;/);
   assert.match(collectionHook, /window\.removeEventListener\(DEMO_EXIT_EVENT, pauseSnapshot\)/);
   assert.match(firebaseProvider, /if \(localStorage\.getItem\(DEMO_EXIT_RETRY_REQUIRED_KEY\) !== 'true' && sessionStorage\.getItem\(DEMO_START_KEY\)\) \{\s+cancelDemoExitPending\(\);/);
 });

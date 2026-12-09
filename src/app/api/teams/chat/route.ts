@@ -1,8 +1,11 @@
+import { squadBelongsToHub, isHubPlan, isHubTeamType } from '@/lib/hub-eligibility';
+import { getSeasonAuthority, seasonDataScope, checkSeasonWrite, SeasonClosed } from '@/lib/server-season-access';
+import { isChatVisibleForTeam } from '@/lib/chat-channel-identity';
+import { hasBlockBetween } from '@/lib/server-moderation';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import {
-  getTeamAuthority,
   isParentMember,
   isStaffMember,
 } from '@/lib/server-team-access';
@@ -29,7 +32,7 @@ type Recipient = {
 type ChatContext = {
   id: string;
   name: string;
-  type: 'team' | 'league' | 'tournament';
+  type: 'team' | 'league' | 'tournament' | 'hub';
   recipients: Recipient[];
 };
 
@@ -41,6 +44,8 @@ type AuthorizedChatChannel = {
   lastMessage: string;
   lastMessageAt: string;
   unread: number;
+  hubTeamId?: string;
+  memberIds?: string[];
 };
 
 function tacticalChatEnabled(teamData: FirebaseFirestore.DocumentData) {
@@ -56,39 +61,45 @@ function chatTimestamp(value: unknown) {
   return '';
 }
 
-async function listAuthorizedChatChannels(uid: string, currentTeamId: string, tokenRole?: string): Promise<AuthorizedChatChannel[]> {
+async function listAuthorizedChatChannels(uid: string, currentTeamId: string, headers: Headers, tokenRole?: string, hubOnly = false): Promise<AuthorizedChatChannel[]> {
+  const currentScope = await seasonDataScope(currentTeamId, headers);
   const [linkedMemberships, hiddenChats] = await Promise.all([
-    adminDb.collectionGroup('members')
+    adminDb.collectionGroup(currentScope.seasonId === 'original' ? 'members' : 'seasonMembers')
       .where('userId', '==', uid)
       .limit(500)
       .get(),
     adminDb.collection('users').doc(uid).collection('hiddenChats').limit(500).get(),
   ]);
   let snapshot: { docs: FirebaseFirestore.QueryDocumentSnapshot[] };
-  try {
-    snapshot = await adminDb.collectionGroup('groupChats')
-      .where('memberIds', 'array-contains', uid)
-      .limit(500)
-      .get();
-  } catch (error) {
-    if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 9)) throw error;
-    // Keep current-team chat usable while a newly deployed collection-group
-    // index finishes building. Full cross-team discovery resumes automatically
-    // as soon as that index is ready.
-    const fallbackTeamIds = new Set([currentTeamId]);
-    linkedMemberships.docs.forEach(member => {
-      const segments = member.ref.path.split('/');
-      if (segments.length === 4 && segments[0] === 'teams' && segments[2] === 'members') fallbackTeamIds.add(segments[1]);
-    });
-    const fallback = await Promise.all([...fallbackTeamIds].map(teamId =>
-      adminDb.collection('teams').doc(teamId).collection('groupChats')
+  if (hubOnly) {
+    snapshot = await currentScope.collection('groupChats')
+      .where('isHubChannel', '==', true).get();
+  } else {
+    try {
+      snapshot = await adminDb.collectionGroup(currentScope.seasonId === 'original' ? 'groupChats' : 'seasonGroupChats')
         .where('memberIds', 'array-contains', uid)
         .limit(500)
-        .get()
-    ));
-    snapshot = {
-      docs: [...new Map(fallback.flatMap(result => result.docs).map(chat => [chat.ref.path, chat])).values()],
-    };
+        .get();
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 9)) throw error;
+      // Keep current-team chat usable while a newly deployed collection-group
+      // index finishes building. Full cross-team discovery resumes automatically
+      // as soon as that index is ready.
+      const fallbackTeamIds = new Set([currentTeamId]);
+      linkedMemberships.docs.forEach(member => {
+        const segments = member.ref.path.split('/');
+        if ((segments.length === 4 && segments[0] === 'teams' && segments[2] === 'members') || (segments.length === 6 && segments[0] === 'seasonWorkspaces' && segments[4] === 'seasonMembers')) fallbackTeamIds.add(segments[1]);
+      });
+      const fallback = await Promise.all([...fallbackTeamIds].map(async teamId =>
+        (await seasonDataScope(teamId,headers)).collection('groupChats')
+          .where('memberIds', 'array-contains', uid)
+          .limit(500)
+          .get()
+      ));
+      snapshot = {
+        docs: [...new Map(fallback.flatMap(result => result.docs).map(chat => [chat.ref.path, chat])).values()],
+      };
+    }
   }
   const hiddenKeys = new Set(hiddenChats.docs.map(hidden => {
     const data = hidden.data() || {};
@@ -97,22 +108,26 @@ async function listAuthorizedChatChannels(uid: string, currentTeamId: string, to
   const membershipRefsByTeam = new Map<string, FirebaseFirestore.DocumentReference[]>();
   for (const membership of linkedMemberships.docs) {
     const segments = membership.ref.path.split('/');
-    if (segments.length !== 4 || segments[0] !== 'teams' || segments[2] !== 'members') continue;
+    if (!((segments.length === 4 && segments[0] === 'teams' && segments[2] === 'members') || (segments.length === 6 && segments[0] === 'seasonWorkspaces' && segments[4] === 'seasonMembers'))) continue;
     const refs = membershipRefsByTeam.get(segments[1]) || [];
     refs.push(membership.ref);
     membershipRefsByTeam.set(segments[1], refs);
   }
   const summaries = await Promise.all(snapshot.docs.map(async chat => {
     const segments = chat.ref.path.split('/');
-    if (segments.length !== 4 || segments[0] !== 'teams' || segments[2] !== 'groupChats') return null;
     const teamId = segments[1];
+    if (!teamId) return null;
+    const chatScope = teamId === currentTeamId ? currentScope : await seasonDataScope(teamId, headers);
+    if (chat.ref.parent?.path ? chat.ref.parent.path !== chatScope.collection('groupChats').path : segments.slice(0,-1).join('/') !== chatScope.collection('groupChats').path) return null;
     return adminDb.runTransaction(async transaction => {
       const teamRef = adminDb.collection('teams').doc(teamId);
       const [freshChat, team] = await Promise.all([transaction.get(chat.ref), transaction.get(teamRef)]);
       const data = freshChat.data() || {};
+      if (hubOnly && data.isHubChannel !== true) return null;
       if (!freshChat.exists || data.isDeleted === true || !Array.isArray(data.memberIds) ||
           !data.memberIds.includes(uid) || !team.exists || !tacticalChatEnabled(team.data() || {})) return null;
       if (typeof data.teamId === 'string' && data.teamId !== teamId) return null;
+      if (!isChatVisibleForTeam(teamId, currentTeamId, data.contextType, data.memberAuthorities?.[uid]?.teamId)) return null;
       const legacyUpdates: Record<string, unknown> = {};
       if (data.isDeleted === undefined) legacyUpdates.isDeleted = false;
       if (data.teamId === undefined) legacyUpdates.teamId = teamId;
@@ -126,15 +141,15 @@ async function listAuthorizedChatChannels(uid: string, currentTeamId: string, to
             ? authority.memberId : '';
           if (!sourceTeamId || !sourceMemberId) return null;
           const member = await transaction.get(
-            adminDb.collection('teams').doc(sourceTeamId).collection('members').doc(sourceMemberId),
+            (await seasonDataScope(sourceTeamId,headers)).collection('members').doc(sourceMemberId),
           );
           const memberData = member.data() || {};
           if (!member.exists || memberData.status === 'removed' || memberData.isDeleted === true ||
               (memberData.userId !== uid && (sourceMemberId !== uid || Boolean(memberData.userId)))) return null;
         } else {
-          const memberCollection = adminDb.collection('teams').doc(teamId).collection('members');
+          const memberCollection = chatScope.collection('members');
           const candidateRefs = new Map(
-            [...(membershipRefsByTeam.get(teamId) || []), memberCollection.doc(uid)]
+            [...(membershipRefsByTeam.get(teamId) || []).filter(ref => ref.path.startsWith(memberCollection.path+'/')), memberCollection.doc(uid)]
               .map(ref => [ref.path, ref]),
           );
           const candidates = await Promise.all([...candidateRefs.values()].map(ref => transaction.get(ref)));
@@ -149,6 +164,7 @@ async function listAuthorizedChatChannels(uid: string, currentTeamId: string, to
       }
       if (Object.keys(legacyUpdates).length) transaction.update(chat.ref, legacyUpdates);
       return {
+        ...(hubOnly ? { hubTeamId: data.hubTeamId, memberIds: data.memberIds } : {}),
         id: freshChat.id,
         teamId,
         name: String(data.name || 'Team Chat').slice(0, 100),
@@ -181,10 +197,10 @@ function recipientFrom(data: FirebaseFirestore.DocumentData, squadName: string, 
   };
 }
 
-async function teamRecipients(teamId: string, onlyStaff = false): Promise<Recipient[]> {
+async function teamRecipients(teamId: string, headers: Headers, onlyStaff = false): Promise<Recipient[]> {
   const [team, members] = await Promise.all([
     adminDb.collection('teams').doc(teamId).get(),
-    adminDb.collection('teams').doc(teamId).collection('members').limit(500).get(),
+    (await seasonDataScope(teamId,headers)).collection('members').limit(500).get(),
   ]);
   if (!team.exists) return [];
   const name = String(team.data()?.name || team.data()?.teamName || 'Squad');
@@ -194,8 +210,8 @@ async function teamRecipients(teamId: string, onlyStaff = false): Promise<Recipi
     .filter((value): value is Recipient => Boolean(value));
 }
 
-async function chatMemberDirectory(teamId: string, chatId: string) {
-  const chat = await adminDb.collection('teams').doc(teamId).collection('groupChats').doc(chatId).get();
+async function chatMemberDirectory(teamId: string, chatId: string, headers: Headers) {
+  const chat = await (await seasonDataScope(teamId,headers)).collection('groupChats').doc(chatId).get();
   if (!chat.exists || chat.data()?.isDeleted === true) return [];
   const data = chat.data() || {};
   const memberIds = Array.isArray(data.memberIds)
@@ -216,7 +232,7 @@ async function chatMemberDirectory(teamId: string, chatId: string) {
       ? authority.memberId : userId;
     const [team, member] = await Promise.all([
       adminDb.collection('teams').doc(sourceTeamId).get(),
-      adminDb.collection('teams').doc(sourceTeamId).collection('members').doc(sourceMemberId).get(),
+      (await seasonDataScope(sourceTeamId,headers)).collection('members').doc(sourceMemberId).get(),
     ]);
     const memberData = member.data() || {};
     if (member.exists && memberData.status !== 'removed' && memberData.isDeleted !== true &&
@@ -251,11 +267,11 @@ function uniqueRecipients(recipients: Recipient[], excludeUid: string) {
   );
 }
 
-async function buildContexts(teamId: string, uid: string, tokenRole?: string) {
-  const authority = await getTeamAuthority(teamId, uid, tokenRole);
+async function buildContexts(teamId: string, uid: string, headers: Headers, tokenRole?: string) {
+  const authority = await getSeasonAuthority(teamId, uid, tokenRole, headers, false);
   if (!authority || (!authority.member && !authority.isOwner && !authority.isSuperAdmin)) return null;
 
-  const ownRecipients = await teamRecipients(teamId);
+  const ownRecipients = await teamRecipients(teamId,headers);
   let allowedOwn = ownRecipients;
   if (!authority.isStaff) {
     if (isParentMember(authority.member?.data)) {
@@ -277,11 +293,11 @@ async function buildContexts(teamId: string, uid: string, tokenRole?: string) {
   if (!authority.isStaff) return { authority, contexts };
 
   const leagueIds = new Set<string>(Object.keys(authority.teamData.leagueIds || {}));
-  const [createdLeagues, enrolledLeagues] = await Promise.all([
-    adminDb.collection('leagues').where('creatorId', '==', uid).limit(100).get(),
+  const [hostedLeagues, enrolledLeagues] = await Promise.all([
+    adminDb.collection('leagues').where('tenantId', '==', teamId).limit(100).get(),
     adminDb.collection('leagues').where('memberTeamIds', 'array-contains', teamId).limit(100).get(),
   ]);
-  [...createdLeagues.docs, ...enrolledLeagues.docs].forEach(doc => leagueIds.add(doc.id));
+  [...hostedLeagues.docs, ...enrolledLeagues.docs].forEach(doc => leagueIds.add(doc.id));
   for (const leagueId of leagueIds) {
     if (!ID_PATTERN.test(leagueId)) continue;
     const league = await adminDb.collection('leagues').doc(leagueId).get();
@@ -291,12 +307,12 @@ async function buildContexts(teamId: string, uid: string, tokenRole?: string) {
       ...(Array.isArray(data.memberTeamIds) ? data.memberTeamIds : []),
       ...Object.keys(data.teams || {}),
     ]);
-    if (data.creatorId !== uid && !enrolledIds.has(teamId)) continue;
+    if (data.tenantId !== teamId && !enrolledIds.has(teamId)) continue;
     const recipients = (
       await Promise.all(
         Array.from(enrolledIds)
           .filter(id => id !== teamId && ID_PATTERN.test(id))
-          .map(id => teamRecipients(id, true))
+          .map(id => teamRecipients(id, headers, true))
       )
     ).flat();
     contexts.push({
@@ -307,13 +323,13 @@ async function buildContexts(teamId: string, uid: string, tokenRole?: string) {
     });
   }
 
-  const events = await authority.teamRef.collection('events').where('eventType', '==', 'tournament').limit(100).get();
+  const events = await authority.collection('events').where('eventType', '==', 'tournament').limit(100).get();
   for (const event of events.docs) {
     const data = event.data();
     const enrolledIds = (Array.isArray(data.tournamentTeamsData) ? data.tournamentTeamsData : [])
       .map((team: any) => team?.teamId || team?.id)
       .filter((id: unknown): id is string => typeof id === 'string' && ID_PATTERN.test(id) && id !== teamId);
-    const recipients = (await Promise.all(enrolledIds.map(id => teamRecipients(id, true)))).flat();
+    const recipients = (await Promise.all(enrolledIds.map(id => teamRecipients(id, headers, true)))).flat();
     contexts.push({
       id: `tournament:${event.id}`,
       name: String(data.title || data.name || 'Tournament'),
@@ -332,24 +348,29 @@ export async function GET(req: NextRequest) {
   if (!ID_PATTERN.test(teamId)) return NextResponse.json({ error: 'Invalid squad.' }, { status: 400 });
   if (requestedChatId && !ID_PATTERN.test(requestedChatId)) return NextResponse.json({ error: 'Invalid tactical channel.' }, { status: 400 });
   try {
-    const result = await buildContexts(teamId, auth.uid, auth.role);
+    if (req.nextUrl.searchParams.get('scope') === 'hub') {
+      const channels = await listAuthorizedChatChannels(auth.uid, teamId, req.headers, auth.role, true);
+      return NextResponse.json({ channels }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+    const result = await buildContexts(teamId, auth.uid, req.headers, auth.role);
     if (!result) return NextResponse.json({ error: 'You do not belong to this squad.' }, { status: 403 });
     if (!tacticalChatEnabled(result.authority.teamData)) {
       return NextResponse.json({ error: 'Tactical chat is unavailable for this squad.' }, { status: 403 });
     }
-    const channels = await listAuthorizedChatChannels(auth.uid, teamId, auth.role);
+    const channels = await listAuthorizedChatChannels(auth.uid, teamId, req.headers, auth.role);
     const requestedChannel = requestedChatId
       ? channels.find(channel => channel.teamId === teamId && channel.id === requestedChatId)
       : null;
     if (requestedChatId && !requestedChannel) {
       return NextResponse.json({ error: 'You are no longer authorized for this chat.' }, { status: 403 });
     }
-    const memberDirectory = requestedChannel ? await chatMemberDirectory(teamId, requestedChatId) : undefined;
+    const memberDirectory = requestedChannel ? await chatMemberDirectory(teamId, requestedChatId,req.headers) : undefined;
     return NextResponse.json(
       { contexts: result.contexts, channels, ...(memberDirectory ? { memberDirectory } : {}) },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
   } catch (error) {
+    if(error instanceof SeasonClosed)return NextResponse.json({error:error.message},{status:409});
     console.error('[teams/chat GET] Error:', error);
     return NextResponse.json({ error: 'Unable to load approved chat recipients.' }, { status: 500 });
   }
@@ -376,10 +397,12 @@ export async function PATCH(req: NextRequest) {
       : [];
     if (action === 'rename' && !name) return NextResponse.json({ error: 'Enter a channel name.' }, { status: 400 });
     if (action === 'set-members' && requested.length > 100) return NextResponse.json({ error: 'Too many channel members.' }, { status: 400 });
-    const scoped = action === 'set-members' ? await buildContexts(teamId, auth.uid, auth.role) : null;
-    const teamRef = adminDb.collection('teams').doc(teamId);
-    const chatRef = teamRef.collection('groupChats').doc(chatId);
+    const scoped = action === 'set-members' ? await buildContexts(teamId, auth.uid, req.headers, auth.role) : null;
+    const chatScope = await seasonDataScope(teamId,req.headers);
+    const teamRef = chatScope.stableTeamRef;
+    const chatRef = chatScope.collection('groupChats').doc(chatId);
     await adminDb.runTransaction(async transaction => {
+      await checkSeasonWrite(transaction,chatScope);
       const [team, chat] = await Promise.all([transaction.get(teamRef), transaction.get(chatRef)]);
       const teamData = team.data() || {};
       const chatData = chat.data() || {};
@@ -389,13 +412,13 @@ export async function PATCH(req: NextRequest) {
       const sourceTeamId = typeof memberAuthority?.teamId === 'string' ? memberAuthority.teamId : teamId;
       const sourceMemberId = typeof memberAuthority?.memberId === 'string' ? memberAuthority.memberId : auth.uid;
       const member = isPrivileged ? null : await transaction.get(
-        adminDb.collection('teams').doc(sourceTeamId).collection('members').doc(sourceMemberId),
+        (await seasonDataScope(sourceTeamId,req.headers)).collection('members').doc(sourceMemberId),
       );
       const memberData = member?.data() || {};
       const activeMember = Boolean(member?.exists && memberData.status !== 'removed' && memberData.isDeleted !== true &&
         (memberData.userId === auth.uid || sourceMemberId === auth.uid));
       if (!team.exists || !chat.exists || chatData.isDeleted === true || !tacticalChatEnabled(teamData) ||
-          (!isPrivileged && (!activeMember || !memberIds.includes(auth.uid)))) throw new Error('FORBIDDEN');
+          (!memberIds.includes(auth.uid) || (!isPrivileged && !activeMember))) throw new Error('FORBIDDEN');
       if (action !== 'mark-read' && !isPrivileged && !isStaffMember(memberData)) throw new Error('FORBIDDEN');
       const updatedAt = new Date().toISOString();
       if (action === 'mark-read') {
@@ -415,8 +438,8 @@ export async function PATCH(req: NextRequest) {
         const recipientById = new Map((context?.recipients || []).map(recipient => [recipient.userId, recipient]));
         if (!scoped || requested.some(id => id !== auth.uid && !recipientById.has(id))) throw new Error('FORBIDDEN');
         const selected = requested.filter(id => id !== auth.uid).map(id => recipientById.get(id)!);
-        const snapshots = await Promise.all(selected.map(recipient => transaction.get(
-          adminDb.collection('teams').doc(recipient.teamId).collection('members').doc(recipient.memberId),
+        const snapshots = await Promise.all(selected.map(async recipient => transaction.get(
+          (await seasonDataScope(recipient.teamId,req.headers)).collection('members').doc(recipient.memberId),
         )));
         if (snapshots.some((snapshot, index) => !snapshot.exists || snapshot.data()?.status === 'removed' ||
             snapshot.data()?.isDeleted === true || snapshot.data()?.userId !== selected[index].userId)) throw new Error('FORBIDDEN');
@@ -457,32 +480,62 @@ export async function POST(req: NextRequest) {
     }
     const rateLimit = await enforceUserRateLimit(auth.uid, 'team-chat-create', 20, 10 * 60 * 1000);
     if (rateLimit) return rateLimit;
-    const result = await buildContexts(teamId, auth.uid, auth.role);
+    const result = await buildContexts(teamId, auth.uid, req.headers, auth.role);
     if (!result) return NextResponse.json({ error: 'You do not belong to this squad.' }, { status: 403 });
     if (!tacticalChatEnabled(result.authority.teamData)) {
       return NextResponse.json({ error: 'Tactical chat is unavailable for this squad.' }, { status: 403 });
     }
-    const context = result.contexts.find(candidate => candidate.id === contextId);
+    let context = result.contexts.find(candidate => candidate.id === contextId);
+    const isHub = contextId === 'hub:' + teamId;
+    if (isHub) {
+      const hub = { ...result.authority.teamData, id: teamId };
+      if (!result.authority.isOwner || (!isHubTeamType(result.authority.teamData.type) &&
+          !result.authority.isSuperAdmin && !isHubPlan((await adminDb.collection('users').doc(auth.uid).get()).data()?.plan_type))) {
+        return NextResponse.json({error:'Hub ownership required.'},{status:403});
+      }
+      const owned = await adminDb.collection('teams').where('ownerUserId','==',auth.uid).get();
+      if (!isHubTeamType(result.authority.teamData.type) && owned.docs.some(doc => isHubTeamType(doc.data().type))) {
+        return NextResponse.json({error:'Select the organization hub.'},{status:403});
+      }
+      const scoped = owned.docs.filter(doc => squadBelongsToHub({...doc.data(), id:doc.id}, hub));
+      const recipients = await Promise.all([...new Set([teamId, ...scoped.map(doc => doc.id)])].map(id => teamRecipients(id, req.headers, true)));
+      context = {id:contextId, type:'hub', name, recipients:uniqueRecipients(recipients.flat(),auth.uid)};
+    }
     const allowed = new Set(context?.recipients.map(recipient => recipient.userId) || []);
-    if (!context || memberIds.some(id => !allowed.has(id))) {
+    const requested = isHub ? memberIds.filter(id => id !== auth.uid) : memberIds;
+    if (!context || requested.some(id => !allowed.has(id))) {
       return NextResponse.json({ error: 'One or more recipients are outside your approved chat scope.' }, { status: 403 });
     }
 
-    const selected = memberIds.map(id => context.recipients.find(recipient => recipient.userId === id)!);
-    const chatRef = result.authority.teamRef.collection('groupChats').doc();
+    if ((await Promise.all(memberIds.map(id => hasBlockBetween(auth.uid, id)))).some(Boolean)) {
+      return NextResponse.json({ error: 'A selected recipient is unavailable because of a user block.' }, { status: 403 });
+    }
+
+    const selected = requested.map(id => context.recipients.find(recipient => recipient.userId === id)!);
+    const chatRef = result.authority.collection('groupChats').doc();
     await adminDb.runTransaction(async transaction => {
-      const freshTeam = await transaction.get(result.authority.teamRef);
+      await checkSeasonWrite(transaction,result.authority);
+      const freshTeam = await transaction.get(result.authority.stableTeamRef);
       const isPrivileged = auth.role === 'superadmin' || freshTeam.data()?.ownerUserId === auth.uid;
-      const senderRef = result.authority.teamRef.collection('members').doc(auth.uid);
+      const senderRef = result.authority.collection('members').doc(auth.uid);
       const sender = isPrivileged ? null : await transaction.get(senderRef);
       const senderData = sender?.data() || {};
       const senderActive = Boolean(sender?.exists && senderData.status !== 'removed' && senderData.isDeleted !== true);
-      const recipientSnapshots = await Promise.all(selected.map(recipient => transaction.get(
-        adminDb.collection('teams').doc(recipient.teamId).collection('members').doc(recipient.memberId),
+      const recipientSnapshots = await Promise.all(selected.map(async recipient => transaction.get(
+        (await seasonDataScope(recipient.teamId,req.headers)).collection('members').doc(recipient.memberId),
       )));
       if (!freshTeam.exists || !tacticalChatEnabled(freshTeam.data() || {}) || (!isPrivileged && !senderActive) ||
           recipientSnapshots.some((snapshot, index) => !snapshot.exists || snapshot.data()?.status === 'removed' ||
             snapshot.data()?.isDeleted === true || snapshot.data()?.userId !== selected[index].userId)) throw new Error('FORBIDDEN');
+      if (isHub) {
+        if (freshTeam.data()?.ownerUserId !== auth.uid) throw new Error('FORBIDDEN');
+        const hub = {...freshTeam.data(), id:teamId};
+        const sources = await Promise.all([...new Set(selected.map(recipient => recipient.teamId))].map(id =>
+          transaction.get(adminDb.collection('teams').doc(id))));
+        if (sources.some(source => !source.exists || (source.id !== teamId &&
+            !squadBelongsToHub({...source.data(), id:source.id},hub))) ||
+            recipientSnapshots.some(member => !isStaffMember(member.data()))) throw new Error('FORBIDDEN');
+      }
       if (context.type === 'team' && selected.some(recipient => recipient.teamId !== teamId)) throw new Error('FORBIDDEN');
       if (!isPrivileged && !isStaffMember(senderData)) {
         const senderIsParent = isParentMember(senderData);
@@ -495,10 +548,10 @@ export async function POST(req: NextRequest) {
         const league = await transaction.get(adminDb.collection('leagues').doc(leagueId));
         const data = league.data() || {};
         const enrolled = new Set([...(Array.isArray(data.memberTeamIds) ? data.memberTeamIds : []), ...Object.keys(data.teams || {})]);
-        if (!league.exists || (data.creatorId !== auth.uid && !enrolled.has(teamId)) || selected.some(recipient => !enrolled.has(recipient.teamId))) throw new Error('FORBIDDEN');
+        if (!league.exists || (data.tenantId !== teamId && !enrolled.has(teamId)) || selected.some(recipient => !enrolled.has(recipient.teamId))) throw new Error('FORBIDDEN');
       } else if (context.type === 'tournament') {
         const eventId = contextId.slice('tournament:'.length);
-        const event = await transaction.get(result.authority.teamRef.collection('events').doc(eventId));
+        const event = await transaction.get(result.authority.collection('events').doc(eventId));
         const enrolled = new Set((Array.isArray(event.data()?.tournamentTeamsData) ? event.data()?.tournamentTeamsData : [])
           .map((entry: any) => entry?.teamId || entry?.id).filter((id: unknown) => typeof id === 'string'));
         if (!event.exists || event.data()?.eventType !== 'tournament' || selected.some(recipient => !enrolled.has(recipient.teamId))) throw new Error('FORBIDDEN');
@@ -515,6 +568,7 @@ export async function POST(req: NextRequest) {
         contextId,
         contextType: context.type,
         contextName: context.name,
+        ...(isHub ? {isHubChannel:true, hubTeamId:teamId} : {}),
         createdAt: new Date().toISOString(),
         isDeleted: false,
         teamId,

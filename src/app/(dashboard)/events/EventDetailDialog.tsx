@@ -1,5 +1,11 @@
 "use client";
 
+import {ArrivalLabel} from '@/components/events/ArrivalTime';
+import { useAttendancePlayers } from '@/hooks/use-attendance-players';
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { ActivityKit } from '@/components/events/ActivityKit';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import { AddEventToLeague } from '@/components/events/AddEventToLeague';
 import React, { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
@@ -39,11 +45,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { 
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -51,7 +52,7 @@ import { useTeam, TeamEvent, Member, TournamentGame } from '@/components/provide
 import { cn } from '@/lib/utils';
 import { format, isSameDay, parseISO } from 'date-fns';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, where } from 'firebase/firestore';
+import { collection, query, where } from '@/firebase/season-firestore';
 import { rsvpParticipantId } from '@/lib/team-rsvp-policy';
 
 type EventRegistration = {
@@ -88,29 +89,38 @@ interface EventDetailDialogProps {
   event: TeamEvent;
   updateRSVP: (eventId: string, status: string, teamId?: string, userId?: string) => Promise<void>;
   isAdmin: boolean;
-  onEdit: (event: TeamEvent) => void;
+  onEdit?: (event: TeamEvent) => void;
+  onDuplicate?: (event: TeamEvent) => void;
   onEditSeries?: (event: TeamEvent) => void;
-  onDelete: (eventId: string) => void;
+  onDelete?: (eventId: string) => void;
   onDeleteSeries?: (eventId: string) => Promise<void>;
-  children: React.ReactNode;
+  children?: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   members: Member[];
   /** If provided, the dialog opens on this tab instead of 'attendance' */
   defaultTab?: 'attendance' | 'matches' | 'plan' | 'assignments' | 'intel';
 }
+
+
 
 export function EventDetailDialog({ 
   event, 
   updateRSVP, 
   isAdmin, 
   onEdit, 
+  onDuplicate,
   onEditSeries,
   onDelete, 
   onDeleteSeries,
-  children, 
+  open, onOpenChange, children, 
   members,
   defaultTab = 'attendance'
 }: EventDetailDialogProps) {
-  const { user, exportAttendanceCSV, myChildren, isParent, isPlayer, teams, getMember, games, isStaff, claimAssignment, activeTeam } = useTeam();
+  const clockMode = useClockFormat();
+  const { user, exportAttendanceCSV,  isParent, isPlayer, teams, getMember, games, isStaff, claimAssignment, activeTeam } = useTeam();
+  const myChildren = useAttendancePlayers();
+  const closeAfterAction = (button: React.ReactElement) => open === undefined ? <DialogClose asChild>{button}</DialogClose> : button;
   const router = useRouter();
   const db = useFirestore();
   const [deleteConfirmationOpen, setDeleteConfirmationOpen] = React.useState(false);
@@ -132,7 +142,11 @@ export function EventDetailDialog({
     // Note: 'in' query limited to 30 items
     return query(collection(db, 'teams', activeTeam.id, 'drills'), where('__name__', 'in', event.drillIds.slice(0, 30)));
   }, [activeTeam?.id, db, event.drillIds]);
-  const { data: eventDrills, isLoading: isDrillsLoading } = useCollection(drillsQuery);
+  const { data: fetchedDrills, isLoading: isDrillsLoading } = useCollection(drillsQuery);
+  const eventDrills = (event.drillIds || []).flatMap(id => {
+    const drill = fetchedDrills?.find(row => row.id === id);
+    return drill ? [drill] : [];
+  });
   
   const linkedGame = useMemo(() => {
     if (event.eventType !== 'game') return null;
@@ -148,7 +162,19 @@ export function EventDetailDialog({
     ...(isParent ? (myChildren || []).filter(c => c.joinedTeamIds?.includes(event.teamId || '')).map(c => ({ id: rsvpParticipantId(c), name: c.firstName })) : [])
   ];
 
-  const attendees = Object.entries(event.userRsvps || {}).map(([uid, status]) => {
+  const participantIds = new Set(relevantParticipants.map(person => person.id));
+  const assignmentIds = new Set([...participantIds, user?.id]);
+  for (const member of members) {
+    const ids = [member.id, member.userId, member.playerId];
+    if (ids.some(id => id && assignmentIds.has(id))) {
+      ids.forEach(id => { if (id) assignmentIds.add(id); });
+    }
+  }
+  const visibleTasks = (event.assignments || []).filter(task => {
+    const owner = task.assigneeId || task.assignedToId;
+    return isStaff || !owner || assignmentIds.has(owner);
+  });
+  const attendees = Object.entries(event.userRsvps || {}).filter(([id]) => isStaff || participantIds.has(id)).map(([uid, status]) => {
     const member = getMember(uid);
     return { name: member?.name || 'Unknown', status, avatar: member?.avatar, position: member?.position };
   });
@@ -168,27 +194,25 @@ export function EventDetailDialog({
   }, [event.tournamentGames]);
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent hideClose className="sm:max-w-4xl w-[95vw] sm:w-[100vw] p-0 sm:rounded-[2.5rem] border-none shadow-2xl overflow-hidden bg-white text-foreground max-h-[90vh] flex flex-col">
-        <DialogTitle className="sr-only">Event Intelligence: {event.title}</DialogTitle>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
+      <DialogContent hideClose className="left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-auto sm:max-w-4xl w-[95vw] sm:w-screen p-0 sm:rounded-[2.5rem] border-none shadow-2xl overflow-hidden bg-white text-foreground max-h-[90dvh] flex flex-col">
+        <DialogTitle className="sr-only">Event details for {event.title}</DialogTitle>
         <DialogDescription className="sr-only">
           Event details, attendance, logistics, registration responses, and staff actions for {event.title}.
         </DialogDescription>
-        <DialogClose asChild>
-          <Button aria-label="Close event details" variant="ghost" size="icon" className="absolute top-4 right-4 z-50 h-10 w-10 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 backdrop-blur-md transition-all">
-            <X className="h-5 w-5" />
-          </Button>
-        </DialogClose>
-        <div className="flex flex-col lg:flex-row flex-1 overflow-y-auto w-full">
+        <DialogClose aria-label="Close event details" className="activity-dialog-close absolute top-4 right-4 z-50">
+              <X aria-hidden="true" size={20} strokeWidth={3} />
+            </DialogClose>
+        <div className="flex w-full shrink-0 flex-col lg:flex-row">
           {/* LEFT PANEL: ELITE STATUS & RSVP */}
-          <div className="w-full lg:w-2/5 flex flex-col text-white bg-black p-8 relative shrink-0">
+          <div className="w-full lg:w-2/5 flex flex-col text-white bg-black px-5 py-6 sm:p-7 relative shrink-0">
             <div className="absolute top-0 right-0 p-8 opacity-10 -rotate-12 pointer-events-none">
               <Zap className="h-48 w-48" />
             </div>
             
             <div className="space-y-6 relative z-10 overflow-visible flex flex-col">
-              <div className="flex gap-2 mb-4">
+              <div className="flex gap-2 pr-10">
                 <Badge className="uppercase font-black tracking-widest text-[9px] h-6 px-3 bg-primary text-white border-none">{(event.eventType || 'other').toUpperCase()}</Badge>
                 {event.isLeagueGame && (
                   <Badge className={cn("uppercase font-black tracking-widest text-[9px] h-6 px-3 border-none", event.isHome ? "bg-white text-black" : "bg-primary/20 text-white")}>
@@ -202,20 +226,22 @@ export function EventDetailDialog({
                 <h2 className="text-4xl font-black tracking-tighter leading-tight uppercase italic">{event.title}</h2>
               </div>
 
-              <div className="bg-white/5 p-5 rounded-[2rem] border border-white/10 space-y-4 font-bold text-sm shadow-inner mt-8">
+              <div className="bg-white/5 p-5 rounded-4xl border border-white/10 space-y-4 font-bold text-sm shadow-inner mt-8">
                 <div className="flex items-center gap-4 text-white/80"><CalendarDays className="h-5 w-5 text-primary" />{formatDateRange(event.date, event.endDate)}</div>
-                <div className="flex items-center gap-4 text-white/80"><Clock className="h-5 w-5 text-primary" />{event.startTime ? (() => { try { return format(new Date(`2000-01-01T${event.startTime}`), 'h:mm a'); } catch { return event.startTime; } })() : 'TBD'}</div>
+                <div className="flex items-center gap-4 text-white/80"><Clock className="h-5 w-5 text-primary" />{event.startTime ? formatActivityTime(event.startTime, clockMode) : 'TBD'}{event.endTime && ' – ' + formatActivityTime(event.endTime, clockMode)}</div>
+                <ArrivalLabel event={event}/>
                 <div className="flex items-center gap-4 text-white/80"><MapPin className="h-5 w-5 text-primary" /><span className="truncate">{event.location}</span></div>
+                <ActivityKit event={{ ...event, assignments: visibleTasks }} />
               </div>
               
               <div className="pt-8 border-t border-white/10 space-y-6">
-                <p className="text-[10px] font-black uppercase text-white/40 tracking-[0.2em]">Deployment RSVP</p>
+                <p className="text-[10px] font-black uppercase text-white/40 tracking-[0.2em]">Attendance</p>
                 
                 <div className="space-y-4">
                   {relevantParticipants.map((p) => {
                     const rsvp = event.userRsvps?.[p.id || ''] || 'no_response';
                     return (
-                      <div key={p.id} className="space-y-4 p-5 bg-white/5 rounded-[2rem] border border-white/10 group hover:border-white/20 transition-all">
+                      <div key={p.id} className="space-y-4 p-5 bg-white/5 rounded-4xl border border-white/10 group hover:border-white/20 transition-all">
                         <div className="flex items-center justify-between">
                           <div className="text-[11px] font-black uppercase text-primary tracking-widest flex items-center gap-2">
                             <div className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
@@ -284,7 +310,7 @@ export function EventDetailDialog({
                       {linkedGame.result}
                     </Badge>
                   </div>
-                  <div className="bg-white/10 p-6 rounded-[2rem] border border-white/20 text-center space-y-2 group/game cursor-pointer hover:bg-white/15 transition-all" onClick={() => router.push('/games')}>
+                  <div className="bg-white/10 p-6 rounded-4xl border border-white/20 text-center space-y-2 group/game cursor-pointer hover:bg-white/15 transition-all" onClick={() => router.push('/games')}>
                     <div className="flex items-center justify-center gap-6">
                       <div className="text-center">
                         <p className="text-[10px] font-bold opacity-40 uppercase mb-1">Squad</p>
@@ -302,11 +328,11 @@ export function EventDetailDialog({
               ) : event.eventType === 'game' && isStaff && (
                 <div className="pt-8 border-t border-white/10 space-y-4 animate-in slide-in-from-bottom-2 duration-700">
                   <div className="flex items-center justify-between">
-                    <p className="text-[10px] font-black uppercase text-primary tracking-[0.2em]">Match Intelligence</p>
+                    <p className="text-[10px] font-black uppercase text-primary tracking-[0.2em]">Game details</p>
                     <Badge variant="outline" className="text-[8px] font-black text-white/40 uppercase h-5 px-3 border-white/10">Pending Result</Badge>
                   </div>
                   <Button 
-                    className="w-full h-14 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-[2rem] font-black uppercase text-[10px] tracking-widest transition-all group"
+                    className="w-full h-14 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-4xl font-black uppercase text-[10px] tracking-widest transition-all group"
                     onClick={() => router.push(`/games?recordEventId=${event.id}`)}
                   >
                     Record Match Result <Plus className="ml-2 h-4 w-4 group-hover:rotate-90 transition-transform" />
@@ -314,33 +340,28 @@ export function EventDetailDialog({
                 </div>
               )}
 
-              {isAdmin && (
-                <div className="mt-8 pt-8 border-t border-white/10 flex flex-col gap-3">
+              {isAdmin && isStaff && (
+                <div className="mt-5 pt-4 border-t border-white/15 flex flex-col gap-2">
+                  {activeTeam && ['game','practice'].includes(event.eventType) && (!event.teamId || activeTeam.id === event.teamId) && <AddEventToLeague key={event.id} teamId={activeTeam.id} event={event} />}
                   <Button variant="outline" className="w-full h-12 rounded-2xl border-white/20 bg-white/5 text-white hover:bg-primary hover:border-transparent font-black uppercase text-[10px] transition-all" onClick={() => exportAttendanceCSV(event.id)}>
-                    <Download className="h-4 w-4 mr-2" /> <span>Export Attendance Ledger</span>
+                    <Download className="h-4 w-4 mr-2" /> <span>Export attendance</span>
                   </Button>
-                  <div className="flex gap-2">
-                    <Button variant="secondary" className="flex-1 rounded-2xl h-12 font-black uppercase text-[10px]" onClick={() => onEdit(event)}>Edit Activity</Button>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button aria-label={`Delete ${event.title}`} variant="destructive" size="icon" className="h-12 w-12 rounded-2xl shadow-lg shadow-red-600/10" onClick={() => setDeleteConfirmationOpen(true)}>
-                          <Trash2 className="h-5 w-5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent className="bg-destructive text-white border-none">
-                        Destroy Activity Log
-                      </TooltipContent>
-                    </Tooltip>
+                  <div className="grid grid-cols-2 gap-2">
+                    {closeAfterAction(<Button variant="secondary" className="h-11 rounded-xl px-3" onClick={() => onEdit?.(event)}>Edit activity</Button>)}
+                    {onDuplicate && closeAfterAction(<Button variant="secondary" className="h-11 rounded-xl px-3" onClick={() => onDuplicate(event)}>Duplicate event</Button>)}
                   </div>
+                  <Button aria-label={`Delete ${event.title}`} variant="ghost" className="h-10 justify-start rounded-xl px-3 text-red-200 hover:bg-white/10 hover:text-red-100" onClick={() => setDeleteConfirmationOpen(true)}>
+                    <Trash2 className="mr-2 h-4 w-4" />Delete activity
+                  </Button>
                   {event.recurrenceSeriesId && onEditSeries && (
                     <Button variant="outline" className="w-full h-11 rounded-2xl border-white/20 bg-transparent text-white hover:bg-white/10 font-black uppercase text-[9px]" onClick={() => onEditSeries(event)}>
-                      Edit Entire Weekly Series
+                      Edit Entire Series
                     </Button>
                   )}
                   {event.recurrenceSeriesId && onDeleteSeries && (
-                    <Button variant="outline" className="w-full h-11 rounded-2xl border-white/20 bg-transparent text-white hover:bg-white/10 font-black uppercase text-[9px]" onClick={() => setDeleteSeriesConfirmationOpen(true)}>
-                      Delete Entire Weekly Series
-                    </Button>
+                    <button type="button" className="activity-series-delete w-full" onClick={() => setDeleteSeriesConfirmationOpen(true)}>
+                      <Trash2 aria-hidden="true" size={16} /> Delete Entire Series
+                    </button>
                   )}
                 </div>
               )}
@@ -356,20 +377,20 @@ export function EventDetailDialog({
               const effectiveDefault = (defaultTab === 'matches' && !isParentTournament) ? 'attendance' : defaultTab;
               return (
             <Tabs defaultValue={effectiveDefault} className="flex flex-col h-full">
-              <div className="px-8 pt-8 shrink-0">
-                <TabsList className="flex w-full justify-start overflow-x-auto bg-muted/50 p-1.5 rounded-[1.5rem] border shadow-inner h-14 no-scrollbar gap-1 custom-scrollbar-hidden">
-                  <TabsTrigger value="attendance" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">Squad Pulse</TabsTrigger>
+              <div className="shrink-0 px-4 pt-5 sm:px-8 sm:pt-8">
+                <TabsList aria-label="Activity sections" className="grid h-auto w-full grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-1 rounded-2xl border bg-muted/50 p-1">
+                  <TabsTrigger value="attendance" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">{isStaff ? 'Squad Pulse' : isParent ? 'Family attendance' : 'My attendance'}</TabsTrigger>
                   {isParentTournament && (
-                    <TabsTrigger value="matches" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">Matches</TabsTrigger>
+                    <TabsTrigger value="matches" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">Matches</TabsTrigger>
                   )}
-                  <TabsTrigger value="plan" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0" disabled={!event.drillIds?.length}>Tactical Plan</TabsTrigger>
-                  <TabsTrigger value="assignments" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">Logistics</TabsTrigger>
+                  <TabsTrigger value="plan" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background" disabled={!event.drillIds?.length}>Practice plan</TabsTrigger>
+                  <TabsTrigger value="assignments" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">Logistics</TabsTrigger>
                   {isStaff && (
-                    <TabsTrigger value="responses" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">
+                    <TabsTrigger value="responses" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">
                       Responses{eventRegistrations?.length ? ` (${eventRegistrations.length})` : ''}
                     </TabsTrigger>
                   )}
-                  <TabsTrigger value="intel" className="rounded-xl font-black uppercase text-[9px] tracking-tight data-[state=active]:bg-white data-[state=active]:shadow-md px-4 shrink-0">Briefing</TabsTrigger>
+                  <TabsTrigger value="intel" className="min-h-11 min-w-0 whitespace-normal rounded-xl px-2 py-2 text-center text-xs font-semibold leading-tight data-[state=active]:bg-foreground data-[state=active]:text-background">Briefing</TabsTrigger>
                 </TabsList>
               </div>
 
@@ -381,7 +402,7 @@ export function EventDetailDialog({
                   </div>
                   <div className="grid grid-cols-1 gap-2">
                     {attendees.length > 0 ? attendees.map((a, i) => (
-                      <div key={i} className="flex items-center justify-between p-4 bg-muted/20 rounded-[1.5rem] border transition-all hover:bg-white hover:shadow-sm group">
+                      <div key={i} className="flex items-center justify-between p-4 bg-muted/20 rounded-3xl border transition-all hover:bg-white hover:shadow-sm group">
                         <div className="flex items-center gap-3">
                           <Badge className={cn(
                             "h-1.5 w-1.5 rounded-full p-0 border-none",
@@ -402,8 +423,8 @@ export function EventDetailDialog({
                         </Badge>
                       </div>
                     )) : (
-                      <div className="py-12 text-center bg-muted/10 rounded-[2rem] border-2 border-dashed">
-                        <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">No Intelligence Data Collected</p>
+                      <div className="py-12 text-center bg-muted/10 rounded-4xl border-2 border-dashed">
+                        <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">No information yet</p>
                       </div>
                     )}
                   </div>
@@ -412,7 +433,7 @@ export function EventDetailDialog({
                 <TabsContent value="matches" className="mt-0 space-y-6 animate-in fade-in duration-300">
                   <div className="flex items-center gap-3">
                     <div className="bg-primary/10 p-2 rounded-xl text-primary"><Zap className="h-5 w-5" /></div>
-                    <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Tournament Deployment</h3>
+                    <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Tournament setup</h3>
                   </div>
                   
                   {Object.entries(gamesByDay).map(([date, games]: [string, any]) => (
@@ -425,10 +446,10 @@ export function EventDetailDialog({
                       </div>
                       <div className="grid grid-cols-1 gap-3">
                         {games.map((g: any, i: number) => (
-                          <div key={i} className="p-5 border rounded-[2rem] bg-muted/10 group hover:bg-white transition-all shadow-none hover:shadow-lg">
+                          <div key={i} className="p-5 border rounded-4xl bg-muted/10 group hover:bg-white transition-all shadow-none hover:shadow-lg">
                             <div className="flex justify-between items-center mb-4">
                               <Badge className="bg-primary text-white text-[8px] font-black uppercase h-5 px-3 border-none">ROUND: {g.round || 'POOL'}</Badge>
-                              <span className="text-[10px] font-black opacity-40">{g.time ? (() => { try { return format(new Date(`2000-01-01T${g.time}`), 'h:mm a'); } catch { return g.time; } })() : 'TBD'}</span>
+                              <span className="text-[10px] font-black opacity-40">{g.time ? formatActivityTime(g.time, clockMode) : 'TBD'}</span>
                             </div>
                             <div className="flex items-center justify-center gap-6">
                               <div className="text-center flex-1">
@@ -453,7 +474,7 @@ export function EventDetailDialog({
                    <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="bg-primary/10 p-2 rounded-xl text-primary"><Dumbbell className="h-5 w-5" /></div>
-                      <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Tactical Itinerary</h3>
+                      <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Team schedule</h3>
                     </div>
                     {eventDrills && eventDrills.length > 0 && (
                       <Button 
@@ -576,7 +597,7 @@ export function EventDetailDialog({
                           doc.setFontSize(8);
                           doc.setTextColor(180, 180, 180);
                           doc.text("SQUAD INTELLIGENCE PORTAL - CONFIDENTIAL PROPERTY", 105, 285, { align: 'center' });
-                          doc.text(`GENERATED: ${new Date().toLocaleString().toUpperCase()}`, 105, 290, { align: 'center' });
+                          doc.text(`GENERATED: ${new Date().toLocaleString(undefined, { hour12: clockMode === '12' }).toUpperCase()}`, 105, 290, { align: 'center' });
                           
                           doc.save(`Briefing_${event.title.replace(/\s+/g, '_')}.pdf`);
                         }}
@@ -591,7 +612,7 @@ export function EventDetailDialog({
                   ) : (
                     <div className="grid grid-cols-1 gap-4">
                       {eventDrills?.map((drill: any) => (
-                        <Card key={drill.id} className="rounded-[2rem] border-none shadow-sm ring-1 ring-black/5 bg-white overflow-hidden group hover:shadow-lg transition-all cursor-pointer" onClick={() => router.push('/drills')}>
+                        <Card key={drill.id} className="rounded-4xl border-none shadow-sm ring-1 ring-black/5 bg-white overflow-hidden group hover:shadow-lg transition-all cursor-pointer" onClick={() => router.push('/drills')}>
                            <div className="flex flex-col sm:flex-row">
                               <div className="w-full sm:w-32 aspect-video sm:aspect-square bg-black shrink-0 relative">
                                  {drill.coverImageUrl ? (
@@ -626,13 +647,13 @@ export function EventDetailDialog({
                     <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Logistical Support</h3>
                   </div>
                   <div className="grid grid-cols-1 gap-2">
-                    {event.assignments && event.assignments.length > 0 ? event.assignments.map((a: any) => (
-                      <div key={a.id} className="flex items-center justify-between p-5 bg-muted/20 rounded-[1.5rem] border group hover:bg-white transition-all">
+                    {visibleTasks.length > 0 ? visibleTasks.map((a: any) => (
+                      <div key={a.id} className="flex items-center justify-between p-5 bg-muted/20 rounded-3xl border group hover:bg-white transition-all">
                         <div className="flex flex-col">
-                          <span className="text-[11px] font-black uppercase tracking-tight text-foreground">{a.role}</span>
-                          <span className="text-[9px] font-bold text-primary uppercase">{a.assignedToName || 'OPEN POSITION'}</span>
+                          <span className="text-[11px] font-black uppercase tracking-tight text-foreground">{a.title || a.role}</span>
+                          <span className="text-[9px] font-bold text-primary uppercase">{a.assigneeName || a.assignedToName || 'Volunteer needed'}</span>
                         </div>
-                        {!a.assignedToId ? (
+                        {!(a.assigneeId || a.assignedToId) ? (
                           <Button 
                             size="sm" 
                             className="h-8 rounded-full px-4 text-[9px] font-black uppercase bg-primary hover:shadow-lg transition-all"
@@ -645,8 +666,8 @@ export function EventDetailDialog({
                         )}
                       </div>
                     )) : (
-                      <div className="py-12 text-center bg-muted/10 rounded-[2rem] border-2 border-dashed">
-                        <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">No Logistics Required</p>
+                      <div className="py-12 text-center bg-muted/10 rounded-4xl border-2 border-dashed">
+                        <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">No tasks assigned</p>
                       </div>
                     )}
                   </div>
@@ -691,7 +712,7 @@ export function EventDetailDialog({
                         ))}
                       </div>
                     ) : (
-                      <div className="py-12 text-center bg-muted/10 rounded-[2rem] border-2 border-dashed">
+                      <div className="py-12 text-center bg-muted/10 rounded-4xl border-2 border-dashed">
                         <Inbox className="h-8 w-8 mx-auto mb-3 text-muted-foreground/30" />
                         <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">No registration responses yet</p>
                       </div>
@@ -702,9 +723,9 @@ export function EventDetailDialog({
                 <TabsContent value="intel" className="mt-0 space-y-6 animate-in fade-in duration-300">
                   <div className="flex items-center gap-3">
                     <div className="bg-primary/10 p-2 rounded-xl text-primary"><Zap className="h-5 w-5" /></div>
-                    <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Operational Intelligence</h3>
+                    <h3 className="text-xs font-black uppercase tracking-widest text-foreground">Activity details</h3>
                   </div>
-                  <div className="p-6 bg-muted/20 rounded-[2rem] border border-muted-foreground/10 min-h-[150px]">
+                  <div className="p-6 bg-muted/20 rounded-4xl border border-muted-foreground/10 min-h-[150px]">
                     <p className="text-[11px] font-bold text-foreground leading-relaxed whitespace-pre-wrap italic">
                       {event.description || "No tactical briefing provided for this operation. Awaiting squad leader input."}
                     </p>
@@ -726,23 +747,23 @@ export function EventDetailDialog({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => onDelete(event.id)}>
+              <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => onDelete?.(event.id)}>
                 Delete Activity
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
         <AlertDialog open={deleteSeriesConfirmationOpen} onOpenChange={setDeleteSeriesConfirmationOpen}>
-          <AlertDialogContent>
+          <AlertDialogContent className="activity-series-confirm">
             <AlertDialogHeader>
-              <AlertDialogTitle>Delete Weekly Series?</AlertDialogTitle>
+              <AlertDialogTitle className="text-xl font-black">Delete entire series?</AlertDialogTitle>
               <AlertDialogDescription>
-                Every occurrence in <strong>{event.title}</strong>&rsquo;s weekly series will be permanently removed. This action cannot be undone.
+                Every occurrence in <strong>{event.title}</strong>&rsquo;s series will be permanently removed. This action cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => { void onDeleteSeries?.(event.id); }}>
+              <AlertDialogCancel className="activity-series-cancel">Cancel</AlertDialogCancel>
+              <AlertDialogAction className="activity-series-delete" onClick={() => { void onDeleteSeries?.(event.id); }}>
                 Delete Series
               </AlertDialogAction>
             </AlertDialogFooter>

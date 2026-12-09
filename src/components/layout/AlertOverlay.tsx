@@ -1,5 +1,6 @@
 
 "use client";
+import { alertAudienceLabel } from '@/lib/alert-audience';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { 
@@ -15,7 +16,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { 
   Select, 
@@ -87,7 +87,7 @@ export function AlertOverlay() {
     <Dialog open={isAlertOpen} onOpenChange={(open) => {
       if (!open) handleDismiss();
     }}>
-      <DialogContent className="!left-1/2 !top-1/2 !h-auto !max-h-[90dvh] !-translate-x-1/2 !-translate-y-1/2 w-[calc(100vw-2rem)] max-w-lg p-0 rounded-[2rem] sm:rounded-[3rem] overflow-hidden border-none shadow-[0_30px_100px_rgba(255,0,0,0.2)] bg-white">
+      <DialogContent className="left-1/2! top-1/2! h-auto! max-h-[90dvh]! -translate-x-1/2! -translate-y-1/2! w-[calc(100vw-2rem)] max-w-lg p-0 rounded-4xl sm:rounded-[3rem] overflow-hidden border-none shadow-[0_30px_100px_rgba(255,0,0,0.2)] bg-white">
         <DialogTitle className="sr-only">High Priority Team Alert</DialogTitle>
         <DialogDescription className="sr-only">Important message from your team</DialogDescription>
         {/* Championship Header */}
@@ -109,7 +109,7 @@ export function AlertOverlay() {
         </div>
 
         <div className="p-6 sm:p-8 space-y-6">
-          <div className="bg-muted/30 p-5 sm:p-8 rounded-[2rem] border-2 border-dashed border-primary/10 relative group">
+          <div className="bg-muted/30 p-5 sm:p-8 rounded-4xl border-2 border-dashed border-primary/10 relative group">
             <QuoteIcon className="absolute -top-4 -left-2 h-10 w-10 text-primary/10" />
             <p className="text-base sm:text-lg font-bold text-foreground leading-relaxed italic relative z-10">
               &ldquo;{latestAlert.message}&rdquo;
@@ -121,7 +121,7 @@ export function AlertOverlay() {
               <div className="bg-white p-2 rounded-lg shadow-sm border shrink-0"><Users className="h-4 w-4 text-primary" /></div>
               <div className="min-w-0">
                 <p className="text-[8px] font-black uppercase text-muted-foreground">Audience</p>
-                <p className="text-[10px] font-bold uppercase truncate">{latestAlert.audience}</p>
+                <p className="text-[10px] font-bold uppercase truncate">{alertAudienceLabel(latestAlert)}</p>
               </div>
             </div>
             <div className="bg-muted/20 p-4 rounded-2xl flex items-center gap-3 border border-transparent">
@@ -134,7 +134,7 @@ export function AlertOverlay() {
           </div>
 
           <Button
-            className="w-full h-14 rounded-[2rem] text-sm font-black uppercase tracking-widest shadow-2xl shadow-primary/30 active:scale-95 transition-all"
+            className="w-full h-14 rounded-4xl text-sm font-black uppercase tracking-widest shadow-2xl shadow-primary/30 active:scale-95 transition-all"
             onClick={handleUnderstood}
           >
             Got It
@@ -159,7 +159,7 @@ function QuoteIcon({ className }: { className?: string }) {
 }
 
 export function AlertsHistoryDialog({ children }: { children: React.ReactNode }) {
-  const { alerts, markAlertAsSeen, markAllAlertsAsSeen, seenAlertIds, isStaff, deleteAlert } = useTeam();
+  const { alerts, alertHistoryError, refreshAlertHistory, markAlertAsSeen, markAllAlertsAsSeen, seenAlertIds, isStaff, deleteAlert } = useTeam();
   const [isOpen, setIsOpen] = useState(false);
   const { toast } = useToast();
 
@@ -178,19 +178,19 @@ export function AlertsHistoryDialog({ children }: { children: React.ReactNode })
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="sm:max-w-md rounded-[2.5rem] p-0 overflow-hidden border-none shadow-2xl bg-white">
+      <DialogContent className="left-1/2! top-1/2! h-auto! max-h-[calc(100dvh-2rem)]! -translate-x-1/2! -translate-y-1/2! w-[calc(100vw-2rem)] max-w-xl rounded-3xl p-0 overflow-hidden border-none shadow-2xl bg-white">
         <DialogTitle className="sr-only">Squad Alert Inbox</DialogTitle>
         <DialogDescription className="sr-only">History of all broadcasts dispatched to you</DialogDescription>
-        <div className="h-2 bg-primary w-full" />
-        <DialogHeader className="p-8 pb-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+
+        <DialogHeader className="shrink-0 p-4 pr-14 pb-3 sm:p-6 sm:pr-16 sm:pb-3 text-left">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
               <div className="bg-primary/5 p-2 rounded-xl text-primary">
                 <History className="h-6 w-6" />
               </div>
-              <DialogTitle className="text-2xl font-black uppercase tracking-tight">Broadcast Inbox</DialogTitle>
+              <DialogTitle className="text-xl font-black uppercase tracking-tight">Broadcast Inbox</DialogTitle>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button 
                 variant="outline" 
                 size="sm" 
@@ -221,37 +221,42 @@ export function AlertsHistoryDialog({ children }: { children: React.ReactNode })
             </div>
           </div>
         </DialogHeader>
-        <ScrollArea className="max-h-[450px] px-8 pb-10">
-          <div className="space-y-4 pt-4">
-            {displayAlerts.length > 0 ? displayAlerts.map((alert: TeamAlert) => {
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6 sm:pb-6" aria-label="Broadcast messages">
+          <div className="space-y-3 pt-1">
+            {alertHistoryError ? (
+              <div role="alert" className="space-y-3 rounded-2xl bg-muted/30 p-4">
+                <p className="text-sm font-medium">{alertHistoryError}</p>
+                <Button variant="outline" onClick={() => { void refreshAlertHistory(); }}>Try again</Button>
+              </div>
+            ) : displayAlerts.length > 0 ? displayAlerts.map((alert: TeamAlert) => {
               const isUnread = !seenAlertIds.includes(alert.id);
               return (
                 <div key={alert.id} className={cn(
-                  "group relative p-5 rounded-[2rem] border-2 transition-all duration-300",
+                  "group relative p-3 sm:p-4 rounded-2xl border-2 transition-all duration-300",
                   isUnread ? "bg-primary/5 border-primary shadow-sm" : "bg-muted/20 border-transparent opacity-60"
                 )}>
                   {isUnread && (
-                    <div className="absolute top-5 right-5 h-2 w-2 bg-primary rounded-full animate-pulse shadow-[0_0_8px_rgba(255,0,0,0.5)]" />
+                    <div className="absolute top-3 right-3 h-2 w-2 bg-primary rounded-full animate-pulse shadow-[0_0_8px_rgba(255,0,0,0.5)]" />
                   )}
-                  <div className="flex items-start gap-4">
+                  <div className="flex items-start gap-2 sm:gap-3">
                     <div className={cn(
-                      "p-3 rounded-2xl shrink-0 transition-colors shadow-sm",
+                      "p-2 rounded-xl shrink-0 transition-colors shadow-sm",
                       isUnread ? "bg-primary text-white" : "bg-white text-muted-foreground"
                     )}>
                       <Megaphone className="h-5 w-5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <h4 className="font-black text-sm tracking-tight leading-tight uppercase truncate pr-12">{alert.title}</h4>
+                      <div className="flex flex-wrap items-start gap-2 mb-1.5 pr-3">
+                        <h4 className="font-black text-sm tracking-tight leading-tight uppercase [overflow-wrap:anywhere]">{alert.title}</h4>
                         <Badge variant="outline" className={cn(
-                          "text-[7px] font-black uppercase px-1.5 h-4 border-none shrink-0",
+                          "text-[7px] font-black uppercase px-1.5 min-h-4 h-auto whitespace-normal break-words border-none max-w-full",
                           isUnread ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
-                        )}>{alert.audience}</Badge>
+                        )}>{alertAudienceLabel(alert)}</Badge>
                       </div>
-                      <p className="text-xs font-medium text-foreground/80 leading-relaxed italic pr-4">"{alert.message}"</p>
-                      <div className="flex items-center justify-between mt-4">
-                        <div className="flex items-center gap-1.5 opacity-40">
-                          <Clock className="h-3 w-3" />
+                      <p className="text-xs font-medium text-foreground/80 leading-relaxed italic [overflow-wrap:anywhere]">"{alert.message}"</p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                        <div className="flex min-w-0 items-center gap-1.5 opacity-40">
+                          <Clock className="h-3 w-3 shrink-0" />
                           <span className="text-[9px] font-black uppercase tracking-widest">{(() => { try { return formatDistanceToNow(new Date(alert.createdAt)); } catch { return 'recently'; } })()} ago</span>
                         </div>
                         <div className={cn(
@@ -353,15 +358,15 @@ export function AlertsHistoryDialog({ children }: { children: React.ReactNode })
                 </div>
               );
             }) : (
-              <div className="text-center py-20 opacity-20 flex flex-col items-center gap-4">
-                <div className="bg-muted p-6 rounded-[2rem]">
+              <div className="text-center py-10 opacity-20 flex flex-col items-center gap-4">
+                <div className="bg-muted p-6 rounded-4xl">
                   <Bell className="h-12 w-12" />
                 </div>
                 <p className="text-xs font-black uppercase tracking-[0.3em]">Broadcast Inbox Clear</p>
               </div>
             )}
           </div>
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -432,7 +437,7 @@ export function CreateAlertButton() {
       <DialogContent className="sm:max-w-md rounded-[3rem] border-none shadow-2xl overflow-hidden p-0 bg-white">
         <DialogTitle className="sr-only">Deploy Broadcast</DialogTitle>
         <DialogDescription className="sr-only">Dispatch high priority directive to the roster</DialogDescription>
-        <div className="h-2 bg-primary w-full" />
+
         <div className="p-8 lg:p-10 space-y-8">
           <DialogHeader>
             <div className="flex items-center gap-4 mb-2">
@@ -454,7 +459,7 @@ export function CreateAlertButton() {
                 </SelectTrigger>
                 <SelectContent className="rounded-xl border-2">
                   <SelectItem value="everyone" className="font-black uppercase text-[10px] py-3"><div className="flex items-center gap-3 text-foreground"><Users className="h-4 w-4 text-primary" /> Global Roster</div></SelectItem>
-                  <SelectItem value="coaches" className="font-black uppercase text-[10px] py-3"><div className="flex items-center gap-3 text-foreground"><Shield className="h-4 w-4 text-primary" /> Command Staff Only</div></SelectItem>
+                  <SelectItem value="coaches" className="font-black uppercase text-[10px] py-3"><div className="flex items-center gap-3 text-foreground"><Shield className="h-4 w-4 text-primary" /> Coaches and staff only</div></SelectItem>
                   <SelectItem value="players" className="font-black uppercase text-[10px] py-3"><div className="flex items-center gap-3 text-foreground"><GraduationCap className="h-4 w-4 text-primary" /> Athletes Only</div></SelectItem>
                   <SelectItem value="parents" className="font-black uppercase text-[10px] py-3"><div className="flex items-center gap-3 text-foreground"><Baby className="h-4 w-4 text-primary" /> Guardians Only</div></SelectItem>
                 </SelectContent>
@@ -466,11 +471,11 @@ export function CreateAlertButton() {
             </div>
             <div className="space-y-2">
               <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-foreground">Operational Instructions</Label>
-              <Textarea placeholder="Define the urgent context and requirements..." value={message} onChange={e => setMessage(e.target.value)} className="rounded-[1.5rem] min-h-[150px] border-2 font-medium p-6 bg-muted/10 focus:bg-white transition-all shadow-inner resize-none text-foreground" />
+              <Textarea placeholder="Define the urgent context and requirements..." value={message} onChange={e => setMessage(e.target.value)} className="rounded-3xl min-h-[150px] border-2 font-medium p-6 bg-muted/10 focus:bg-white transition-all shadow-inner resize-none text-foreground" />
             </div>
           </div>
           <DialogFooter>
-            <Button className="w-full h-16 rounded-[2rem] text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all border-none" onClick={handleCreate} disabled={isSubmitting || !title || !message}>
+            <Button className="w-full h-16 rounded-4xl text-lg font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all border-none" onClick={handleCreate} disabled={isSubmitting || !title || !message}>
               {isSubmitting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : null}
               {isSubmitting ? 'Dispatching Broadcast' : 'Dispatch Strategic Broadcast'}
             </Button>

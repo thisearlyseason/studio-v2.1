@@ -1,3 +1,5 @@
+import {delegatedRole} from '@/lib/server-team-roles';
+import {getSeasonAuthority,checkSeasonWrite} from '@/lib/server-season-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { assertNonAnonymous, verifyFirebaseToken } from '@/lib/api-auth';
 import { adminDb } from '@/lib/firebase-admin';
@@ -68,16 +70,16 @@ export async function POST(req: NextRequest) {
       auth.role === 'superadmin',
       false
     );
-    if (!access.allowed) {
-      return NextResponse.json({ error: access.error }, { status: access.status });
-    }
-
     const now = new Date().toISOString();
-    const payment = await adminDb
-      .collection('teams')
-      .doc(teamId)
-      .collection('payments')
-      .add({
+    const season = await getSeasonAuthority(teamId,auth.uid,auth.role,req.headers,true, auth);
+    if (!season || season.status !== 'current') return NextResponse.json({error:'Open the current season to record a payment.'},{status:403});
+    const restricted=!access.allowed&&!season.isStaff;
+    if(restricted&&!await delegatedRole(season,auth.uid,'payments'))return NextResponse.json({error:'Payment Manager access required.'},{status:403});
+    const payment = season.collection('payments').doc();
+    await adminDb.runTransaction(async tx => {
+      await checkSeasonWrite(tx,season);
+      if(restricted&&!await delegatedRole(season,auth.uid,'payments',tx))throw new RequestBodyError('Payment Manager access changed.',403);
+      tx.create(payment,{
         teamId,
         paymentItemName,
         payer_name: payerName,
@@ -91,6 +93,7 @@ export async function POST(req: NextRequest) {
         createdAt: now,
         updatedAt: now,
       });
+    });
 
     return NextResponse.json({ ok: true, paymentId: payment.id });
   } catch (error) {

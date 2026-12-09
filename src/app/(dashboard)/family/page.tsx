@@ -1,5 +1,18 @@
 "use client";
+import {ArrivalLabel} from '@/components/events/ArrivalTime';
+import { DismissibleGuide } from '@/components/guidance/DismissibleGuide';
+import { useAttendancePlayers } from '@/hooks/use-attendance-players';
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import { SignatureConsent } from '@/components/legal/signature-consent';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
+import { FamilyConnections } from "@/components/family-connections";
+import { FamilyScheduleList } from '@/components/team-home/activity-priorities';
+import dynamic from 'next/dynamic';
 
+import { calendarDateLabel } from '@/lib/calendar-event-date';
+import { useFamilySchedule } from '@/hooks/use-family-schedule';
+import { useActionReady } from '@/hooks/use-action-ready';
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useTeam, PlayerProfile, Team, TeamEvent } from '@/components/providers/team-provider';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -56,11 +69,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useAuth, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { query, where, collectionGroup, getDocs, collection } from 'firebase/firestore';
+import { query, where, collectionGroup, getDocs, collection } from '@/firebase/season-firestore';
 import { AccessRestricted } from '@/components/layout/AccessRestricted';
 import { authHeader, getAuthToken } from '@/lib/client-auth';
 
-const COMMON_SPORTS = ['Soccer', 'Basketball', 'Baseball', 'Softball', 'Football', 'Hockey', 'Lacrosse', 'Tennis', 'Golf', 'Swimming', 'Track & Field', 'Volleyball', 'Wrestling', 'Cross Country', 'Gymnastics'];
+const EditChildModal = dynamic(() => import('./child-profile-dialogs').then(module => module.EditChildModal));
+const LoginEnabledInfoModal = dynamic(() => import('./child-profile-dialogs').then(module => module.LoginEnabledInfoModal));
 
 function safeAge(dob: string): number | null {
   if (!dob) return null;
@@ -70,280 +84,6 @@ function safeAge(dob: string): number | null {
 }
 
 // --- Edit Child Modal ---
-function EditChildModal({ child, onClose }: { child: PlayerProfile; onClose: () => void }) {
-  const { updateChild, sendChildInvite, user } = useTeam();
-  const [form, setForm] = useState({
-    firstName: child.firstName || '',
-    lastName: child.lastName || '',
-    dateOfBirth: child.dateOfBirth || '',
-    ageGroup: child.ageGroup || '',
-    primaryPosition: child.primaryPosition || '',
-    height: child.height || '',
-    weight: child.weight || '',
-    school: child.school || '',
-    gradYear: child.gradYear || '',
-    notes: child.notes || '',
-    sportPositions: child.sportPositions || {},
-    pendingInviteEmail: child.pendingInviteEmail || '',
-  });
-  const [sports, setSports] = useState<string[]>(child.sports || []);
-  const [isSaving, setIsSaving] = useState(false);
-  const [sportInput, setSportInput] = useState('');
-
-  const toggleSport = (s: string) => {
-    setSports(prev => prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]);
-  };
-
-  const addCustomSport = () => {
-    const s = sportInput.trim();
-    if (s && !sports.includes(s)) { setSports(prev => [...prev, s]); }
-    setSportInput('');
-  };
-
-  const handleSave = async () => {
-    if (!form.firstName.trim() || !form.lastName.trim()) {
-      toast({ title: "Name Required", variant: "destructive" });
-      return;
-    }
-    setIsSaving(true);
-    try {
-      await updateChild(child.id, { ...form, sports });
-      toast({ title: "Profile Updated", description: `${form.firstName}'s profile has been saved.` });
-      onClose();
-    } catch {
-      toast({ title: "Save Failed", variant: "destructive" });
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 overflow-hidden sm:max-w-2xl bg-white text-foreground flex flex-col max-h-[90vh]">
-      <DialogTitle className="sr-only">Edit Athlete Profile</DialogTitle>
-      <div className="h-2 bg-primary w-full shrink-0" />
-      <div className="overflow-y-auto flex-1">
-        <div className="p-8 lg:p-10 space-y-8">
-          <DialogHeader>
-            <DialogTitle className="text-3xl font-black uppercase tracking-tight">Edit Profile</DialogTitle>
-            <DialogDescription className="text-[10px] font-black uppercase tracking-widest text-primary">Athlete Data Management</DialogDescription>
-          </DialogHeader>
-
-          {/* Name + DOB */}
-          <div className="space-y-4">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground border-b pb-2">Identity</p>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">First Name <span className="text-primary">*</span></Label>
-                <Input value={form.firstName} onChange={e => setForm(f => ({ ...f, firstName: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Last Name <span className="text-primary">*</span></Label>
-                <Input value={form.lastName} onChange={e => setForm(f => ({ ...f, lastName: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Date of Birth</Label>
-                <Input type="date" value={form.dateOfBirth} onChange={e => setForm(f => ({ ...f, dateOfBirth: e.target.value }))} className="h-12 rounded-xl border-2 font-black" />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Age Group / Division</Label>
-                <Input placeholder="e.g. U14, 10U, Bantam" value={form.ageGroup} onChange={e => setForm(f => ({ ...f, ageGroup: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-            </div>
-            <div className="space-y-3 p-4 bg-primary/5 rounded-2xl border border-dashed border-primary/20">
-              <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-primary">Athlete Email (Teen Independent Login)</Label>
-              <Input 
-                type="email" 
-                placeholder="athlete@email.com" 
-                value={form.pendingInviteEmail} 
-                onChange={e => setForm(f => ({ ...f, pendingInviteEmail: e.target.value }))} 
-                className="h-12 rounded-xl border-2 font-bold focus-visible:ring-primary/20" 
-              />
-              <div className="flex gap-2">
-                <Info className="h-4 w-4 text-primary shrink-0" />
-                <p className="text-[9px] font-bold text-muted-foreground uppercase leading-relaxed">
-                  Required for teens to activate their own login and recruitment dashboard.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Sports */}
-          <div className="space-y-4">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground border-b pb-2">Sports</p>
-            <div className="flex flex-wrap gap-2">
-              {COMMON_SPORTS.map(s => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => toggleSport(s)}
-                  className={cn(
-                    "px-3 h-8 rounded-xl text-[10px] font-black uppercase tracking-tight transition-all border-2 active:scale-95",
-                    sports.includes(s)
-                      ? "bg-primary text-white border-primary shadow-md"
-                      : "bg-muted/20 text-muted-foreground border-transparent hover:border-primary/30 hover:bg-primary/5"
-                  )}
-                >
-                  {sports.includes(s) && <Check className="h-3 w-3 mr-1 inline" />}{s}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <Input
-                placeholder="Add custom sport..."
-                value={sportInput}
-                onChange={e => setSportInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), addCustomSport())}
-                className="h-10 rounded-xl border-2 font-bold"
-              />
-              <Button type="button" variant="outline" onClick={addCustomSport} className="h-10 rounded-xl border-2 font-black text-[10px] uppercase">
-                <Plus className="h-4 w-4" />
-              </Button>
-            </div>
-            {sports.length > 0 && (
-              <div className="space-y-3 pt-1">
-                <div className="flex flex-wrap gap-1">
-                  {sports.map(s => (
-                    <Badge key={s} className="bg-primary/10 text-primary border-none font-black text-[9px] uppercase px-2 gap-1">
-                      {s}
-                      <button type="button" onClick={() => toggleSport(s)}><X className="h-2.5 w-2.5" /></button>
-                    </Badge>
-                  ))}
-                </div>
-                
-                {/* Position/Role assignments for ALL selected sports */}
-                {sports.length > 0 && (
-                  <div className="bg-muted/10 p-4 rounded-2xl border border-dashed space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-                    <p className="text-[9px] font-black uppercase text-primary tracking-widest flex items-center gap-2">
-                       <Activity className="h-3 w-3" /> Sport-Specific Role Assignments
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {sports.map(s => (
-                        <div key={s} className="space-y-1.5">
-                          <Label className="text-[8px] font-black uppercase tracking-widest ml-1 opacity-60">Primary Role in {s}</Label>
-                          <Input 
-                            placeholder={`e.g. ${s === 'Soccer' ? 'Striker' : s === 'Basketball' ? 'Point Guard' : 'Key Role'}`}
-                            value={form.sportPositions?.[s] || ''} 
-                            onChange={e => setForm(f => ({ 
-                              ...f, 
-                              sportPositions: { ...(f.sportPositions || {}), [s]: e.target.value } 
-                            }))} 
-                            className="h-10 rounded-xl border-2 font-bold text-xs" 
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Athletic Stats */}
-          <div className="space-y-4">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground border-b pb-2">Athletic Profile</p>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="col-span-3 sm:col-span-1 space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Primary Position</Label>
-                <Input placeholder="e.g. Point Guard" value={form.primaryPosition} onChange={e => setForm(f => ({ ...f, primaryPosition: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Height</Label>
-                <Input placeholder="e.g. 5ft 8in" value={form.height} onChange={e => setForm(f => ({ ...f, height: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Weight</Label>
-                <Input placeholder="e.g. 140 lbs" value={form.weight} onChange={e => setForm(f => ({ ...f, weight: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-            </div>
-          </div>
-
-          {/* Academic */}
-          <div className="space-y-4">
-            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground border-b pb-2">Academic</p>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">School</Label>
-                <Input placeholder="e.g. Lincoln High" value={form.school} onChange={e => setForm(f => ({ ...f, school: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Grad Year</Label>
-                <Input placeholder="e.g. 2028" value={form.gradYear} onChange={e => setForm(f => ({ ...f, gradYear: e.target.value }))} className="h-12 rounded-xl border-2 font-bold" />
-              </div>
-            </div>
-          </div>
-
-          {/* Notes */}
-          <div className="space-y-2">
-            <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Guardian Notes</Label>
-            <Textarea placeholder="Medical notes, dietary needs, emergency contacts, coach instructions..." value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} className="rounded-xl border-2 min-h-[100px] font-medium" />
-          </div>
-
-          <DialogFooter>
-            <Button variant="ghost" onClick={onClose} className="rounded-2xl font-black uppercase text-[10px]">Cancel</Button>
-            <Button className="h-14 px-10 rounded-2xl font-black shadow-xl shadow-primary/20 active:scale-[0.98] transition-all" onClick={handleSave} disabled={isSaving}>
-              {isSaving ? <Loader2 className="h-5 w-5 animate-spin" /> : "Save Profile"}
-            </Button>
-          </DialogFooter>
-        </div>
-      </div>
-    </DialogContent>
-  );
-}
-
-// --- Login Enabled Info Modal ---
-function LoginEnabledInfoModal() {
-  return (
-    <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 overflow-hidden sm:max-w-lg bg-white text-foreground">
-      <DialogTitle className="sr-only">Login Enabled Explained</DialogTitle>
-      <div className="h-2 bg-primary w-full" />
-      <div className="p-8 lg:p-10 space-y-6">
-        <DialogHeader>
-          <DialogTitle className="text-3xl font-black uppercase tracking-tight flex items-center gap-3">
-            <div className="bg-primary/10 p-3 rounded-2xl text-primary"><Key className="h-6 w-6" /></div>
-            Login Enabled
-          </DialogTitle>
-          <DialogDescription className="text-[10px] font-black uppercase tracking-widest text-primary">Youth Account Access System</DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4">
-          <div className="bg-primary/5 p-6 rounded-2xl border-2 border-primary/10 space-y-3">
-            <p className="text-xs font-black uppercase tracking-widest text-primary">What it does</p>
-            <p className="text-sm font-medium leading-relaxed text-foreground/80">
-              When you click <strong>Enable Login</strong> for a child, it flags their athlete profile as <em>eligible for an independent login account</em>. This allows the player to sign in directly with their own credentials rather than being exclusively managed through your guardian account.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            {[
-              { icon: UserCheck, title: "Independent Access", desc: "Your child can log in and view their own schedule, team documents, and profile without signing in through you." },
-              { icon: ShieldCheck, title: "Parent Stays In Control", desc: "You remain the guardian administrator. Your child's account is linked to your household and you retain full visibility." },
-              { icon: Trophy, title: "Recruiting Eligibility", desc: "Players with login-enabled accounts can activate their recruiting profile, making them visible to coaches and programs." },
-            ].map(({ icon: Icon, title, desc }) => (
-              <div key={title} className="flex gap-4 p-4 rounded-2xl bg-muted/20 border">
-                <div className="bg-primary p-2.5 rounded-xl text-white shrink-0 h-fit"><Icon className="h-4 w-4" /></div>
-                <div>
-                  <p className="font-black text-xs uppercase tracking-tight">{title}</p>
-                  <p className="text-xs font-medium text-muted-foreground mt-0.5 leading-relaxed">{desc}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex gap-3">
-            <Info className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-[10px] font-black uppercase text-amber-700 leading-relaxed tracking-tight">
-              After enabling, the player will need to create an account using their registered email or a parent-provided invitation to link their credentials.
-            </p>
-          </div>
-        </div>
-      </div>
-    </DialogContent>
-  );
-}
-
-// --- Child Card ---
 function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
   const { sendChildInvite, revokeChildInvite, setActiveTeam } = useTeam();
   const auth = useAuth();
@@ -442,12 +182,12 @@ function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
 
   return (
     <Card data-testid={`family-child-${child.id}`} className="rounded-[3rem] border-none shadow-2xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col group transition-all hover:ring-primary/20">
-      <div className="h-2 hero-gradient w-full" />
+
       <CardContent className="p-8 lg:p-10 space-y-6 flex-1">
 
         {/* Header Row */}
         <div className="flex justify-between items-start">
-          <div className="bg-primary/5 p-5 rounded-[1.5rem] text-primary shadow-inner">
+          <div className="bg-primary/5 p-5 rounded-3xl text-primary shadow-inner">
             <Baby className="h-10 w-10" />
           </div>
           <div className="flex items-center gap-2">
@@ -462,7 +202,7 @@ function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
                   <Pencil className="h-3.5 w-3.5" />
                 </Button>
               </DialogTrigger>
-              <EditChildModal child={child} onClose={() => setIsEditOpen(false)} />
+              {isEditOpen && <EditChildModal child={child} onClose={() => setIsEditOpen(false)} />}
             </Dialog>
           </div>
         </div>
@@ -588,7 +328,7 @@ function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
                 </Button>
               </DialogTrigger>
               <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 overflow-hidden sm:max-w-md bg-white text-foreground">
-                <div className="h-2 bg-primary w-full" />
+
                 <div className="p-8 space-y-6">
                   <DialogHeader>
                     <DialogTitle className="text-2xl font-black uppercase tracking-tight">
@@ -650,6 +390,7 @@ function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
                       <p className="text-sm font-medium text-muted-foreground leading-relaxed">
                         Enter the email address where your child will receive their invitation link. This will allow them to create their own password and sign in directly.
                       </p>
+                      <a className="text-base underline" href="/privacy/children">Children’s Privacy Notice</a>
                       <div className="space-y-2">
                         <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Athlete Email</Label>
                         <Input 
@@ -676,7 +417,7 @@ function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
             </Dialog>
             {/* Success Modal */}
         <Dialog open={isSuccessOpen} onOpenChange={setIsSuccessOpen}>
-          <DialogContent className="max-w-md bg-white rounded-[2rem] p-10 space-y-8 border-none shadow-2xl overflow-hidden">
+          <DialogContent className="max-w-md bg-white rounded-4xl p-10 space-y-8 border-none shadow-2xl overflow-hidden">
             <div className="space-y-4 text-center">
               <div className="w-20 h-20 hero-gradient rounded-full flex items-center justify-center mx-auto mb-6 shadow-xl animate-in zoom-in-50 duration-500">
                 <Check className="h-10 w-10 text-white" />
@@ -726,7 +467,7 @@ function ChildCard({ child, teams }: { child: PlayerProfile; teams: Team[] }) {
                   <Info className="h-3.5 w-3.5" />
                 </button>
               </DialogTrigger>
-              <LoginEnabledInfoModal />
+              {isLoginInfoOpen && <LoginEnabledInfoModal />}
             </Dialog>
           </div>
         </div>
@@ -764,10 +505,10 @@ function MasterSquadWall({ consolidatedTeams }: { consolidatedTeams: { team: Tea
         {consolidatedTeams.map(({ team, members }) => (
           <Card data-testid={`family-team-${team.id}`}
             key={team.id}
-            className="group relative rounded-[2rem] border-none shadow-lg bg-white/40 backdrop-blur-xl overflow-hidden ring-1 ring-black/5 hover:ring-primary/40 transition-all cursor-pointer h-32 flex flex-col justify-end p-6"
+            className="group relative rounded-4xl border-none shadow-lg bg-white/40 backdrop-blur-xl overflow-hidden ring-1 ring-black/5 hover:ring-primary/40 transition-all cursor-pointer h-32 flex flex-col justify-end p-6"
             onClick={() => router.push(`/feed?teamId=${team.id}`)}
           >
-            <div className="absolute top-0 left-0 w-full h-1 bg-primary transform origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-500" />
+
             
             {/* Participant Avatars */}
             <div className="absolute top-4 right-4 flex -space-x-2">
@@ -812,19 +553,28 @@ function MasterSquadWall({ consolidatedTeams }: { consolidatedTeams: { team: Tea
 
 // --- Family Page ---
 export default function FamilyPage() {
+  const clockMode = useClockFormat();
   const { 
-    myChildren, 
+    myChildren: linkedChildren,
+    teams: switcherTeams,
     registerChild, 
     joinTeamWithCode, 
-    teams, 
-    householdEvents, 
-    householdGames,
+
+
     householdBalance, 
-    isParent,
+    isParent: parentContext,
     user,
-    sendChildInvite
+    sendChildInvite, activeTeam
   } = useTeam();
 
+  const attendancePlayers = useAttendancePlayers(true);
+  const teamPlayers = attendancePlayers.filter(player => 'profileId' in player && !linkedChildren.some(child =>
+    child.id === player.profileId || (child.userId && child.userId === player.athleteUid)));
+  const playerCount = linkedChildren.length + new Set(teamPlayers.map(p=>'profileId' in p && p.profileId)).size;
+  const isParent = parentContext || !!attendancePlayers.length;
+
+  const { householdEvents, householdGames, ready } = useFamilySchedule();
+  useActionReady('family', user?.role, user?.id, isParent && ready);
   const db = useFirestore();
   const auth = useAuth();
   const router = useRouter();
@@ -833,19 +583,19 @@ export default function FamilyPage() {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [newChild, setNewChild] = useState({ firstName: '', lastName: '', dob: '', teamCode: '', email: '' });
-  const [childTeamMetadata, setChildTeamMetadata] = useState<Team[]>([]);
-  const familyTeams = useMemo(() => {
-    const merged = new Map((teams || []).map(team => [team.id, team]));
-    for (const team of childTeamMetadata) {
-      merged.set(team.id, { ...(merged.get(team.id) || {}), ...team } as Team);
-    }
-    return [...merged.values()];
-  }, [teams, childTeamMetadata]);
-  const childTeamKey = useMemo(() => [...new Set(
-    (myChildren || []).flatMap(child => child.joinedTeamIds || []),
-  )].sort().join('|'), [myChildren]);
+  const familyTeams = useMemo(() => activeTeam ? [activeTeam] : [], [activeTeam]);
+  const myChildren = useMemo(() => linkedChildren.flatMap(child => {
+    if (!child.joinedTeamIds?.length) return [child];
+    if (!activeTeam) return [child];
+    if (!child.joinedTeamIds.includes(activeTeam.id)) return [];
+    return [{ ...child, joinedTeamIds: [activeTeam.id] }];
+  }), [linkedChildren, activeTeam]);
   const pendingReturnPath = useMemo(() => {
     const value = searchParams.get('returnTo') || '';
+    if(value==='/teams/join' && typeof window!=='undefined') {
+      const stored=sessionStorage.getItem('squad-family-join-return') || '';
+      return /^\/teams\/join#code=[A-Z0-9_-]{4,32}$/.test(stored)?stored:'/teams/join';
+    }
     return value.startsWith('/teams/join?') ? value : '';
   }, [searchParams]);
 
@@ -853,44 +603,16 @@ export default function FamilyPage() {
     if (searchParams.get('addChild') === '1') setIsAddOpen(true);
   }, [searchParams]);
 
-  useEffect(() => {
-    if (!auth || !isParent || !user?.id) {
-      setChildTeamMetadata([]);
-      return;
-    }
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const token = await getAuthToken(auth);
-        const response = await fetch('/api/family/teams', {
-          headers: authHeader(token),
-          signal: controller.signal,
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.error || 'Unable to load family squads.');
-        if (!controller.signal.aborted) {
-          setChildTeamMetadata(Array.isArray(payload.teams) ? payload.teams : []);
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) console.error('Family squad metadata failed to load.', error);
-      }
-    })();
-    return () => controller.abort();
-  }, [auth, isParent, user?.id, childTeamKey]);
-
-  // Single collectionGroup query is safe — the write side now always stamps
-  // userId: firebaseUser.uid on every signature doc (both direct and parent-guardian),
-  // so one listener is enough. Two concurrent collectionGroup listeners on the same
-  // collection trigger a Firestore SDK internal assertion (ca9/b815).
   const sigsQuery = useMemoFirebase(() => {
-    if (!db || !user?.id) return null;
-    return query(collectionGroup(db, 'signatures'), where('userId', '==', user.id));
-  }, [db, user?.id]);
+    if (!db || !user?.id || !activeTeam?.id) return null;
+    return query(collectionGroup(db, 'signatures'), where('userId', '==', user.id), where('teamId', '==', activeTeam.id));
+  }, [db, user?.id, activeTeam?.id]);
   const { data: signatures } = useCollection<any>(sigsQuery);
 
   const [pendingWaivers, setPendingWaivers] = useState<Array<{docId: string; title: string; content: string; version: number; textHash?: string; required: boolean; teamId: string; teamName: string; childId: string; childName: string}>>([]);
   const [signingWaiver, setSigningWaiver] = useState<{docId: string; title: string; content: string; version: number; textHash?: string; teamId: string; childId: string; childName: string; teamName: string} | null>(null);
   const [isSigning, setIsSigning] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [signatureText, setSignatureText] = useState('');
   const waiversFetchedRef = useRef(false);
 
@@ -900,11 +622,18 @@ export default function FamilyPage() {
     waiversFetchedRef.current = true;
     const fetchPendingWaivers = async () => {
       const pending: typeof pendingWaivers = [];
+      const readDocuments = (teamId: string) => getDocs(collection(db, 'teams', teamId, 'documents'));
+      const teamDocuments = new Map<string, ReturnType<typeof readDocuments>>();
       for (const child of myChildren) {
         for (const teamId of (child.joinedTeamIds || [])) {
           try {
             // Fetch waiver documents for this team
-            const docsSnap = await getDocs(collection(db, 'teams', teamId, 'documents'));
+            let documents = teamDocuments.get(teamId);
+            if (!documents) {
+              documents = readDocuments(teamId);
+              teamDocuments.set(teamId, documents);
+            }
+            const docsSnap = await documents;
             const team = familyTeams.find(t => t.id === teamId);
             const teamName = (team as any)?.name || (team as any)?.teamName || teamId;
             for (const d of docsSnap.docs) {
@@ -946,7 +675,7 @@ export default function FamilyPage() {
   }, [db, user?.id, myChildren, familyTeams]);
 
   const handleSignWaiver = async () => {
-    if (!signingWaiver || !signatureText.trim() || !user?.id || !auth) return;
+    if (!consent || !signingWaiver || !signatureText.trim() || !user?.id || !auth) return;
     if (!signingWaiver.textHash) {
       toast({ title: 'Refresh Required', description: 'This waiver does not have a verified version. Refresh before signing.', variant: 'destructive' });
       return;
@@ -962,7 +691,7 @@ export default function FamilyPage() {
           teamId: signingWaiver.teamId,
           memberId: childMemberId,
           documentId: signingWaiver.docId,
-          signatureName: signatureText.trim(),
+          signatureName: signatureText.trim(), consentVersion: ESIGN_CONSENT_VERSION,
           expectedVersion: signingWaiver.version,
           expectedTextHash: signingWaiver.textHash,
         }),
@@ -1025,7 +754,8 @@ export default function FamilyPage() {
       if (cid && pendingReturnPath) {
         const destination = new URL(pendingReturnPath, window.location.origin);
         destination.searchParams.set('playerId', cid);
-        router.push(`${destination.pathname}${destination.search}`);
+        sessionStorage.removeItem('squad-family-join-return');
+        router.push(`${destination.pathname}${destination.search}${destination.hash}`);
       }
     } finally {
       setIsProcessing(false);
@@ -1118,17 +848,14 @@ export default function FamilyPage() {
        id: g.id || `game_${g.date}_${g.time || g.startTime}`
     }));
 
-    const householdTeamIds = Array.from(new Set([
-      ...(myChildren || []).flatMap(c => c.joinedTeamIds || []),
-      ...familyTeams.map(t => t.id)
-    ]));
+    const householdTeamIds = new Set(linkedChildren.flatMap(child => child.joinedTeamIds || []));
 
     const expandedTournamentMatches: any[] = [];
     rawEvents.forEach(e => {
        if (e.isTournament && e.tournamentGames && e.tournamentGames.length > 0) {
          e.tournamentGames.forEach((game: any, idx: number) => {
            if (!game.date) return;
-           const isHouseholdGame = householdTeamIds.includes(game.team1Id) || householdTeamIds.includes(game.team2Id);
+           const isHouseholdGame = householdTeamIds.has(game.team1Id) || householdTeamIds.has(game.team2Id);
            if (!isHouseholdGame) return;
 
            const isTBD = (game.team1 || '').toLowerCase().includes('tbd') || (game.team2 || '').toLowerCase().includes('tbd');
@@ -1139,6 +866,7 @@ export default function FamilyPage() {
              id: game.id || `${e.id}_match_${idx}`,
              title: `[Match] ${game.team1} vs ${game.team2}`,
              date: game.date,
+             endDate: game.date,
              startTime: game.time,
              location: game.location || e.location,
              eventType: 'tournament',
@@ -1156,7 +884,7 @@ export default function FamilyPage() {
 
     const filteredEvents = allSourceEvents.filter(e => {
        // Support 'date', 'startTime', or nested tournament date
-       const targetDate = e.date || e.startTime;
+       const targetDate = e.endDate || e.date || e.startTime;
        if (!targetDate) return false;
        
        const d = toDateObj(targetDate);
@@ -1168,7 +896,7 @@ export default function FamilyPage() {
 
     const uniqueEventsMap = new Map<string, any>();
     filteredEvents.forEach(e => {
-       if (!uniqueEventsMap.has(e.id)) uniqueEventsMap.set(e.id, e);
+       uniqueEventsMap.set(`${e.teamId}:${e.id}`, e);
     });
 
     return Array.from(uniqueEventsMap.values())
@@ -1177,7 +905,7 @@ export default function FamilyPage() {
           const dB = toDateObj(b.date || b.startTime);
          return (dA?.getTime() || 0) - (dB?.getTime() || 0);
       });
-  }, [householdEvents, householdGames, myChildren, familyTeams]);
+  }, [householdEvents, householdGames, linkedChildren, familyTeams]);
 
   const childItineraries = useMemo(() => {
     const rawEvents = householdEvents || [];
@@ -1195,7 +923,7 @@ export default function FamilyPage() {
        } catch { return null; }
     };
 
-    return (myChildren || []).map(child => {
+    return attendancePlayers.map(child => {
       // Only look at this child's own teams — never the other sibling's teams
       const childTeamIds = new Set(child.joinedTeamIds || []);
       if (childTeamIds.size === 0) return { child, events: [] };
@@ -1204,8 +932,9 @@ export default function FamilyPage() {
       const childEvents: any[] = [];
 
       const addEvent = (e: any) => {
-        if (!seen.has(e.id)) {
-          seen.add(e.id);
+        const key = `${e.teamId}:${e.id}`;
+        if (!seen.has(key)) {
+          seen.add(key);
           childEvents.push(e);
         }
       };
@@ -1213,14 +942,13 @@ export default function FamilyPage() {
       // 1. Regular events (practice, game, meeting, tournament header) belonging to child's teams
       rawEvents.forEach(e => {
         if (!childTeamIds.has(e.teamId)) return;
-        const d = toDateObj(e.date);
-        if (!d || !isValid(d)) return;
-        if (!isSameDay(d, today) && !isAfter(d, today)) return;
+        const d = toDateObj(e.endDate || e.date);
+        const upcoming = d && isValid(d) && (isSameDay(d, today) || isAfter(d, today));
 
         // For tournament parent events, also expand individual matches only for THIS child's team
         if (e.isTournament && e.tournamentGames && e.tournamentGames.length > 0) {
           // Add the tournament header itself
-          addEvent(e);
+          if (upcoming) addEvent(e);
 
           // Expand only matches where the child's team participates
           e.tournamentGames.forEach((game: any, idx: number) => {
@@ -1237,6 +965,7 @@ export default function FamilyPage() {
               id: game.id || `${e.id}_match_${idx}`,
               title: `[Match] ${game.team1} vs ${game.team2}`,
               date: game.date,
+             endDate: game.date,
               startTime: game.time,
               location: game.location || e.location,
               eventType: 'tournament',
@@ -1245,7 +974,7 @@ export default function FamilyPage() {
               matchTeamIds: [game.team1Id, game.team2Id]
             });
           });
-        } else {
+        } else if (upcoming) {
           addEvent(e);
         }
       });
@@ -1253,7 +982,7 @@ export default function FamilyPage() {
       // 2. League games from householdGames
       rawGames.forEach(g => {
         const participants = g.matchTeamIds || [];
-        if (!participants.some((tid: string) => childTeamIds.has(tid))) return;
+        if (!childTeamIds.has(g.teamId) && !participants.some((tid: string) => childTeamIds.has(tid))) return;
         const d = toDateObj(g.date);
         if (!d || !isValid(d)) return;
         if (!isSameDay(d, today) && !isAfter(d, today)) return;
@@ -1269,7 +998,7 @@ export default function FamilyPage() {
 
       return { child, events: childEvents.slice(0, 4) };
     });
-  }, [myChildren, householdEvents, householdGames]);
+  }, [attendancePlayers, householdEvents, householdGames]);
 
   if (!isParent) {
     return <AccessRestricted type="role" title="Family Access Required" description="This page is available to parents and guardians." />;
@@ -1277,11 +1006,13 @@ export default function FamilyPage() {
 
   return (
     <div className="space-y-10 pb-20 animate-in fade-in duration-700">
+      <FamilyConnections key={user?.id} />
+      <FamilyScheduleList householdEvents={householdEvents} householdGames={householdGames} ready={ready} squadNames={familyTeams}/>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="space-y-1">
           <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[9px] h-6 px-3">Family Hub</Badge>
           <h1 className="text-4xl md:text-5xl font-black tracking-tighter uppercase leading-none text-foreground">Family Overview</h1>
-          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">Managing {myChildren?.length || 0} {(myChildren?.length || 0) === 1 ? 'Player' : 'Players'}</p>
+          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">Managing {playerCount} {(playerCount) === 1 ? 'Player' : 'Players'}</p>
         </div>
 
         <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
@@ -1292,7 +1023,7 @@ export default function FamilyPage() {
           </DialogTrigger>
           <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 overflow-hidden sm:max-w-md bg-white text-foreground">
             <DialogTitle className="sr-only">Add Player</DialogTitle>
-            <div className="h-2 bg-primary w-full" />
+
             <div className="p-8 lg:p-10 space-y-8">
               <DialogHeader>
                 <DialogTitle className="text-3xl font-black uppercase tracking-tight text-foreground">Player Details</DialogTitle>
@@ -1365,7 +1096,7 @@ export default function FamilyPage() {
 
       {/* Pending Waivers — shown only when there are unsigned waivers */}
       {pendingWaivers.length > 0 && (
-        <div className="space-y-4">
+        <div id="family-waivers" className="space-y-4">
           <div className="flex items-center justify-between px-2">
             <div className="flex items-center gap-3">
               <div className="bg-red-500/10 p-2 rounded-xl">
@@ -1380,8 +1111,8 @@ export default function FamilyPage() {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {pendingWaivers.map(w => (
-              <Card key={`${w.childId}_${w.docId}`} className="rounded-[2rem] border-none shadow-md ring-2 ring-red-200 bg-white overflow-hidden">
-                <div className="h-1 bg-red-500 w-full" />
+              <Card key={`${w.childId}_${w.docId}`} className="rounded-4xl border-none shadow-md ring-2 ring-red-200 bg-white overflow-hidden">
+
                 <CardContent className="p-6 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
@@ -1400,7 +1131,7 @@ export default function FamilyPage() {
                   <Button
                     size="sm"
                     className="w-full h-10 rounded-xl font-black uppercase text-[10px] tracking-widest bg-red-500 hover:bg-red-600 text-white shadow-md shadow-red-200"
-                    onClick={() => setSigningWaiver(w)}
+                    onClick={() => { setConsent(false); setSigningWaiver(w); }}
                   >
                     <Signature className="h-3.5 w-3.5 mr-2" /> Review & Sign
                   </Button>
@@ -1415,7 +1146,7 @@ export default function FamilyPage() {
       <Dialog open={!!signingWaiver} onOpenChange={open => { if (!open) { setSigningWaiver(null); setSignatureText(''); } }}>
         <DialogContent className="rounded-[2.5rem] border-none shadow-2xl p-0 overflow-hidden sm:max-w-2xl bg-white text-foreground flex flex-col max-h-[90vh]">
           <DialogTitle className="sr-only">Sign Waiver</DialogTitle>
-          <div className="h-2 bg-red-500 w-full shrink-0" />
+
           <div className="overflow-y-auto flex-1">
             <div className="p-8 space-y-6">
               <DialogHeader>
@@ -1428,6 +1159,7 @@ export default function FamilyPage() {
                 <pre className="text-xs font-mono text-foreground/80 whitespace-pre-wrap leading-relaxed">{signingWaiver?.content}</pre>
               </div>
               <div className="space-y-3 p-5 bg-red-50 rounded-2xl border-2 border-red-100">
+                <SignatureConsent checked={consent} onChange={setConsent} />
                 <Label className="text-[10px] font-black uppercase tracking-widest text-red-600">Your Full Legal Name (Electronic Signature)</Label>
                 <Input
                   placeholder="Type your full name to sign..."
@@ -1446,7 +1178,7 @@ export default function FamilyPage() {
             <Button
               className="flex-1 h-12 rounded-2xl font-black uppercase text-[10px] bg-red-500 hover:bg-red-600 text-white shadow-lg"
               onClick={handleSignWaiver}
-              disabled={!signatureText.trim() || isSigning}
+              disabled={!consent || !signatureText.trim() || isSigning}
             >
               {isSigning ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Check className="h-3.5 w-3.5 mr-1.5" /> Confirm Signature</>}
             </Button>
@@ -1546,7 +1278,7 @@ export default function FamilyPage() {
               <div className="flex items-center justify-between p-4 bg-muted/20 rounded-2xl border shadow-inner">
                 <div>
                   <p className="text-[10px] font-black uppercase opacity-40">Total Athletes</p>
-                  <p className="text-xl font-black">{myChildren?.length || 0}</p>
+                  <p className="text-xl font-black">{playerCount}</p>
                 </div>
                 <Baby className="h-6 w-6 text-primary/40" />
               </div>
@@ -1561,7 +1293,7 @@ export default function FamilyPage() {
               <h2 className="text-xl font-black uppercase tracking-tight text-foreground">Family Schedule</h2>
             </div>
             <Button variant="ghost" className="text-[10px] font-black uppercase tracking-widest hover:bg-primary/5 hover:text-primary rounded-full px-6" onClick={() => router.push('/calendar')}>
-              View Full Schedule <ChevronRight className="ml-1 h-3.5 w-3.5" />
+              View Team Calendar <ChevronRight className="ml-1 h-3.5 w-3.5" />
             </Button>
           </div>
 
@@ -1580,14 +1312,15 @@ export default function FamilyPage() {
 
                 <div className="grid grid-cols-1 gap-3">
                   {events.length > 0 ? events.map((event) => {
-                    const team = familyTeams.find(t => t.id === event.teamId);
+                    const team = switcherTeams.find(t => t.id === event.teamId);
+                    const dateLabel = calendarDateLabel(event.date);
                     return (
-                      <Card data-testid={`family-event-${event.id}`} data-team-id={event.teamId} data-child-id={child.id} key={event.id} className="rounded-2xl border-none shadow-sm ring-1 ring-black/5 hover:shadow-lg transition-all group overflow-hidden bg-white hover:-translate-y-0.5 duration-300">
+                      <Card data-testid={`family-event-${event.id}`} data-team-id={event.teamId} data-child-id={child.id} key={`${event.teamId}:${event.id}`} className="rounded-2xl border-none shadow-sm ring-1 ring-black/5 hover:shadow-lg transition-all group overflow-hidden bg-white hover:-translate-y-0.5 duration-300">
                         <CardContent className="p-0">
                           <div className="flex items-stretch h-20">
                             <div className="w-16 bg-muted/20 flex flex-col items-center justify-center border-r shrink-0 group-hover:bg-primary/5 transition-colors">
-                              <span className="text-[8px] font-black uppercase opacity-40">{event.date ? format(new Date(event.date), 'MMM') : '—'}</span>
-                              <span className="text-xl font-black">{event.date ? format(new Date(event.date), 'dd') : '—'}</span>
+                              <span className="text-[8px] font-black uppercase opacity-40">{dateLabel?.month || '—'}</span>
+                              <span className="text-xl font-black">{dateLabel?.day || '—'}</span>
                             </div>
                             <div className="flex-1 p-4 flex flex-col justify-center min-w-0">
                               <div className="flex items-center justify-between gap-2 overflow-hidden">
@@ -1598,7 +1331,7 @@ export default function FamilyPage() {
                                 <p className="text-[9px] font-bold text-muted-foreground flex items-center gap-1.5 truncate">
                                   <Users className="h-2.5 w-2.5 opacity-40" /> {team?.name || 'Team'}
                                 </p>
-                                <span className="text-[9px] font-black text-foreground/80 whitespace-nowrap ml-4">{event.startTime || 'TBD'}</span>
+                                <span className="text-[9px] font-black text-foreground/80 whitespace-nowrap ml-4"><span>{formatActivityTime(event.startTime, clockMode)}</span><ArrivalLabel event={event}/></span>
                               </div>
                             </div>
                           </div>
@@ -1606,7 +1339,7 @@ export default function FamilyPage() {
                       </Card>
                     );
                   }) : (
-                    <div className="py-8 text-center rounded-[2rem] border-2 border-dashed border-muted/30 bg-muted/5 opacity-50">
+                    <div className="py-8 text-center rounded-4xl border-2 border-dashed border-muted/30 bg-muted/5 opacity-50">
                       <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">Strategic Silence for {child.firstName}</p>
                     </div>
                   )}
@@ -1635,7 +1368,12 @@ export default function FamilyPage() {
             <ChildCard key={child.id} child={child} teams={familyTeams} />
           ))}
           
-          {(!myChildren || myChildren.length === 0) && (
+          {teamPlayers.map(player => <Card key={player.joinedTeamIds?.[0] + '/' + player.id} className="rounded-2xl p-5">
+            <h3 className="text-lg font-bold">{player.firstName}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">{switcherTeams.find(t=>t.id===player.joinedTeamIds?.[0])?.name || 'Team'} · Linked by team staff</p>
+          </Card>)}
+          {playerCount === 0 && (
+            <DismissibleGuide id="first-player">
             <Card className="col-span-full rounded-[3rem] border-4 border-dashed border-muted/30 bg-muted/5 flex flex-col items-center justify-center p-20 text-center animate-in fade-in duration-1000">
               <div className="bg-white p-8 rounded-[2.5rem] shadow-xl mb-6 ring-1 ring-black/5">
                 <Baby className="h-16 w-16 text-primary/40" />
@@ -1648,6 +1386,7 @@ export default function FamilyPage() {
                 Add Player
               </Button>
             </Card>
+            </DismissibleGuide>
           )}
         </div>
       </div>

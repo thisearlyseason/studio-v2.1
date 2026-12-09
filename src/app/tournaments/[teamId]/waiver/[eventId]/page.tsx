@@ -1,5 +1,8 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { SignatureConsent } from '@/components/legal/signature-consent';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { LeagueRegistrationConfig, TeamEvent } from '@/components/providers/team-provider';
@@ -41,6 +44,7 @@ import { TOURNAMENT_DEFAULT_WAIVER } from '@/lib/registration-waiver-text';
 import { calendarEventDate } from '@/lib/calendar-event-date';
 
 export default function PublicTournamentWaiverPage() {
+  const clockMode = useClockFormat();
   const { teamId, eventId } = useParams();
   const { user } = useUser();
 
@@ -48,6 +52,7 @@ export default function PublicTournamentWaiverPage() {
   const [coachName, setCoachName] = useState('');
   const [signDate, setSignDate] = useState('');
   const [registrationCode, setRegistrationCode] = useState('');
+  const [consent, setConsent] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSigned, setIsSigned] = useState(false);
@@ -73,7 +78,7 @@ export default function PublicTournamentWaiverPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTeam || !coachName || !signDate || !agreed || isSubmitting) return;
+    if (!consent || !selectedTeam || !coachName || !signDate || !agreed || isSubmitting) return;
 
     setIsSubmitting(true);
     setSubmitError('');
@@ -82,7 +87,7 @@ export default function PublicTournamentWaiverPage() {
       if (!token) throw new Error('Sign in with an authorized squad staff account to continue.');
       const response = await fetch('/api/public/portals/action', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ kind: 'tournament', action: 'waiver', teamId, eventId, teamName: selectedTeam, signer: coachName, signedDate: signDate, signatureTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, registrationCode, expectedVersion: config?.form_version, expectedHash: config?.config_hash }),
+        body: JSON.stringify({ kind: 'tournament', action: 'waiver', teamId, eventId, teamName: selectedTeam, signer: coachName, signedDate: signDate, consentVersion: ESIGN_CONSENT_VERSION, signatureTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, registrationCode, expectedVersion: config?.form_version, expectedHash: config?.config_hash }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Verification failed.');
@@ -119,7 +124,7 @@ export default function PublicTournamentWaiverPage() {
             <p className="text-[10px] font-black uppercase text-primary">Certified Receipt</p>
             <p className="text-sm font-bold">Squad: {selectedTeam}</p>
             <p className="text-sm font-bold">Signer: {coachName}</p>
-            <p className="text-[10px] font-medium opacity-60">Timestamp: {format(new Date(), 'MMM d, yyyy h:mm a')}</p>
+            <p className="text-[10px] font-medium opacity-60">Timestamp: {format(new Date(), (clockMode === '24' ? 'MMM d, yyyy HH:mm' : 'MMM d, yyyy h:mm a'))}</p>
           </div>
           <p className="text-xs font-medium text-muted-foreground mt-8">Your squad is now officially cleared for participation in <strong>{event.title}</strong>.</p>
         </Card>
@@ -168,7 +173,7 @@ export default function PublicTournamentWaiverPage() {
         </div>
 
         <Card className="rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5">
-          <div className="h-2 bg-primary w-full" />
+
           <form onSubmit={handleSubmit}>
             <CardHeader className="p-8 lg:p-10 pb-4">
               <div className="flex items-center gap-4 mb-4">
@@ -258,11 +263,12 @@ export default function PublicTournamentWaiverPage() {
               )}
             </CardContent>
 
-            <CardFooter className="p-8 lg:p-10 pt-0">
+            <SignatureConsent checked={consent} onChange={setConsent} />
+          <CardFooter className="p-8 lg:p-10 pt-0">
               <Button 
                 type="submit" 
                 className="w-full h-16 rounded-2xl text-lg font-black shadow-xl shadow-primary/20 active:scale-95 transition-all"
-                disabled={!selectedTeam || !coachName || !signDate || !registrationCode || !agreed || isSubmitting}
+                disabled={!consent || !selectedTeam || !coachName || !signDate || !registrationCode || !agreed || isSubmitting}
               >
                 {isSubmitting ? <Loader2 className="h-6 w-6 animate-spin" /> : "Verify & Sign Legally"}
               </Button>

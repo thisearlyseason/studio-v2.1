@@ -1,6 +1,9 @@
+import bracketArticles from './sports-hub-bracket-articles.json';
+import { FIELD_GUIDES } from './sports-hub-field-guides';
+import { withArticlePrimarySources } from './sports-hub-article-sources';
 import { PARENT_ARTICLES } from './sports-hub-parent-articles';
 import { YOUTH_ARTICLES } from './sports-hub-youth-articles';
-import { EXPANDED_ARTICLES } from './sports-hub-expanded-articles';
+import { prepareArticleCatalog } from './sports-hub-article-editorial';
 
 export interface Article {
   id: string;
@@ -12,6 +15,7 @@ export interface Article {
   author: { name: string; title: string };
   readingTime: number;
   publishedAt: string;
+  updatedAt?: string;
   seoTitle?: string;
   seoDescription?: string;
   isFeatured: boolean;
@@ -46,11 +50,11 @@ const AUTHORS = {
 
 // ─── Articles Database ────────────────────────────────────────────────────────
 
-export const ARTICLES_DB: Record<string, Article> = {
+const ARTICLE_SEEDS: Record<string, Article> = {
 
+  ...FIELD_GUIDES,
   ...PARENT_ARTICLES,
   ...YOUTH_ARTICLES,
-  ...EXPANDED_ARTICLES,
 
   'building-championship-culture': {
     id: 'building-championship-culture',
@@ -288,7 +292,7 @@ Before you build any schedule, audit your venue capacity:
 - Divide into 8 pools of 4 teams
 - Each team plays 3 pool games (guaranteed)
 - Top 2 from each pool advance to a 16-team single-elimination bracket (4 more rounds)
-- Total games: 24 pool + 15 bracket = 39 games
+- Total games: 48 pool + 15 bracket = 63 games
 
 ### Field and Time Block Planning
 
@@ -327,7 +331,7 @@ Publish seeds at least 1 week before the tournament so teams can review and rais
 
 ## Phase 3: Referee Coordination (3 Weeks Out)
 
-A 32-team tournament with 39 games needs significant officiating coverage. Plan for:
+A 32-team tournament with 63 games needs significant officiating coverage. Plan for:
 - **2–3 referees per game** depending on sport
 - **3–5 backup officials** for no-shows
 - **Clear payment and scheduling system**
@@ -523,7 +527,7 @@ Good parent communication is the foundation of a drama-free season. Invest 20 mi
 
 We teach footwork. We teach mechanics. We run drills until movements are automatic. But most coaches never formally teach athletes how to manage their inner world during competition.
 
-Yet research consistently shows that **mental skills account for 50–90% of performance** at high levels of athletic competition, where physical abilities are roughly equal across competitors.
+Mental preparation deserves deliberate practice alongside physical skills. A coach can teach focus and preparation without assigning an unsupported percentage of performance to either.
 
 The good news: mental performance skills are trainable, teachable, and highly transferable to life beyond sports.
 
@@ -1234,7 +1238,7 @@ A healthy youth sports program has multiple revenue streams. No single source sh
 
 ## Revenue Stream 1: Registration Fees
 
-This is your primary and most reliable revenue source. Calculate fees based on actual costs plus a 15–20% reserve:
+Registration fees cover the league’s planned operating costs. Calculate fees based on actual costs plus a 15–20% reserve:
 
 **What to include in your fee calculation:**
 - Field/facility rental
@@ -1571,7 +1575,7 @@ Key features coaches consistently highlight:
 - Data export for rosters and emergency contacts
 - Medical waiver and consent form management
 
-**Implementation tip:** Move to digital registration before anything else. Programs that digitize registration report saving 15–25 hours of administrative time per season.
+**Implementation tip:** Move to digital registration before anything else. Record the time staff spend entering forms, following up on missing answers and reconciling payments before and after the change.
 
 ### 3. Scheduling and Bracket Management
 
@@ -1629,13 +1633,9 @@ For critical operations (game-day emergency contacts, first aid), do not rely ex
 
 ## The Return on Investment
 
-Programs that adopt purpose-built sports management technology consistently report:
-- 50–70% reduction in administrative communication time
-- Higher parent satisfaction scores
-- Improved athlete attendance and engagement
-- Significantly reduced coach and administrator burnout
+Review one team’s registration and communication work over a defined four-week pilot. Record the number of families, missing forms, support questions and staff minutes spent on the same tasks.
 
-The technology investment pays for itself — not just in dollars, but in the time and energy you can redirect to the work that actually matters.`,
+Compare the pilot with the program’s previous process and record what changed. Software fees, setup time and extra tools belong in the comparison. The Squad does not promise a particular time saving or participation outcome.`,
   },
 
   'tournament-bracket-formats': {
@@ -1696,7 +1696,7 @@ Format selection is a design decision that directly affects athlete experience, 
 
 **The math:**
 - Number of games = (2N - 1) or (2N - 2) depending on if a bracket reset is used in the final
-- For 16 teams: approximately 28–30 games
+- For 16 teams: 30 games without a championship reset, or 31 with a reset
 - Requires approximately twice the time and field resources of single elimination
 
 **Structure:**
@@ -2171,7 +2171,7 @@ By Week 2 of competition, every athlete should have a written development plan w
 - Protect key athletes' health heading toward the playoff run
 
 **Mid-season coaching focus:**
-This is when athletes have enough experience with your system to handle a second level of instruction. Your base offense or defense is now automatic — now you can install wrinkles, special situations, and adjustments that were not possible earlier.
+Once athletes can run the base offense or defense without reminders, coaches can introduce one adjustment at a time. Practise the adjustment in a game situation before adding another.
 
 **The mid-season culture check:**
 Schedule a team meeting in Week 6–7 specifically to revisit your team's values. Ask players to self-evaluate (anonymously if needed) on how well the team is living its stated values.
@@ -2286,7 +2286,7 @@ If the behavior continues: Formal warning. Two more offenses: asked not to atten
 
 **The behavior:** Parent berates referees verbally during games. May include profanity, personal insults, or threatening behavior.
 
-This is a code-of-conduct violation, not a communication preference issue. Handle it formally:
+When a spectator verbally abuses a referee, use the league’s conduct procedure:
 
 1. **Immediately:** Ask a volunteer to inform the parent that this behavior is a code-of-conduct violation.
 2. **If it continues:** Formally ask the parent to leave the viewing area.
@@ -2708,7 +2708,7 @@ These moments — not the game results — are what athletes remember 10 years l
     seoDescription: 'Introduction to sport psychology for coaches. Learn about arousal control, motivation theory, confidence building, and flow state to maximize athlete performance.',
     isFeatured: false,
     section: 'Coaching',
-    content: `## Why Sport Psychology Matters for Every Coach
+    content: `## What does sport psychology help a coach understand?
 
 Sport psychology is the scientific study of how psychological factors affect athletic performance and how participation in sport affects psychological well-being. Understanding even the basics will change how you structure practices, deliver feedback, manage game-day emotions, and develop athletes across their full potential.
 
@@ -2851,7 +2851,7 @@ For equipment assigned to individual athletes, each athlete signs for equipment 
 - Expected return date (end of season)
 - Replacement cost if lost or damaged beyond normal wear
 
-This simple step dramatically reduces equipment loss.
+A signed checkout sheet tells the equipment manager whom to contact when a bag is missing on return day.
 
 **Return procedure at season end:**
 - Inspect all returned equipment
@@ -2922,7 +2922,7 @@ For teams with 15+ athletes, designate an equipment manager — either a paid ju
 3. Verify medical kit is stocked
 4. Flag anything that needs attention before next practice
 
-This simple role pays for itself in equipment savings within one season.`,
+The equipment manager can use the weekly check to arrange a repair before the next practice.`,
   },
 
   'digital-registration-systems': {
@@ -2949,7 +2949,7 @@ Paper registration feels free. It is not. The true cost includes:
 - Physical storage and retrieval overhead
 - No searchable data for historical reference
 
-Studies of youth sports organizations that transitioned from paper to digital registration report saving **15–25 administrative hours per season**.
+A program can assess the change by recording registration work before and after adopting the new process. Keep the number of registrations and the tasks measured alongside the time record.
 
 ## Step 1: Choosing the Right Platform
 
@@ -3062,7 +3062,7 @@ Most programs see a 70–80% reduction in administrative registration work in th
     section: 'Tournament Management',
     content: `## The Official Shortage Crisis
 
-The United States Soccer Federation reported losing over 40% of its registered referees between 2018 and 2023. Similar trends exist across virtually every youth sport. The primary cited reason: verbal abuse from coaches and parents.
+An event depends on having enough appropriately qualified officials. A referee development plan should address recruitment, certification, mentoring and the conduct standards officials can expect at the venue.
 
 Tournament directors who understand this context and respond with genuine referee development programs are building one of the most valuable assets in youth sports: a reliable, experienced officiating pool.
 
@@ -3194,17 +3194,17 @@ In a sport ecosystem starving for officials, this investment differentiates your
     seoDescription: 'Complete post-season evaluation framework for coaches and program administrators. Learn how to review your season, gather feedback, and make meaningful improvements.',
     isFeatured: false,
     section: 'Coaching',
-    content: `## The Most Skipped — and Most Important — Part of the Season
+    content: `## What is a post-season review?
 
-Post-season review is universally acknowledged as important. It is almost universally rushed, superficial, or skipped entirely.
+A post-season review is a meeting where coaches use the season’s results and feedback to decide what to change before the next practice cycle.
 
-The team finishes its last game, the season ends with a celebration or a loss, and within days everyone moves on. Next season begins with the same unresolved issues, the same structural weaknesses, the same coaching blind spots.
+Before players leave for the off-season, ask them which practice activity helped most and when they felt unprepared. Record the answers alongside your game notes.
 
 Programs that systematically learn from each season compound their improvement over time. Programs that do not repeat their mistakes.
 
 ## The 72-Hour Rule: Start While It's Fresh
 
-Begin your post-season review within 72 hours of your final game. The insights you have now — while the season's patterns are fresh, while you still feel the things that frustrated you — are more valuable than any review conducted three months later.
+Begin your post-season review within 72 hours of your final game. Write down one decision you would repeat and one you would change. Include the game or practice where you saw the result.
 
 **What to capture immediately:**
 - What were the 3 biggest performance problems this season?
@@ -3264,7 +3264,7 @@ How did the program run as an organization?
 
 ### Part 4: Coaching Self-Evaluation
 
-This is the hardest part — honest self-assessment. The most effective coaches ask themselves the same questions they would ask their athletes.
+A post-season coaching review starts with the coach’s own decisions. Ask which practice changes helped players and which changes fell short.
 
 **Coaching self-evaluation questions:**
 1. Did I coach each athlete as an individual, or did I default to a one-size-fits-all approach?
@@ -3296,7 +3296,7 @@ Maintain a living document that accumulates your post-season reviews year over y
 - Development trajectories of individual athletes
 - Operational improvements that worked
 
-This document becomes your most valuable program asset — a memory that does not fade, a record that shows your program's evolution, and a foundation that makes every new season start from a higher baseline.
+A season review gives the incoming coach a record of what changed and why. At the next planning meeting, compare the previous season’s open actions with current priorities.
 
 The programs that improve the fastest are not those with the most resources. They are the ones who learn the most systematically.`,
   },
@@ -3616,7 +3616,7 @@ Build a constraint map — a table or calendar with all hard blocks marked — b
 
 Build backwards: mark your end-of-season date, block backward to mark playoff windows, place rest weeks (one every 4–5 weeks), fill regular season games in remaining windows, then build the practice schedule around games.
 
-This ensures rest is built in rather than squeezed in.
+Blocking rest weeks before booking games gives coaches and families a predictable break.
 
 ## The 72-Hour Notification Rule
 
@@ -3968,7 +3968,7 @@ Ask yourself honestly: *When my child has a poor performance, am I concerned abo
 
 The pressure from a parent's ego — even communicated subtly — is psychologically toxic for developing athletes. Your child needs to know your love is completely unconditional. A missed shot, a bad game, or a season on the bench doesn't change how you see them.
 
-That is the most developmental thing you can give them.`,
+After a difficult game, a parent can show that support by asking what their child would like to talk about.`,
   },
 
   // ─── NEW: Nutrition ───────────────────────────────────────────────────────────
@@ -5070,7 +5070,7 @@ Before designing your registration form, understand who's completing it. In most
 - Has a long list of other administrative tasks
 - Will become a negative word-of-mouth generator if the process is frustrating
 
-They want three things: **fast, clear, and confident** (confidence that the registration was received and processed correctly).
+Parents completing registration need a short form, a clear fee and confirmation that their registration went through.
 
 ## The Ideal Registration Form
 
@@ -5422,7 +5422,7 @@ The best ceremonies feel effortless. That effortlessness is the result of detail
 
 Most youth sports organizations don't have a volunteer program. They have volunteer dependency — a constant scramble to fill last-minute roles through social media posts and personal favors, a rotating cast of inconsistently trained helpers, and a handful of burned-out parents doing most of the work.
 
-This is not a volunteer problem. It's a systems problem. Volunteers want to help. They simply need to know what help is needed, how to provide it, and that their contribution is valued.
+A volunteer coordinator can make an empty shift easier to fill by naming the job, the time commitment and the person running it. After the shift, tell the volunteer what their work made possible.
 
 Building a real volunteer program transforms this dynamic. It creates reliability, builds community, and reduces the administrative burden on coaches and directors.
 
@@ -5683,7 +5683,7 @@ Your inventory data is your budget data. When you know what you have, its condit
 - Items to replace within 2 seasons: [count] items, estimated cost: $X
 - Recommended new purchases: [items] for [reason]
 
-This level of documentation is far more persuasive to administrators or board members than "we need more equipment."
+An itemized replacement request shows the board which items are damaged, how much replacement costs and which purchases can wait.
 
 ## Athlete Responsibility Agreements
 
@@ -5830,7 +5830,7 @@ State your philosophy:
 - How do you handle developing players vs. experienced players?
 - What's the process for athletes who want to discuss their role?
 
-This conversation prevents most mid-season conflicts about playing time. Athletes and parents who understand the decision-making framework may not always like decisions, but they have context for them.
+Explaining the playing-time policy at the first meeting gives families a shared reference when a question arises later in the season. Athletes and parents who understand the decision-making framework may not always like decisions, but they have context for them.
 
 ### Season Overview (10 minutes): Where We're Going
 
@@ -6277,7 +6277,7 @@ Keep an incident log for every tournament. For each conflict:
 - Action taken
 - Outcome
 
-This log protects you legally, improves future tournament planning, and provides documentation if a conflict resurfaces.`,
+A tournament incident log records what staff observed, what decision was made and who handled follow-up. Review repeat incidents when planning the next event.`,
   },
 
   'tournament-volunteer-coordination': {
@@ -6298,7 +6298,7 @@ This log protects you legally, improves future tournament planning, and provides
 
 The best tournaments have an invisible infrastructure. Everything works. Lines move quickly. Questions get answered. Problems get solved. The athletes focus entirely on competing.
 
-That infrastructure is your volunteer team. Inadequately coordinated volunteers create the opposite: bottlenecks, confusion, and a tournament director running in 15 directions simultaneously.
+Tournament volunteers keep registration, directions and game-day handoffs moving. Give each station a lead so routine questions reach the person who can answer them.
 
 ## How Many Volunteers Do You Need?
 
@@ -6684,7 +6684,7 @@ At each scoring station, post a laminated quick reference card:
 - How to record a forfeit
 - How to handle a score correction
 
-This card saves minutes of confusion when scorekeepers encounter edge cases they didn't train for.
+A scorer’s reference card lets a volunteer check the procedure for a forfeit or a correction during a stoppage.
 
 ## Verification Protocol
 
@@ -6693,7 +6693,7 @@ Before a scorekeeper submits any final score, they should:
 2. Get verbal confirmation from each coach
 3. Then submit
 
-This two-step verification eliminates the most common scorekeeper errors and gives coaches an immediate opportunity to flag discrepancies.
+Reading the score back to both coaches gives them a chance to flag a discrepancy before the scorer submits the result.
 
 ## Quality Control
 
@@ -7716,7 +7716,7 @@ After 30 minutes on their first shift, check in briefly:
 - "Is there anything you need that you don't have?"
 - "Here's what's going well..."
 
-This brief check-in catches problems before they compound and shows the volunteer their presence was noticed.
+A coordinator who checks in during a volunteer’s first shift can spot a missing roster or unclear instruction while there is still time to help.
 
 ## End-of-Shift Debrief
 
@@ -7748,7 +7748,7 @@ Document your onboarding process so any staff member can run it consistently. Cr
 
 Most sports programs handle equipment purchasing reactively: something breaks or runs out, someone makes a quick purchase, there's no record, and next season no one knows what was bought, why, or whether it's still in the closet.
 
-This reactive approach costs programs significantly more than a planned approach. Equipment bought in bulk costs less per unit. Equipment ordered in advance isn't rush-ordered at premium prices. Equipment tracked and maintained lasts longer.
+An equipment inventory helps the manager compare replacement quotes before an item is needed. Include delivery fees and storage space when comparing a bulk order with smaller purchases.
 
 ## Step 1: Equipment Audit Before Ordering
 
@@ -8409,7 +8409,7 @@ At the end of each month, review your post-practice ratings. Look for:
 - **High-scoring patterns:** What types of sessions consistently produce high engagement?
 - **Drill quality trends:** Which drills you use produce the best athlete response?
 
-These patterns tell you where to invest your practice design energy.
+Compare drill notes across sessions before changing the practice plan. Keep activities that give athletes more chances to make the decision you want them to practise.
 
 ## Athlete Feedback
 
@@ -8708,13 +8708,13 @@ After a drill or game sequence, ask athletes what they saw rather than telling t
 - "What options were available? Which one did you choose and why?"
 - "If you had another chance at that moment, would you make the same decision?"
 
-This develops the habit of perceptual reading, not just physical execution.
+Asking about the defender helps the athlete explain what they noticed before choosing a pass.
 
 ### 3. Freeze Frame
 
 During practice, freeze the action at a key decision moment. Ask the player in possession: "What do you see? What are your options? What would you do?" Then let play continue.
 
-This is time-consuming but enormously effective for developing decision-making awareness.
+A short freeze gives the ball carrier time to name an option. Restart from the same position so the player can try that decision.
 
 ### 4. Film Sessions
 
@@ -8733,7 +8733,7 @@ For each position/role in your system, develop a set of game-situation cue-respo
 
 Example: "When you receive the ball with a defender on your back and a teammate making a run behind the defense, the right response is to lay it off first-time rather than turn."
 
-These discussions build tactical knowledge that athletes can apply when they recognize the situation in a game.
+When discussing a scouting example, name the defender’s position and the available teammate. Ask which detail would make a different pass the better choice.
 
 ## Developing "Field Vision" Specifically
 
@@ -9090,7 +9090,7 @@ The application changes. The principles don't.`,
 
 Youth sports debates often frame fun and winning as opposing values — you're either a fun-first program that doesn't care about winning, or a winning-first program that's all business. Coaches feel pressure to choose a side.
 
-This framing is wrong. The most effective youth sports programs are also among the most enjoyable. Research on intrinsic motivation, long-term athlete development, and youth sports dropout consistently shows that enjoyment, mastery, and connection — not winning or losing — are the primary drivers of athletic engagement.
+Youth coaches can build practice around both enjoyment and competition. Ask athletes which activities made them want another turn. Research on intrinsic motivation, long-term athlete development, and youth sports dropout consistently shows that enjoyment, mastery, and connection — not winning or losing — are the primary drivers of athletic engagement.
 
 Programs that create these conditions develop better athletes and win more. Fun and winning are aligned objectives, not competing ones.
 
@@ -9106,7 +9106,7 @@ Surveys of youth athletes consistently show that "fun" in sports is not about go
 
 **Notice what's missing:** Winning is not in the top 5 factors of youth athlete enjoyment. Perceived competence, belonging, and challenge are.
 
-This doesn't mean wins don't matter — competitive success feels good. But it's a consequence of an engaging environment, not the driver of one.
+Players can enjoy winning and still value other parts of the game. Ask about a challenging play or a moment of teamwork as well as the final score.
 
 ## What Kills Fun (And Drives Dropout)
 
@@ -9163,7 +9163,7 @@ The goal of in-season conditioning is not fitness improvement — it's maintenan
 
 Fitness gains from preseason training are maintained with minimal stimulation — roughly 1–2 training sessions per week at sufficient intensity. Volume (total work) can be dramatically reduced without losing fitness, as long as intensity is maintained.
 
-This is the key insight: **reduce volume, maintain intensity.**
+During a taper, coaches reduce the total training volume and plan which familiar efforts to retain.
 
 A common mistake: reducing intensity (going easy) to avoid fatigue. This accelerates deconditioning. The correct approach is reducing total volume (fewer sets, shorter sessions, lower frequency) while preserving the intensity that maintains adaptation.
 
@@ -9636,6 +9636,13 @@ Travel, rain delays, schedule changes — pre-game routines get disrupted. Prepa
 The athletes who adapt most gracefully to disruption are those who know which elements of their routine are essential and which are nice-to-have.`,
   },
 
+};
+
+export const ARTICLES_DB: Record<string, Article> = {
+  ...bracketArticles,
+  ...Object.fromEntries(
+    Object.entries(prepareArticleCatalog(ARTICLE_SEEDS)).map(([slug, article]) => [slug, withArticlePrimarySources(article)]),
+  ),
 };
 
 // ─── Convenience List ─────────────────────────────────────────────────────────

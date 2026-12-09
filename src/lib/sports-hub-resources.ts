@@ -39,6 +39,8 @@ export interface Resource {
   videoUrl?: string;
   downloadUrl?: string;
   portraitDownloadUrl?: string;
+  /** Populate only with a confirmed credit and a published contributor page. */
+  reviewer?: { name: string; url: string; profiles?: string[] };
   /** YouTube channel or creator credit shown on video resources */
   videoCredit?: string;
   /** Internal viewer slug — all non-video resources use /sports-hub/resources/[id] */
@@ -2463,6 +2465,7 @@ Start at comfortable speed and increase over 2–3 weeks. Once you can complete 
 ];
 
 export const RESOURCES_BY_TYPE = {
+  'practice-template': RESOURCES.filter(r => r.type === 'practice-template'),
   'score-sheet': RESOURCES.filter(r => r.type === 'score-sheet'),
   'practice-plan': RESOURCES.filter(r => r.type === 'practice-plan'),
   'drill': RESOURCES.filter(r => r.type === 'drill'),

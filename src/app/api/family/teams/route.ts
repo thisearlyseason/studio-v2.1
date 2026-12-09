@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   try {
     const profile = await adminDb.collection('users').doc(auth.uid).get();
     const role = String(profile.data()?.role || auth.role || '').toLowerCase();
-    if (!FAMILY_ROLES.has(role)) {
+    if (!FAMILY_ROLES.has(role) && (role === 'youth_player' || !(await adminDb.collection('verified_family_guardians').doc(auth.uid).get()).exists)) {
       return NextResponse.json({ error: 'Family access required.' }, { status: 403 });
     }
 

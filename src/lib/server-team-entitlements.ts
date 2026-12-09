@@ -1,5 +1,7 @@
+import { currentSeasonWorkspace } from '@/lib/server-current-season';
+import { isBillableSquadSeat } from '@/lib/team-seat-policy';
 import { adminDb } from '@/lib/firebase-admin';
-import { isEntitledSubscriptionStatus } from '@/lib/subscription-seat-policy';
+import { hasCurrentPaidSubscription } from '@/lib/native-billing/entitlements';
 
 export { isEntitledSubscriptionStatus } from '@/lib/subscription-seat-policy';
 
@@ -32,24 +34,18 @@ function isActiveMembership(data: FirebaseFirestore.DocumentData | undefined): b
 }
 
 async function hasTeamMembership(
-  teamId: string,
+  members: FirebaseFirestore.CollectionReference,
   userId: string,
   directMembership: FirebaseFirestore.DocumentSnapshot
 ): Promise<boolean> {
   if (directMembership.exists && isActiveMembership(directMembership.data())) return true;
 
   const [userMembership, parentMembership] = await Promise.all([
-    adminDb
-      .collection('teams')
-      .doc(teamId)
-      .collection('members')
+    members
       .where('userId', '==', userId)
       .limit(10)
       .get(),
-    adminDb
-      .collection('teams')
-      .doc(teamId)
-      .collection('members')
+    members
       .where('parentId', '==', userId)
       .limit(10)
       .get(),
@@ -92,7 +88,7 @@ async function resolvePaidEntitlement(
     team.isPro === true &&
     PAID_PLAN_TYPES.has(team.planId || '') &&
     PAID_PLAN_TYPES.has(entitlementUser.plan_type || '') &&
-    isEntitledSubscriptionStatus(entitlementUser.subscription_status)
+    hasCurrentPaidSubscription(entitlementUser)
   );
 }
 
@@ -101,10 +97,11 @@ export async function getPaidTeamFeatureAccess(
   teamId: string,
   isSuperAdmin: boolean
 ): Promise<PaidTeamFeatureAccess> {
+  const members = (await currentSeasonWorkspace(teamId)).collection('members');
   const [teamSnapshot, userSnapshot, memberSnapshot] = await Promise.all([
     adminDb.collection('teams').doc(teamId).get(),
     adminDb.collection('users').doc(userId).get(),
-    adminDb.collection('teams').doc(teamId).collection('members').doc(userId).get(),
+    members.doc(userId).get(),
   ]);
   if (!teamSnapshot.exists) {
     return { allowed: false, paid: false, status: 404, error: 'Team not found.' };
@@ -133,7 +130,7 @@ export async function getPaidTeamFeatureAccess(
       error: 'Externally billed features are unavailable in demo workspaces.',
     };
   }
-  const hasMembership = await hasTeamMembership(teamId, userId, memberSnapshot);
+  const hasMembership = await hasTeamMembership(members, userId, memberSnapshot);
   const hasAccess =
     isSuperAdmin ||
     team.ownerUserId === userId ||
@@ -172,10 +169,11 @@ export async function getTeamFinanceAccess(
   isSuperAdmin: boolean,
   requirePaid: boolean
 ): Promise<TeamFinanceAccess> {
+  const members = (await currentSeasonWorkspace(teamId)).collection('members');
   const [teamSnapshot, userSnapshot, memberSnapshot] = await Promise.all([
     adminDb.collection('teams').doc(teamId).get(),
     adminDb.collection('users').doc(userId).get(),
-    adminDb.collection('teams').doc(teamId).collection('members').doc(userId).get(),
+    members.doc(userId).get(),
   ]);
   if (!teamSnapshot.exists) {
     return { allowed: false, paid: false, status: 404, error: 'Team not found.' };
@@ -264,4 +262,16 @@ export async function getTeamFinanceAccess(
 
 export function isPaidPlanType(planType: unknown): boolean {
   return typeof planType === 'string' && PAID_PLAN_TYPES.has(planType);
+}
+
+export function availableTeamPlan(
+  owner: FirebaseFirestore.DocumentData,
+  ownedTeams: FirebaseFirestore.QueryDocumentSnapshot[],
+  targetId: string,
+): { planId: string } | { error: 'NO_PAID_PLAN' | 'NO_SEATS' } {
+  if (!isPaidPlanType(owner.plan_type) || !hasCurrentPaidSubscription(owner)) return { error: 'NO_PAID_PLAN' };
+  const capacity = Number(owner.team_limit ?? owner.proTeamLimit ?? 1);
+  const used = ownedTeams.filter(team => team.id !== targetId && team.data().isPro === true && isBillableSquadSeat(team.data())).length;
+  if (!Number.isSafeInteger(capacity) || capacity <= used) return { error: 'NO_SEATS' };
+  return { planId: owner.plan_type };
 }

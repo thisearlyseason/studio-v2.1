@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import {
   clearLeagueSchedule,
+  rescheduleLeagueFixture,
   configureLeagueSchedule,
   deployLeagueSchedule,
   mutateLeagueScheduleGame,
@@ -38,6 +39,11 @@ export async function POST(request: NextRequest) {
     );
     if (limited) return limited;
 
+    if (body.action === 'reschedule') {
+      if (!body.game || typeof body.game !== 'object' || Array.isArray(body.game)) return NextResponse.json({error:'A fixture is required.'},{status:400});
+      const result = await rescheduleLeagueFixture({requestId:String(body.requestId || ''),expectedVersion:Number(body.expectedVersion),leagueId:String(body.leagueId || ''),actor:{uid:auth.uid,role:auth.role,signInProvider:auth.signInProvider},game:body.game as Record<string,unknown>});
+      return NextResponse.json(result);
+    }
     if (body.action === 'remove-team') {
       await removeLeagueTeamMembership({
         requestId: String(body.requestId || ''), expectedVersion: Number(body.expectedVersion),

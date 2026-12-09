@@ -1,6 +1,8 @@
 
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { usePublicPortal } from '@/hooks/use-public-portal';
@@ -12,8 +14,10 @@ import { format, parseISO } from 'date-fns';
 import { PortalStatus } from '@/components/public/PortalStatus';
 import { calculateTournamentStandings } from '@/lib/tournament-standings';
 import TournamentBracket from '@/components/TournamentBracket';
+import CompetitionController from '@/components/tournaments/CompetitionController';
 
 export default function PublicSpectatorHub() {
+  const clockMode = useClockFormat();
   const { teamId, eventId } = useParams();
   const portalUrl = teamId && eventId ? `/api/public/portals?kind=tournament&teamId=${encodeURIComponent(teamId as string)}&eventId=${encodeURIComponent(eventId as string)}` : null;
   const { data: event, isLoading: loading, error, status, retry } = usePublicPortal<any>(portalUrl);
@@ -21,6 +25,8 @@ export default function PublicSpectatorHub() {
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-muted/30"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
 
   if (!event || !event.isTournament) return <PortalStatus status={status ?? (event ? 404 : null)} message={error} onRetry={retry} title={status === 404 || event ? 'Hub Not Active' : undefined} />;
+
+  if (event.workspaceVersion === 2) return <CompetitionController teamId={String(teamId)} eventId={String(eventId)} publicView readOnly />;
 
   const standingTeams = event.tournamentTeamsData?.length
     ? event.tournamentTeamsData
@@ -71,7 +77,7 @@ export default function PublicSpectatorHub() {
                       {games.map((game: any) => (
                         <Card key={game.id} className="rounded-3xl border-none shadow-md overflow-hidden bg-white ring-1 ring-black/5">
                           <div className="p-5 space-y-4">
-                            <div className="flex justify-between items-center gap-2"><div className="flex gap-2"><Badge variant="outline" className="text-[10px] font-black uppercase border-black/10 px-2 h-5">{game.time}</Badge>{game.playoffDivisionName && <Badge className="text-[9px] font-black uppercase h-5 bg-primary/10 text-primary">{game.playoffDivisionName}</Badge>}</div>{game.isCompleted && <Badge className="text-[10px] font-black uppercase h-5 px-2 bg-black text-white">Final</Badge>}</div>
+                            <div className="flex justify-between items-center gap-2"><div className="flex gap-2"><Badge variant="outline" className="text-[10px] font-black uppercase border-black/10 px-2 h-5">{formatActivityTime(game.time, clockMode)}</Badge>{game.playoffDivisionName && <Badge className="text-[9px] font-black uppercase h-5 bg-primary/10 text-primary">{game.playoffDivisionName}</Badge>}</div>{game.isCompleted && <Badge className="text-[10px] font-black uppercase h-5 px-2 bg-black text-white">Final</Badge>}</div>
                             <div className="grid grid-cols-7 items-center gap-4">
                               <div className="col-span-3 text-right">
                                 <div className="flex items-center justify-end gap-2 mb-1"><p className="font-black text-xs uppercase truncate">{game.team1}</p>{game.winnerId === game.team1 && <CheckCircle2 className="h-4 w-4 text-green-600" />}</div>
@@ -103,7 +109,7 @@ export default function PublicSpectatorHub() {
           <aside className="space-y-8">
             <section className="space-y-4">
               <h2 className="text-xl font-black uppercase tracking-tight">Leaderboard</h2>
-              <Card className="rounded-[2rem] border-none shadow-xl overflow-hidden bg-white ring-1 ring-black/5">
+              <Card className="rounded-4xl border-none shadow-xl overflow-hidden bg-white ring-1 ring-black/5">
                 <CardContent className="p-0">
                   {standings.map((team: any, i: number) => (
                     <div key={team.name} className="flex justify-between items-center px-6 py-5 border-b last:border-0 hover:bg-primary/5 transition-colors">

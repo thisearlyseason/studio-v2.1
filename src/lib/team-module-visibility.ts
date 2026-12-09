@@ -1,5 +1,10 @@
 export const TEAM_MODULE_DEFINITIONS = Object.freeze([
   { key: 'attendance', name: 'Attendance', route: '/events' },
+  { key: 'competition', name: 'League Hub', route: '/competition' },
+  { key: 'leagues', name: 'Leagues', route: '/leagues' },
+  { key: 'tournaments', name: 'Tournaments', route: '/manage-tournaments' },
+  { key: 'scorekeeping', name: 'Scorekeeping', route: '/games' },
+  { key: 'coachTools', name: 'Coach Tools', route: '/coaches-corner' },
   { key: 'equipment', name: 'Equipment', route: '/equipment' },
   { key: 'facilities', name: 'Facilities', route: '/facilities' },
   { key: 'feed', name: 'Feed', route: '/feed' },
@@ -11,7 +16,14 @@ export const TEAM_MODULE_DEFINITIONS = Object.freeze([
 
 export type TeamModuleKey = (typeof TEAM_MODULE_DEFINITIONS)[number]['key'];
 export type LegacyTeamModuleKey = 'roster' | 'playbook' | 'tacticalChat' | 'volunteer' | 'library';
-export type TeamModuleFeatures = Partial<Record<TeamModuleKey | LegacyTeamModuleKey, boolean>>;
+export type ModuleAudience = 'player' | 'parent';
+type ModuleFlags = Partial<Record<TeamModuleKey | LegacyTeamModuleKey, boolean>>;
+export type TeamModuleFeatures = ModuleFlags & { byRole?: Partial<Record<ModuleAudience, ModuleFlags>> };
+
+export function visibleTeamModules(features: TeamModuleFeatures | undefined, isStaff: boolean, isParent: boolean): ModuleFlags | undefined {
+  if (isStaff || !features) return undefined;
+  return { ...features, ...features.byRole?.[isParent ? 'parent' : 'player'] };
+}
 
 export const LEGACY_TEAM_MODULE_DEFINITIONS = Object.freeze([
   { key: 'roster', name: 'Roster', routes: ['/roster'] },
@@ -47,6 +59,7 @@ export function isTeamModuleRouteDisabled(
   pathname: string,
   features: TeamModuleFeatures | undefined,
 ) {
+  if (pathname === '/calendar' || pathname.startsWith('/calendar/')) return features?.attendance === false;
   const definition = TEAM_MODULE_DEFINITIONS.find(
     item => pathname === item.route || pathname.startsWith(`${item.route}/`),
   );

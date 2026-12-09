@@ -1,12 +1,13 @@
 
 "use client";
 
+import { useBlockedAuthors } from '@/components/content-safety';
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Plus, MessageSquare, ChevronRight, Hash, Lock, Sparkles, ShieldAlert, Users, Search, MessageCircle, Radio, UserRoundCheck, Trash2 } from 'lucide-react';
+import { MessageSquare, ChevronRight, Hash, Lock, Sparkles, ShieldAlert, Users, Search, MessageCircle, Radio, UserRoundCheck, Trash2 } from 'lucide-react';
 import { useTeam } from '@/components/providers/team-provider';
 import { 
   Dialog, 
@@ -22,18 +23,18 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy, where, getDocs } from 'firebase/firestore';
+import { useFirestore } from '@/firebase';
+import { collection, doc, onSnapshot, getDocs } from '@/firebase/season-firestore';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
+import { chatActivityDate } from '@/lib/chat-channel-identity';
 import { useAuth } from '@/firebase';
 import { authHeader, getAuthToken } from '@/lib/client-auth';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { isStaffPosition } from '@/lib/staff-position';
-import { chatChannelKey, mergeChatChannels } from '@/lib/chat-channel-identity';
+import { chatChannelKey } from '@/lib/chat-channel-identity';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,6 +54,13 @@ type ChatContext = {
 };
 
 export default function ChatsPage() {
+  const { activeTeam, selectedMembershipTeamId, user } = useTeam();
+  const teamId = activeTeam?.id ?? selectedMembershipTeamId;
+  return <TeamChats key={JSON.stringify([teamId, user?.id])} teamId={teamId} />;
+}
+
+function TeamChats({ teamId }: { teamId: string | null }) {
+  const { isBlocked, isLoading: blocksLoading } = useBlockedAuthors();
   const { activeTeam, setActiveTeam, members, createChat, deleteChat, hideChatForUser, isStaff, isParent, isPlayer, isSuperAdmin, user, teams, isPrimaryClubAuthority, isSchoolMode, isEliteAccount } = useTeam();
   const db = useFirestore();
   const auth = useAuth();
@@ -73,32 +81,37 @@ export default function ChatsPage() {
   const [chatDirectoryError, setChatDirectoryError] = useState('');
   const [pendingChatRemoval, setPendingChatRemoval] = useState<any>(null);
   const [isRemovingChat, setIsRemovingChat] = useState(false);
-  const chatsQuery = useMemoFirebase(() => {
-    if (!activeTeam || !db || !user?.id) return null;
-    return query(
-      collection(db, 'teams', activeTeam.id, 'groupChats'),
-      where('memberIds', 'array-contains', user.id),
-      where('isDeleted', '==', false),
-      orderBy('createdAt', 'desc'),
-    );
-  }, [activeTeam?.id, db, user?.id]);
-  const { data: currentTeamChats } = useCollection(chatsQuery);
+  const [liveChannels, setLiveChannels] = useState<Record<string, any>>({});
+  const scope = JSON.stringify([user?.id, teamId]);
+  useEffect(() => {
+    setLiveChannels({});
+    if (!db || !user?.id) return;
+    let current = true;
+    const stops = authorizedChats.map(channel => {
+      const key = JSON.stringify([scope, chatChannelKey(channel, teamId || '')]);
+      const update = (value: any) => {
+        if (current) setLiveChannels(previous => ({ ...previous, [key]: value }));
+      };
+      return onSnapshot(doc(db, 'teams', channel.teamId, 'groupChats', channel.id),
+        { includeMetadataChanges: true }, snapshot => {
+          const data = snapshot.data();
+          update(!snapshot.metadata.fromCache && data?.memberIds?.includes(user.id) && !data.isDeleted
+            ? { ...data, teamId: channel.teamId, id: channel.id } : null);
+        }, () => update(null));
+    });
+    return () => { current = false; stops.forEach(stop => stop()); };
+  }, [authorizedChats, db, scope, teamId, user?.id]);
   const teamChats = useMemo(() => {
-    const authorizedKeys = new Set(authorizedChats.map(chat => chatChannelKey(chat, activeTeam?.id || '')));
-    const realtimeAuthorized = (currentTeamChats || []).filter(chat =>
-      authorizedKeys.has(chatChannelKey(chat, activeTeam?.id || ''))
-    );
-    const raw = mergeChatChannels(
-      [...authorizedChats, ...realtimeAuthorized].filter(chat => chat.isDeleted !== true),
-      activeTeam?.id || '',
-    ).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const raw = authorizedChats.map(channel =>
+      liveChannels[JSON.stringify([scope, chatChannelKey(channel, teamId || '')])]
+    ).filter(Boolean).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     const withUnread = raw.map(chat => ({
       ...chat,
       unread: Math.max(0, Number(chat.unreadBy?.[user?.id || ''] ?? chat.unread ?? 0)),
     }));
     if (!searchTerm.trim()) return withUnread;
     return withUnread.filter(c => c.name.toLowerCase().includes(searchTerm.toLowerCase()));
-  }, [activeTeam?.id, authorizedChats, currentTeamChats, searchTerm, user?.id]);
+  }, [scope, authorizedChats, liveChannels, searchTerm, teamId, user?.id]);
 
   // Governance: Filter member list based on position
   const filteredMembers = useMemo(() => {
@@ -127,7 +140,7 @@ export default function ChatsPage() {
   }, [members, allStaffMembers, isPrimaryClubAuthority, isStaff, isParent, isPlayer, isSuperAdmin, activeTeam, chatContexts, selectedContextId]);
 
   useEffect(() => {
-    if (!activeTeam?.id || !auth) return;
+    if (!teamId || !auth || !user?.id) return;
     let cancelled = false;
     setIsAuthorizedChatsLoading(true);
     setChatDirectoryError('');
@@ -135,7 +148,7 @@ export default function ChatsPage() {
     getAuthToken(auth)
       .then(token => {
         if (!token) throw new Error('Your session has expired.');
-        return fetch(`/api/teams/chat?teamId=${encodeURIComponent(activeTeam.id)}`, {
+        return fetch(`/api/teams/chat?teamId=${encodeURIComponent(teamId)}`, {
           headers: authHeader(token),
         });
       })
@@ -162,7 +175,7 @@ export default function ChatsPage() {
         if (!cancelled) setIsAuthorizedChatsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [activeTeam?.id, auth]);
+  }, [teamId, auth, user?.id]);
 
   // Fetch coaching staff from all teams for AD/elite organizer
   useEffect(() => {
@@ -200,7 +213,9 @@ export default function ChatsPage() {
     setMounted(true);
   }, []);
 
-  if (!mounted || !activeTeam || (isAuthorizedChatsLoading && !teamChats.length)) {
+  const squad = chatContexts.find(context => context.id === `team:${teamId}`);
+  if (chatDirectoryError && !squad) return <p role="alert">{chatDirectoryError}</p>;
+  if (!mounted || !teamId || !squad || (isAuthorizedChatsLoading && !teamChats.length)) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center animate-pulse">
         <div className="h-12 w-12 bg-primary/10 rounded-full mb-4 flex items-center justify-center">
@@ -215,11 +230,11 @@ export default function ChatsPage() {
     if (!newChatName.trim() || !selectedContextId || isCreatingChat) return;
     setIsCreatingChat(true);
     try {
-      const chatId = await createChat(newChatName, selectedMembers, selectedContextId);
+      const chatId = await createChat(newChatName, selectedMembers, selectedContextId, teamId);
       setIsNewChatOpen(false);
       setNewChatName('');
       setSelectedMembers([]);
-      router.push(`/chats/${chatId}`);
+      router.push(`/chats/${chatId}?teamId=${encodeURIComponent(teamId)}`);
     } finally {
       setIsCreatingChat(false);
     }
@@ -237,12 +252,12 @@ export default function ChatsPage() {
 
   const confirmChatRemoval = async () => {
     if (!pendingChatRemoval || isRemovingChat) return;
-    const targetTeamId = pendingChatRemoval.teamId || activeTeam.id;
+    const targetTeamId = pendingChatRemoval.teamId || teamId;
     setIsRemovingChat(true);
     try {
       if (isStaff) await deleteChat(pendingChatRemoval.id, targetTeamId);
       else await hideChatForUser(pendingChatRemoval.id, targetTeamId);
-      setAuthorizedChats(current => current.filter(chat => chatChannelKey(chat, activeTeam.id) !== chatChannelKey(pendingChatRemoval, activeTeam.id)));
+      setAuthorizedChats(current => current.filter(chat => chatChannelKey(chat, teamId) !== chatChannelKey(pendingChatRemoval, teamId)));
       toast({
         title: isStaff ? 'Channel Deleted' : 'Channel Hidden',
         description: isStaff ? 'The chat was removed for every member.' : 'The chat was removed from your list.',
@@ -298,23 +313,22 @@ export default function ChatsPage() {
         <div className="space-y-1">
           <Badge className="bg-primary/10 text-primary border-none font-black uppercase tracking-widest text-[9px] h-6 px-3">Squad Ops</Badge>
           <h1 className="text-4xl font-black uppercase tracking-tight">Coordination Hub</h1>
-          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">Real-time Tactical Messaging</p>
+          <p className="text-muted-foreground font-bold uppercase tracking-[0.2em] text-[10px] ml-1">Team chat</p>
         </div>
         
         <Dialog open={isNewChatOpen} onOpenChange={setIsNewChatOpen}>
           <DialogTrigger asChild>
-            <Button className="rounded-2xl shadow-xl shadow-primary/20 h-14 px-8 font-black uppercase text-sm active:scale-95 transition-all">
-              <Plus className="h-5 w-5 mr-2" />
-              Establish Channel
+            <Button className="rounded-2xl shadow-xl shadow-primary/20 h-14 px-8 font-black text-sm active:scale-95 transition-all">
+              Start a Chat
             </Button>
           </DialogTrigger>
           <DialogContent className="sm:max-w-md rounded-[2.5rem] border-none shadow-2xl overflow-hidden p-0">
-            <div className="h-2 bg-primary w-full" />
+
             <div className="p-8">
               <DialogHeader>
-                <DialogTitle className="text-3xl font-black tracking-tight uppercase">New Tactical Group</DialogTitle>
+                <DialogTitle className="text-3xl font-black tracking-tight uppercase">New group</DialogTitle>
                 <DialogDescription className="font-bold text-primary/60 uppercase tracking-widest text-[10px]">
-                  Secure coordination for {activeTeam.name}.
+                  Secure coordination for {squad.name}.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-6 py-6">
@@ -356,7 +370,7 @@ export default function ChatsPage() {
                   )}
                   <div className="flex items-center justify-between ml-1">
                     <Label className="text-[10px] font-black uppercase tracking-widest">Enroll Squad Members</Label>
-                    {isParent && !activeTeam.parentChatEnabled && (
+                    {isParent && !activeTeam?.parentChatEnabled && (
                       <Badge variant="outline" className="text-[7px] font-black uppercase border-primary/20 text-primary">Coaches Only</Badge>
                     )}
                   </div>
@@ -397,7 +411,7 @@ export default function ChatsPage() {
                   onClick={handleCreateChat}
                   disabled={!newChatName.trim() || selectedMembers.length === 0 || !selectedContextId || isCreatingChat}
                 >
-                  {isCreatingChat ? 'Authorizing…' : 'Authorize Channel'}
+                {isCreatingChat ? 'Creating…' : 'Create Chat'}
                 </Button>
               </DialogFooter>
             </div>
@@ -405,9 +419,9 @@ export default function ChatsPage() {
         </Dialog>
       </div>
 
-      {isStaff && (
-        <Card className="overflow-hidden rounded-[2rem] border-2 border-primary/20 bg-white shadow-lg">
-          <div className="h-2 bg-primary" />
+      {isStaff && activeTeam && (
+        <Card className="overflow-hidden rounded-4xl border-2 border-primary/20 bg-white shadow-lg">
+
           <CardContent className="p-6 md:p-8">
             <div className="mb-6 flex items-start gap-4">
               <div className="rounded-2xl bg-primary p-3 text-white">
@@ -478,7 +492,7 @@ export default function ChatsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
         <aside className="lg:col-span-1 space-y-6">
-          <Card className="rounded-[2rem] border-none shadow-md ring-1 ring-black/5 bg-white overflow-hidden">
+          <Card className="rounded-4xl border-none shadow-md ring-1 ring-black/5 bg-white overflow-hidden">
             <CardContent className="p-6 space-y-6">
               <div className="space-y-2">
                 <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Search Channels</Label>
@@ -493,7 +507,7 @@ export default function ChatsPage() {
                 </div>
               </div>
               <div className="pt-4 border-t space-y-4">
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Intelligence</p>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-primary">Details</p>
                 <div className="bg-primary/5 p-4 rounded-2xl border border-primary/10 space-y-3">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="h-4 w-4 text-primary" />
@@ -509,23 +523,21 @@ export default function ChatsPage() {
         </aside>
 
         <div className="lg:col-span-3 space-y-4">
-          {teamChats.length > 0 ? teamChats.map((chat) => (
-              <Card key={chatChannelKey(chat, activeTeam.id)} className="hover:border-primary transition-all duration-300 group rounded-3xl border-none shadow-sm hover:shadow-xl ring-1 ring-black/5 hover:ring-primary/20 overflow-hidden bg-white">
+          {teamChats.length > 0 ? teamChats.map((chat) => {
+            const date = chatActivityDate(chat.lastMessageAt, chat.createdAt);
+            return (
+              <Card key={chatChannelKey(chat, teamId)} className="hover:border-primary transition-all duration-300 group rounded-3xl border-none shadow-sm hover:shadow-xl ring-1 ring-black/5 hover:ring-primary/20 overflow-hidden bg-white">
                 <CardContent className="p-3 sm:p-5 flex items-center gap-2 sm:gap-4">
-                  <Link className="flex min-w-0 flex-1 items-center gap-3 sm:gap-5" href={`/chats/${chat.id}?teamId=${encodeURIComponent(chat.teamId || activeTeam.id)}`}>
+                  <Link className="flex min-w-0 flex-1 items-center gap-3 sm:gap-5" href={`/chats/${chat.id}?teamId=${encodeURIComponent(chat.teamId || teamId)}`}>
                   <div className="h-16 w-16 rounded-2xl bg-primary/5 flex items-center justify-center text-primary shrink-0 border border-primary/10 group-hover:bg-primary group-hover:text-white transition-all shadow-inner">
                     <Hash className="h-8 w-8 stroke-[3px]" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between mb-1">
-                      <h3 className="font-black text-xl tracking-tight truncate group-hover:text-primary transition-colors">{chat.name}</h3>
-                      <span className="text-[10px] font-black text-muted-foreground uppercase tracking-widest bg-muted/50 px-2 py-1 rounded-lg">
-                        {chat.lastMessageAt ? format(new Date(chat.lastMessageAt), 'MMMM d, yyyy h:mm a') : 'ACTIVE'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-4">
+                    <h3 className="break-words font-black text-lg leading-tight tracking-tight group-hover:text-primary sm:text-xl">{chat.name || 'Team Chat'}</h3>
+                    {date && <time dateTime={date.toISOString()} className="mt-1 block text-xs text-muted-foreground">{date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</time>}
+                    <div className="flex items-center justify-between gap-4 mt-2">
                       <p className="text-sm text-muted-foreground font-medium truncate pr-6 leading-none">
-                        {chat.lastMessage || 'Channel established. Ready for coordination.'}
+                        {blocksLoading || !chat.lastMessageAuthorId || isBlocked(chat.lastMessageAuthorId) ? 'Open conversation' : chat.lastMessage || 'Channel established. Ready for coordination.'}
                       </p>
                       {chat.unread && chat.unread > 0 && (
                         <div className="bg-primary text-white text-[10px] font-black h-6 w-6 rounded-full flex items-center justify-center shrink-0 shadow-lg shadow-primary/20 animate-in zoom-in duration-300">
@@ -548,9 +560,9 @@ export default function ChatsPage() {
                   </Button>
                 </CardContent>
               </Card>
-          )) : (
+          ); }) : (
             <div className="text-center py-24 bg-muted/10 border-2 border-dashed rounded-[3rem] space-y-6">
-              <div className="bg-white w-20 h-20 rounded-[2rem] flex items-center justify-center mx-auto shadow-xl relative">
+              <div className="bg-white w-20 h-20 rounded-4xl flex items-center justify-center mx-auto shadow-xl relative">
                 <MessageSquare className="h-10 w-10 text-primary opacity-20" />
                 <Sparkles className="absolute -top-2 -right-2 h-8 w-8 text-amber-500 animate-pulse" />
               </div>
@@ -564,7 +576,7 @@ export default function ChatsPage() {
         </div>
       </div>
       <AlertDialog open={Boolean(pendingChatRemoval)} onOpenChange={open => { if (!open && !isRemovingChat) setPendingChatRemoval(null); }}>
-        <AlertDialogContent className="max-w-md rounded-[2rem] p-6 sm:p-8">
+        <AlertDialogContent className="max-w-md rounded-4xl p-6 sm:p-8">
           <AlertDialogHeader>
             <AlertDialogTitle>{isStaff ? 'Delete this channel?' : 'Hide this channel?'}</AlertDialogTitle>
             <AlertDialogDescription>

@@ -1,19 +1,24 @@
+import { squadPageRouteUnavailable } from '@/lib/squad-pages/route-gate';
+import { squadPublicRouteExists, squadPageNotFoundResponse } from '@/lib/squad-pages/route-status';
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import * as admin from 'firebase-admin'
 import { ensureAdminInit } from '@/lib/firebase-admin'
 import { isValidFirestoreDocumentId } from '@/lib/firestore-document-id'
+import { isStoreBlockedPath, isStoreDistribution } from '@/lib/app-distribution'
  
 const PROTECTED_ROOTS = new Set([
   'admin', 'calendar', 'chats', 'club', 'coaches-corner', 'competition',
-  'dashboard', 'drills', 'equipment', 'events', 'facilities', 'family',
+  'dashboard', 'drills', 'equipment', 'events', 'facilities', 'family', 'family-connections',
   'feed', 'files', 'fundraising', 'games', 'manage-tournaments', 'practice',
-  'roster', 'settings', 'team', 'teams', 'volunteers',
+  'payments', 'pricing', 'roster', 'seasons', 'settings', 'subscriptions', 'team', 'teams', 'volunteers',
 ]);
 
 function isProtectedPath(pathname: string) {
+  if (pathname.startsWith('/register/squad/')) return true;
   if (pathname.startsWith('/events/register/')) return false;
   if (pathname === '/leagues' || pathname === '/leagues/') return true;
+  if (pathname === '/leagues/registration' || pathname.startsWith('/leagues/registration/')) return true;
   if (pathname === '/tournaments' || pathname === '/tournaments/') return true;
   const root = pathname.split('/').filter(Boolean)[0] || '';
   return PROTECTED_ROOTS.has(root);
@@ -86,7 +91,10 @@ async function publicProjectionExists(request: NextRequest): Promise<boolean | u
   };
 
   if (isLeagueSpectator) {
-    return (await database().collection('publicLeagueViews').doc(identifier).get()).exists;
+    const db = database();
+    const direct = await db.collection('leagues').doc(identifier).get();
+    const league = direct.exists ? direct : (await db.collection('leagues').where('slug', '==', identifier).limit(1).get()).docs[0];
+    return !!league?.exists && league.data()?.is_active !== false && league.data()?.isArchived !== true && league.data()?.isDeleted !== true;
   }
   if (isLeagueRegistration) {
     const db = database();
@@ -167,7 +175,7 @@ async function publicProjectionExists(request: NextRequest): Promise<boolean | u
 }
 
 function shouldNoIndex(pathname: string) {
-  return isProtectedPath(pathname) ||
+  return isProtectedPath(pathname) || pathname.startsWith('/invitation/') || pathname.startsWith('/join-team/') ||
     pathname === '/login' || pathname.startsWith('/signup') ||
     pathname === '/onboarding' || pathname === '/verify-email' ||
     pathname.startsWith('/events/register/') || pathname.startsWith('/public/') ||
@@ -176,6 +184,32 @@ function shouldNoIndex(pathname: string) {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
+  if (squadPageRouteUnavailable(pathname, request.nextUrl.hostname)) return squadPageNotFoundResponse();
+
+  // Resolve public-page availability before any layout or metadata can stream.
+  if ((request.method === 'GET' || request.method === 'HEAD') && (pathname === '/p' || pathname.startsWith('/p/'))) {
+    if (!await squadPublicRouteExists(pathname)) return squadPageNotFoundResponse();
+  }
+
+  if (isStoreDistribution && pathname === '/') {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = '/login';
+    const response = NextResponse.rewrite(loginUrl);
+    response.headers.set('Cache-Control', 'no-store');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return response;
+  }
+
+  if (isStoreDistribution && isStoreBlockedPath(pathname)) {
+    const unavailableUrl = request.nextUrl.clone();
+    unavailableUrl.pathname = '/app-unavailable';
+    unavailableUrl.search = '';
+    const response = NextResponse.rewrite(unavailableUrl, { status: 403 });
+    response.headers.set('Cache-Control', 'no-store');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return response;
+  }
+
   const requestHeaders = new Headers(request.headers)
   requestHeaders.set('x-squad-pathname', pathname)
   

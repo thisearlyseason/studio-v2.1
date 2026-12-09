@@ -16,7 +16,6 @@ async function loadRoute() {
       export async function verifyFirebaseToken() { return globalThis.__TASK4_JOIN_AUTH; }
       export function assertNonAnonymous() { return null; }
     `,
-    '@/lib/account-membership-policy': `export function safeJoinPosition({ joiningLinkedChild }) { return joiningLinkedChild ? 'Player' : 'Member'; }`,
     '@/lib/server-request-guards': `
       export class RequestBodyError extends Error { constructor(message, status=400) { super(message); this.status=status; } }
       export async function enforceUserRateLimit() { return null; }
@@ -78,6 +77,7 @@ function memoryDb(initial) {
         get(ref) { return ref.get(); },
         create(ref, value) { if (records.has(ref.path)) throw new Error('ALREADY_EXISTS'); writes.push(['set', ref, value, false]); },
         set(ref, value, options) { writes.push(['set', ref, value, options?.merge]); },
+        update(ref,value) { writes.push(['set',ref,value,true]); },
         delete(ref) { writes.push(['delete', ref]); },
       };
       const result = await work(transaction);
@@ -252,4 +252,109 @@ test('adult self enrollment accepts the canonical player id submitted by the joi
   assert.equal(records.get('players/p_adult-1').lastName, 'A');
   assert.equal(records.get('teams/team-a/members/adult-1').playerId, 'p_adult-1');
   assert.equal(records.get('teams/team-a/members/adult-1').name, 'Tyler A');
+  assert.equal(records.get('teams/team-a/members/adult-1').enrollmentRole, 'player');
+  assert.equal(records.get('teams/team-a/members/adult-1').position, 'Player');
+});
+
+test('a parent invitation grants ordinary parent membership without enrolling an athlete', async () => {
+  const { db, records } = memoryDb({
+    'teams/team-a': { name: 'Team A', code: 'TEAMCODE1', isActive: true },
+    'users/adult': { role: 'adult_player', fullName: 'Alex Smith' },
+  });
+  globalThis.__TASK4_JOIN_DB = db;
+  globalThis.__TASK4_JOIN_AUTH = { uid: 'adult' };
+  const route = await loadRoute();
+  const response = await route.POST(request('/api/teams/join', {
+    code: 'TEAMCODE1', enrollmentIntent: 'parent',
+  }));
+  assert.equal(response.status, 200);
+  const member = records.get('teams/team-a/members/adult');
+  assert.equal(member.role, 'Member');
+  assert.equal(member.position, 'Parent');
+  assert.equal(member.playerId, null);
+  assert.equal(records.has('players/p_adult'), false);
+  assert.equal(records.get('users/adult/teamMemberships/team-a').enrollmentRole, 'parent');
+  assert.equal(records.get('users/adult').role, 'adult_player');
+});
+
+test('parent enrollment cannot claim a child or replace existing staff membership', async () => {
+  const { db, records } = memoryDb({
+    'teams/team-a': { name: 'Team A', code: 'TEAMCODE1', isActive: true },
+    'users/adult': { role: 'coach' },
+    'teams/team-a/members/adult': { userId: 'adult', position: 'Coach' },
+  });
+  globalThis.__TASK4_JOIN_DB = db;
+  globalThis.__TASK4_JOIN_AUTH = { uid: 'adult' };
+  const route = await loadRoute();
+  const join = playerId => route.POST(request('/api/teams/join', {
+    code: 'TEAMCODE1', enrollmentIntent: 'parent', playerId,
+  }));
+  assert.equal((await join('child1')).status, 400);
+  assert.equal((await join('p_adult')).status, 409);
+  assert.equal(records.get('teams/team-a/members/adult').position, 'Coach');
+  assert.equal(records.has('users/adult/teamMemberships/team-a'), false);
+});
+
+test('personal invitation requires verified recipient, honors approval and stops reminders on acceptance', async () => {
+  const invitationId = 'a'.repeat(48);
+  const recordPath = 'team_invitations/'+invitationId;
+  const {db,records} = memoryDb({
+    [recordPath]: {teamId:'team-a', email:'family@example.test',role:'parent',requiresApproval:true,state:'outstanding',expiresAt:Date.now()+60000},
+    'teams/team-a':{name:'Test squad'},
+    'users/parent':{role:'parent'},
+  });
+  globalThis.__TASK4_JOIN_DB=db;
+  globalThis.__TASK4_JOIN_AUTH={uid:'parent',email:'other@example.test',emailVerified:true};
+  const route=await loadRoute();
+  const accept=()=>route.POST(request('/api/teams/join',{invitationId,enrollmentIntent:'parent'}));
+  assert.equal((await accept()).status,403);
+  globalThis.__TASK4_JOIN_AUTH.email='family@example.test';
+  assert.equal((await accept()).status,202);
+  assert.equal(records.has('teams/team-a/members/parent'),false);
+  records.get(recordPath).approved=true;
+  assert.equal((await accept()).status,200);
+  assert.equal(records.get(recordPath).state,'joined');
+  assert.equal(records.get(recordPath).remindAt,null);
+  assert.equal((await accept()).status,200);
+  records.get(recordPath).state='revoked';
+  assert.equal((await accept()).status,410);
+  records.get(recordPath).state='outstanding';
+  records.get(recordPath).expiresAt=0;
+  assert.equal((await accept()).status,410);
+});
+
+test('a guardian can link two invited roster profiles only when ownership and team scope still match', async () => {
+  const seed = {'teams/team-a':{name:'Test squad'},'users/parent':{role:'parent'}};
+  for (const [i,letter] of ['a','b','c'].entries()) {
+    seed['team_invitations/'+letter.repeat(48)] = {teamId:'team-a',guardianMember:'member-'+i,email:'family@example.test',role:'parent',state:'outstanding',expiresAt:Date.now()+60000};
+    seed['teams/team-a/members/member-'+i] = {playerId:'child-'+i,parentEmail:'family@example.test'};
+    seed['players/child-'+i] = {parentId:i===2?'another-parent':null,joinedTeamIds:['team-a']};
+  }
+  const {db,records}=memoryDb(seed);
+  globalThis.__TASK4_JOIN_DB=db;
+  globalThis.__TASK4_JOIN_AUTH={uid:'parent',email:'family@example.test',emailVerified:true};
+  const route=await loadRoute();
+  for (const [i,letter] of ['a','b','c'].entries()) {
+    const response=await route.POST(request('/api/teams/join',{invitationId:letter.repeat(48),enrollmentIntent:'parent'}));
+    assert.equal(response.status,i===2?409:200);
+    assert.equal(records.get('players/child-'+i).parentId,i===2?'another-parent':'parent');
+  }
+});
+
+test('an invited adult activates the selected roster profile without creating a second player', async () => {
+  const invitationId = 'd'.repeat(48);
+  const { db, records } = memoryDb({
+    ['team_invitations/'+invitationId]: {teamId:'team-a',playerMember:'roster-a',targetPlayerId:'existing',email:'athlete@example.test',role:'player',state:'outstanding',expiresAt:Date.now()+60000},
+    'teams/team-a':{name:'Test squad'},
+    'teams/team-a/members/roster-a':{playerId:'existing',email:'athlete@example.test'},
+    'players/existing': {firstName:'Test',lastName:'Athlete',joinedTeamIds:['team-a']},
+    'users/athlete':{role:'adult_player'},
+  });
+  globalThis.__TASK4_JOIN_DB=db;
+  globalThis.__TASK4_JOIN_AUTH={uid:'athlete',email:'athlete@example.test',emailVerified:true};
+  const route=await loadRoute();
+  assert.equal((await route.POST(request('/api/teams/join',{invitationId,enrollmentIntent:'player'}))).status,200);
+  assert.equal(records.get('teams/team-a/members/roster-a').userId,'athlete');
+  assert.equal(records.get('players/existing').userId,'athlete');
+  assert.equal(records.has('players/p_athlete'),false);
 });

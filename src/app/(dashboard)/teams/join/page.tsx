@@ -1,13 +1,15 @@
 "use client";
 
+import { teamShareLink } from '@/lib/team-share-link';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
+import { canConnectYouth } from '@/lib/family-connection-eligibility';
+import { OptionalParentEmail, validFamilyEmail, afterPlayerJoin, parentRosterNote } from "@/components/family-connections";
+import { TeamJoinRole, type TeamJoinChoice } from '@/components/team-join-role';
 import { useTeam } from '@/components/providers/team-provider';
 import { useAuth } from '@/firebase';
 import { authHeader, getAuthToken } from '@/lib/client-auth';
@@ -18,9 +20,6 @@ import {
   Loader2, 
   Hash, 
   Trophy,
-  Baby,
-  Plus,
-  CheckCircle2,
   UserPlus,
   CalendarDays,
   Copy
@@ -58,7 +57,7 @@ export default function JoinTeamPage() {
   const [teamCode, setTeamCode] = useState('');
   const [leagueCode, setLeagueCode] = useState('');
   const [tournamentLink, setTournamentLink] = useState('');
-  // Parent accounts must select a child; only adult athletes may join as self.
+  const [choice, setChoice] = useState<TeamJoinChoice>('');
   const [selectedId, setSelectedId] = useState<string>('');
   const [isJoining, setIsJoining] = useState(false);
   const [isResolvingInvite, setIsResolvingInvite] = useState(false);
@@ -69,14 +68,14 @@ export default function JoinTeamPage() {
 
   const hasChildren = myChildren.length > 0;
 
-  // Build the effective player ID for the join call
-  const effectivePlayerId = selectedId === 'self'
-    ? `p_${user?.id}`
-    : selectedId || null;
+  const [parentEmail, setParentEmail] = useState<string | null>(null);
+  const canConnect = choice === 'player' && canConnectYouth(user) && !(user as {parentId?: string} | null)?.parentId;
+  const effectivePlayerId = choice === 'child' ? selectedId : choice && user ? `p_${user.id}` : '';
 
   const addChildHref = useCallback(() => {
     const code = teamCode.trim().toUpperCase();
-    const returnTo = code ? `/teams/join?code=${encodeURIComponent(code)}` : '/teams/join';
+    if (code) sessionStorage.setItem('squad-family-join-return', '/teams/join#code='+encodeURIComponent(code));
+    const returnTo = '/teams/join';
     return `/family?addChild=1&returnTo=${encodeURIComponent(returnTo)}`;
   }, [teamCode]);
 
@@ -87,8 +86,8 @@ export default function JoinTeamPage() {
     try {
       const token = await getAuthToken(auth);
       const response = await fetch(
-        `/api/teams/join?code=${encodeURIComponent(normalizedCode)}`,
-        { headers: authHeader(token) }
+        '/api/teams/join',
+        { method:'POST',headers:{...authHeader(token),'Content-Type':'application/json'},body:JSON.stringify({action:'preview',code:normalizedCode}) }
       );
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Unable to verify this squad.');
@@ -98,8 +97,8 @@ export default function JoinTeamPage() {
     } catch (error: any) {
       setInvitePreview(null);
       toast({
-        title: 'Recruitment Link Invalid',
-        description: error.message || 'This squad invitation could not be verified.',
+        title: 'Could not open this invitation',
+        description: `${error.message || 'The team could not be verified.'} Check the link or ask your coach for a current invitation.`,
         variant: 'destructive',
       });
     } finally {
@@ -108,27 +107,21 @@ export default function JoinTeamPage() {
   }, [auth]);
 
   useEffect(() => {
-    const linkedCode = searchParams.get('code')?.trim().toUpperCase() || '';
+    const linkedCode = (searchParams.get('code') || new URLSearchParams(window.location.hash.slice(1)).get('code') || '').trim().toUpperCase();
     if (!linkedCode || !user?.id) return;
     setTeamCode(linkedCode);
     void resolveInvite(linkedCode);
   }, [resolveInvite, searchParams, user?.id]);
 
   useEffect(() => {
-    if (isParent) {
-      const requestedPlayerId = searchParams.get('playerId');
-      setSelectedId(requestedPlayerId && myChildren.some(child => child.id === requestedPlayerId) ? requestedPlayerId : '');
-    } else {
-      setSelectedId('self');
+    const childId = searchParams.get('playerId');
+    if (childId && myChildren.some(child => child.id === childId)) {
+      setSelectedId(childId);
+      setChoice('child');
     }
-  }, [isParent, myChildren, searchParams]);
+  }, [myChildren, searchParams]);
 
   const handleReviewTeam = async () => {
-    if (!teamCode.trim()) return;
-    if (isParent && !hasChildren) {
-      router.push(addChildHref());
-      return;
-    }
     await resolveInvite(teamCode);
   };
 
@@ -140,17 +133,21 @@ export default function JoinTeamPage() {
     }
     setIsJoining(true);
     try {
-      const success = await joinTeamWithCode(teamCode.trim().toUpperCase(), effectivePlayerId, 'Player');
+      const success = await joinTeamWithCode(teamCode.trim().toUpperCase(), effectivePlayerId, choice === 'parent' ? 'Parent' : 'Player');
       if (success) {
         setIsConfirmOpen(false);
-        router.push('/feed');
+        if (auth.currentUser) sessionStorage.setItem('squad-joined-tour-' + auth.currentUser.uid, '1');
+        toast({title: 'Joined ' + invitePreview.teamName, description: 'Your team schedule is ready to open.'});
+        router.replace(auth.currentUser ? await afterPlayerJoin(auth.currentUser, canConnect ? parentEmail : null) : '/events');
       } else {
         toast({
           title: 'Enrollment Failed',
-          description: 'This player could not be enrolled in the selected squad.',
+          description: 'Unable to join this squad.',
           variant: 'destructive',
         });
       }
+    } catch (error) {
+      toast({title:'Could not join team', description:error instanceof Error ? error.message : 'Please try again.', variant:'destructive'});
     } finally {
       setIsJoining(false);
     }
@@ -219,8 +216,8 @@ export default function JoinTeamPage() {
   const handleCopyInviteLink = async () => {
     const code = activeTeam?.code || activeTeam?.teamCode || activeTeam?.inviteCode || '';
     if (!code) return;
-    await navigator.clipboard.writeText(`${window.location.origin}/teams/join?code=${encodeURIComponent(code)}`);
-    toast({ title: 'Player invite link copied', description: 'Send this link to athletes or parents.' });
+    await navigator.clipboard.writeText(teamShareLink(window.location.origin, activeTeam!.id, code));
+    toast({ title: 'Team invite link copied', description: 'Send this link to athletes or parents.' });
   };
 
   return (
@@ -230,7 +227,7 @@ export default function JoinTeamPage() {
         <p className="text-muted-foreground font-bold uppercase tracking-widest text-[10px]">Choose what you are joining</p>
       </div>
       <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-2xl border-2 border-primary/20 bg-primary/5 p-5"><UserPlus className="h-5 w-5 text-primary mb-3" /><p className="font-black uppercase text-sm">Join a team as a player</p><p className="text-xs text-muted-foreground mt-1">Use your coach&apos;s squad code. Parents can select a child.</p></div>
+        <div className="rounded-2xl border-2 border-primary/20 bg-primary/5 p-5"><UserPlus className="h-5 w-5 text-primary mb-3" /><p className="font-black uppercase text-sm">Join a team</p><p className="text-xs text-muted-foreground mt-1">Use your coach&apos;s squad code. Choose parent or player.</p></div>
         <div className="rounded-2xl border-2 border-black/10 bg-white p-5"><Trophy className="h-5 w-5 text-primary mb-3" /><p className="font-black uppercase text-sm">Join a league as a team</p><p className="text-xs text-muted-foreground mt-1">Team staff submit the team registration.</p></div>
         <div className="rounded-2xl border-2 border-black/10 bg-white p-5"><CalendarDays className="h-5 w-5 text-primary mb-3" /><p className="font-black uppercase text-sm">Join a tournament as a team</p><p className="text-xs text-muted-foreground mt-1">Use the tournament code, ID, or registration link.</p></div>
       </div>
@@ -239,90 +236,19 @@ export default function JoinTeamPage() {
 
         {/* Every signed-in account may enroll itself as an ordinary player. */}
         <Card className={cn("rounded-[2.5rem] border-none shadow-xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col", isStaff && "lg:col-span-2")}>
-            <div className="h-2 bg-primary w-full" />
+
             <CardHeader className="p-8 lg:p-10">
               <div className="flex items-center gap-4 mb-2">
                 <div className="bg-primary/10 p-3 rounded-2xl text-primary">
                   <Users className="h-6 w-6" />
                 </div>
                 <div>
-                  <CardTitle className="text-2xl font-black uppercase tracking-tight leading-none">Join Team As Player</CardTitle>
-                  <CardDescription className="text-[10px] font-bold uppercase tracking-widest mt-1">Your coach&apos;s squad code connects you instantly</CardDescription>
+                  <CardTitle className="text-2xl font-black uppercase tracking-tight leading-none">Join Team</CardTitle>
+                  <CardDescription className="text-[10px] font-bold uppercase tracking-widest mt-1">Enter the code from your coach, then confirm the team and your role.</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="p-8 lg:p-10 pt-0 flex-1 space-y-6">
-
-              {/* Adult athletes may select self; parents must select a child. */}
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Enrolling As</Label>
-                <div className="space-y-2">
-                  {!isParent && <button
-                    onClick={() => setSelectedId('self')}
-                    className={cn(
-                      "w-full flex items-center gap-3 px-4 py-3 rounded-2xl border-2 transition-all text-left",
-                      selectedId === 'self'
-                        ? "border-primary bg-primary/5"
-                        : "border-muted hover:border-muted-foreground/20"
-                    )}
-                  >
-                    <Avatar className="h-9 w-9 rounded-xl shrink-0">
-                      <AvatarImage src={user?.avatar} />
-                      <AvatarFallback className="font-black text-xs bg-primary/10 text-primary">
-                        {user?.name?.[0] || 'U'}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-black text-sm uppercase tracking-tight truncate">{user?.name || 'Me'}</p>
-                      <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider truncate">{user?.email}</p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge className="bg-primary/10 text-primary border-none font-black text-[8px] h-5 px-2">
-                        Athlete
-                      </Badge>
-                      {selectedId === 'self' && <CheckCircle2 className="h-4 w-4 text-primary" />}
-                    </div>
-                  </button>}
-
-                  {/* Children rows (parents only) */}
-                  {isParent && hasChildren && myChildren.map(child => (
-                    <button
-                      key={child.id}
-                      onClick={() => setSelectedId(child.id)}
-                      className={cn(
-                        "w-full flex items-center gap-3 px-4 py-3 rounded-2xl border-2 transition-all text-left",
-                        selectedId === child.id
-                          ? "border-primary bg-primary/5"
-                          : "border-muted hover:border-muted-foreground/20"
-                      )}
-                    >
-                      <div className="h-9 w-9 rounded-xl bg-muted flex items-center justify-center shrink-0">
-                        <Baby className="h-4 w-4 text-muted-foreground" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-black text-sm uppercase tracking-tight truncate">
-                          {child.firstName} {child.lastName}
-                        </p>
-                        <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">Child Athlete</p>
-                      </div>
-                      {selectedId === child.id && <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />}
-                    </button>
-                  ))}
-
-                  {/* No children CTA for parents */}
-                  {isParent && !hasChildren && (
-                    <div className="p-4 bg-muted/20 rounded-xl border-2 border-dashed flex flex-col items-center gap-3">
-                      <Baby className="h-5 w-5 text-muted-foreground opacity-40" />
-                      <p className="text-[10px] font-bold text-center text-muted-foreground uppercase leading-relaxed">
-                        Add children to your Family Hub to enroll them.
-                      </p>
-                      <Button variant="outline" size="sm" onClick={() => router.push(addChildHref())} className="h-8 rounded-lg text-[8px] font-black uppercase">
-                        <Plus className="h-3 w-3 mr-1" /> Add Child
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </div>
 
               {/* Squad code input */}
               <div className="space-y-2">
@@ -338,7 +264,7 @@ export default function JoinTeamPage() {
                   />
                 </div>
                 <p className="text-[9px] font-bold text-muted-foreground uppercase italic ml-1">
-                  Unique institutional code provided by your team lead.
+                  Use the code in your invitation.
                 </p>
               </div>
             </CardContent>
@@ -359,7 +285,7 @@ export default function JoinTeamPage() {
         {isStaff ? (
           <>
             <Card className="rounded-[2.5rem] border-none shadow-xl overflow-hidden ring-1 ring-black/5 bg-black text-white flex flex-col">
-              <div className="h-2 bg-primary w-full" />
+
               <CardHeader className="p-8 lg:p-10">
                 <div className="flex items-center gap-4 mb-2">
                   <div className="bg-primary p-3 rounded-2xl text-white shadow-lg shadow-primary/20"><Trophy className="h-6 w-6" /></div>
@@ -383,7 +309,7 @@ export default function JoinTeamPage() {
             </Card>
 
             <Card className="rounded-[2.5rem] border-none shadow-xl overflow-hidden ring-1 ring-black/5 bg-white flex flex-col">
-              <div className="h-2 bg-primary w-full" />
+
               <CardHeader className="p-8 lg:p-10">
                 <div className="flex items-center gap-4 mb-2">
                   <div className="bg-primary/10 p-3 rounded-2xl text-primary"><CalendarDays className="h-6 w-6" /></div>
@@ -418,10 +344,10 @@ export default function JoinTeamPage() {
       </div>
 
       {isStaff && activeTeam && (
-        <Card className="rounded-[2rem] border-primary/20 bg-primary/5">
+        <Card className="rounded-4xl border-primary/20 bg-primary/5">
           <CardContent className="p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><p className="font-black uppercase tracking-tight">Invite players to {activeTeam.name}</p><p className="text-xs text-muted-foreground mt-1">Share the link. Players join themselves; you do not need to create their account.</p></div>
-            <Button onClick={handleCopyInviteLink} className="h-11 rounded-xl font-black uppercase text-[10px] shrink-0"><Copy className="h-4 w-4 mr-2" /> Copy Player Invite Link</Button>
+            <div><p className="font-black uppercase tracking-tight">Invite parents and players to {activeTeam.name}</p><p className="text-xs text-muted-foreground mt-1">Recipients choose their role when they join.</p></div>
+            <Button onClick={handleCopyInviteLink} className="h-11 rounded-xl font-black uppercase text-[10px] shrink-0"><Copy className="h-4 w-4 mr-2" /> Copy Team Invite Link</Button>
           </CardContent>
         </Card>
       )}
@@ -439,19 +365,33 @@ export default function JoinTeamPage() {
       </div>
 
       <AlertDialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <AlertDialogContent className="rounded-[2.5rem]">
+        <AlertDialogContent className="w-[calc(100%-1.5rem)] rounded-2xl border-t-4 border-t-primary bg-card p-5 sm:p-7">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-2xl font-black uppercase tracking-tight">
               Join {invitePreview?.teamName || 'this squad'}?
             </AlertDialogTitle>
             <AlertDialogDescription className="font-medium">
-              {`Confirm joining “${invitePreview?.teamName || 'this squad'}” as a player.`}
+              Choose how you want to join this team.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <TeamJoinRole value={choice} onChange={setChoice} allowParent={user?.role !== 'youth_player'} allowChild={isParent || hasChildren} />
+          {choice === 'parent' && <p className="rounded-xl bg-muted p-3 text-sm">{parentRosterNote}</p>}
+          {canConnect && <OptionalParentEmail value={parentEmail} onChange={setParentEmail} />}
+          {choice === 'child' && (hasChildren ? (
+            <label className="grid gap-2 text-sm font-semibold">
+              Player joining the team
+              <select className="rounded-md border p-2" value={selectedId} onChange={event => setSelectedId(event.target.value)}>
+                <option value="">Select a player</option>
+                {myChildren.map(child => <option key={child.id} value={child.id}>{child.firstName} {child.lastName}</option>)}
+              </select>
+            </label>
+          ) : (
+            <Button variant="outline" onClick={() => router.push(addChildHref())}>Add a child to join this team</Button>
+          ))}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isJoining}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleJoinTeam} disabled={isJoining || !effectivePlayerId}>
-              {isJoining ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Join Squad As Player'}
+            <AlertDialogAction onClick={event => { event.preventDefault(); void handleJoinTeam(); }} disabled={isJoining || !effectivePlayerId || (canConnect && parentEmail !== null && !validFamilyEmail(parentEmail))}>
+              {isJoining ? <Loader2 className="h-4 w-4 animate-spin" /> : choice === 'parent' ? 'Join as Parent' : 'Join as Player'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

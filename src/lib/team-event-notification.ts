@@ -1,3 +1,4 @@
+import {arrivalTime} from './arrival-time';
 type TeamEventNotificationInput = Record<string, unknown>;
 
 function cleanText(value: unknown): string {
@@ -32,7 +33,8 @@ export function teamEventCreatedNotification(event: TeamEventNotificationInput) 
   const time = displayTime(event.startTime);
   const location = cleanText(event.location);
   const schedule = [date, time ? `at ${time}` : ''].filter(Boolean).join(' ');
-  const body = [schedule, location].filter(Boolean).join(' · ');
+  const arrival=arrivalTime({startTime:event.startTime,arrivalMinutes:event.arrivalMinutes});
+  const body = [schedule, arrival && 'Arrive by '+arrival, location].filter(Boolean).join(' · ');
   return {
     title: `New ${eventType}: ${title}`,
     body: body || 'A new event was added to your squad schedule.',

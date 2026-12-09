@@ -1,3 +1,4 @@
+import { ParentCompanyBrand } from '@/components/ParentCompanyBrand';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import BrandLogo from '@/components/BrandLogo';
 import type { AudienceLanding } from '@/lib/audience-landing';
+import { isExternalPurchaseUrl, isStoreDistribution } from '@/lib/app-distribution';
 
 const ICONS = {
   calendar: CalendarDays,
@@ -56,7 +58,7 @@ export function AudienceLandingPage({ landing }: { landing: AudienceLanding }) {
 
       <section className="relative isolate overflow-hidden bg-black text-white">
         <div className="absolute inset-0 -z-20 bg-[radial-gradient(circle_at_78%_24%,rgba(211,28,32,0.42),transparent_34%),radial-gradient(circle_at_18%_90%,rgba(211,28,32,0.18),transparent_30%)]" />
-        <div className="absolute inset-0 -z-10 opacity-20 [background-image:linear-gradient(rgba(255,255,255,.12)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.12)_1px,transparent_1px)] [background-size:52px_52px]" />
+        <div className="absolute inset-0 -z-10 opacity-20 bg-[linear-gradient(rgba(255,255,255,.12)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.12)_1px,transparent_1px)] bg-size-[52px_52px]" />
         <div className="mx-auto grid min-h-[720px] max-w-7xl items-center gap-16 px-5 py-20 sm:px-8 lg:grid-cols-[1.1fr_.9fr] lg:py-28">
           <div>
             <div className="mb-7 inline-flex items-center gap-3 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-[0.24em] text-white/80">
@@ -74,9 +76,11 @@ export function AudienceLandingPage({ landing }: { landing: AudienceLanding }) {
               <Link href={landing.primaryHref} className="group inline-flex min-h-14 items-center justify-center rounded-full bg-primary px-8 text-xs font-black uppercase tracking-[0.16em] text-white shadow-2xl shadow-primary/25 transition hover:-translate-y-1">
                 {landing.primaryCta}<ArrowRight className="ml-3 h-4 w-4 transition group-hover:translate-x-1" />
               </Link>
-              <Link href={landing.secondaryHref} className="inline-flex min-h-14 items-center justify-center rounded-full border border-white/25 bg-white/5 px-8 text-xs font-black uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-black">
-                {landing.secondaryCta}
-              </Link>
+              {(!isStoreDistribution || !isExternalPurchaseUrl(landing.secondaryHref)) && (
+                <Link href={landing.secondaryHref} className="inline-flex min-h-14 items-center justify-center rounded-full border border-white/25 bg-white/5 px-8 text-xs font-black uppercase tracking-[0.16em] text-white transition hover:bg-white hover:text-black">
+                  {landing.secondaryCta}
+                </Link>
+              )}
             </div>
             <p className="mt-6 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-white/40">
               <ShieldCheck className="h-4 w-4 text-primary" /> Canadian-built sports operations platform
@@ -87,17 +91,18 @@ export function AudienceLandingPage({ landing }: { landing: AudienceLanding }) {
             <div className="absolute -inset-5 rotate-3 rounded-[44px] border border-primary/40 bg-primary/10" />
             <div
               data-testid="campaign-hero-photo"
-              className="relative aspect-[16/10] overflow-hidden rounded-[38px] border border-white/15 bg-zinc-900 shadow-[0_35px_90px_rgba(0,0,0,.55)]"
+              className="relative aspect-16/10 overflow-hidden rounded-[38px] border border-white/15 bg-zinc-900 shadow-[0_35px_90px_rgba(0,0,0,.55)]"
             >
               <Image
                 src={`/images/campaigns/${landing.slug}-hero.webp`}
                 alt={`${landing.audience} using a coordinated community sports environment`}
-                fill
+                width={1600}
+                height={{ parents: 1067, coaches: 1067, leagues: 901, tournaments: 900, schools: 2400, municipalities: 901 }[landing.slug]}
                 priority
                 sizes="(max-width: 1024px) 92vw, 560px"
-                className="object-cover"
+                className="absolute inset-0 h-full w-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/5 to-transparent" />
+              <div className="absolute inset-0 bg-linear-to-t from-black via-black/5 to-transparent" />
               <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-6 text-white sm:p-8">
                 <div>
                   <p className="text-[9px] font-black uppercase tracking-[0.28em] text-primary">Built for your side of sport</p>
@@ -215,7 +220,7 @@ export function AudienceLandingPage({ landing }: { landing: AudienceLanding }) {
       </section>
 
       <section className="relative overflow-hidden bg-black py-20 text-white sm:py-28">
-        <div className="absolute right-[-8rem] top-[-10rem] h-96 w-96 rounded-full bg-primary/30 blur-3xl" />
+        <div className="absolute -right-32 -top-40 h-96 w-96 rounded-full bg-primary/30 blur-3xl" />
         <div className="relative mx-auto max-w-5xl px-5 text-center sm:px-8">
           <p className="text-[10px] font-black uppercase tracking-[0.26em] text-primary">{landing.audience}</p>
           <h2 className="mt-5 text-4xl font-black uppercase leading-[0.95] tracking-[-0.045em] sm:text-7xl">{landing.finalTitle}</h2>
@@ -231,6 +236,18 @@ export function AudienceLandingPage({ landing }: { landing: AudienceLanding }) {
         </div>
       </section>
 
+      {(landing.slug === 'schools' || landing.slug === 'leagues') && <section id="migration" className="mx-auto max-w-3xl px-6 py-12">
+        <h2 className="text-3xl font-bold">Move one squad first. Keep your exports.</h2>
+        <p className="mt-3">Choose your own switch date. One team can try the new schedule while the other teams finish their season.</p>
+        <ol className="mt-4 list-decimal space-y-2 pl-6">
+          <li>Export your roster, schedule, payment records and signed waivers from your current tool.</li>
+          <li>Explore the demo, then create one squad and check staff permissions.</li>
+          <li>Enter the roster and upcoming games. Check names, dates and venues against your export.</li>
+          <li>Set up the registration, waiver and payment tools your program needs.</li>
+          <li>Invite one coach and a few families to test chat, calendars and guardian access.</li>
+          <li>Give everyone a switch date and keep the original records for reference.</li>
+        </ol>
+      </section>}
       <footer className="border-t border-black/10 bg-white py-8">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-5 px-5 sm:flex-row sm:px-8">
           <BrandLogo variant="light-background" className="h-8 w-32" />
@@ -238,12 +255,13 @@ export function AudienceLandingPage({ landing }: { landing: AudienceLanding }) {
             <Link href="/privacy" className="hover:text-primary">Privacy</Link>
             <Link href="/terms" className="hover:text-primary">Terms</Link>
             <Link href="/sports-hub" className="hover:text-primary">Sports Hub</Link>
-            <Link href="/sports" className="hover:text-primary">Sports</Link>
-            <Link href="/pricing" className="hover:text-primary">Pricing</Link>
+            <Link href="/sports" className="hover:text-primary">Explore Sports</Link>
+            {!isStoreDistribution && <Link href="/#pricing" className="hover:text-primary">Pricing</Link>}
           </div>
           <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Built in Canada</p>
         </div>
-      </footer>
+        <div className="mt-6 flex justify-center"><ParentCompanyBrand /></div>
+    </footer>
     </main>
   );
 }

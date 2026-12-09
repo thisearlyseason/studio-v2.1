@@ -1,10 +1,14 @@
 import type { Metadata } from 'next';
+import { PUBLIC_IMAGE_DIMENSIONS } from '@/lib/public-image-dimensions';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowRight, CalendarDays, ChevronLeft, ClipboardCheck, MessageCircle, ShieldCheck, Trophy, Users } from 'lucide-react';
 import BrandLogo from '@/components/BrandLogo';
 import { isSportSlug, SPORT_LANDINGS, SPORT_SLUGS } from '@/lib/sport-landing';
+import { SquadFooter } from '@/components/marketing/squad-footer';
+import { SportResources } from '@/components/marketing/sport-resources';
+import { isStoreDistribution } from '@/lib/app-distribution';
 
 type PageProps = { params: Promise<{ sport: string }> };
 
@@ -16,6 +20,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { sport } = await params;
   if (!isSportSlug(sport)) return {};
   const landing = SPORT_LANDINGS[sport];
+  const socialImage = landing.heroImage.endsWith('.svg') ? '/images/campaigns/leagues-hero.webp' : landing.heroImage;
   const url = `https://www.thesquad.pro/sports/${sport}`;
   return {
     title: landing.seoTitle,
@@ -34,9 +39,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       title: landing.seoTitle,
       description: landing.seoDescription,
       siteName: 'The Squad',
-      images: [{ url: landing.heroImage, alt: landing.heroAlt }],
+      images: [{ url: socialImage, alt: landing.heroImage.endsWith('.svg') ? 'A multi-sport community facility' : landing.heroAlt }],
     },
-    twitter: { card: 'summary_large_image', title: landing.seoTitle, description: landing.seoDescription, images: [landing.heroImage] },
+    twitter: { card: 'summary_large_image', title: landing.seoTitle, description: landing.seoDescription, images: [socialImage] },
   };
 }
 
@@ -62,7 +67,7 @@ export default async function SportLandingPage({ params }: PageProps) {
       description: landing.seoDescription,
       featureList: features.map(feature => feature.title),
       provider: { '@type': 'Organization', name: 'The Squad', url: 'https://www.thesquad.pro' },
-      offers: { '@type': 'Offer', price: '0', priceCurrency: 'CAD', description: 'Free squad plan available' },
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', description: 'Free squad plan available' },
     },
     {
       '@context': 'https://schema.org',
@@ -85,7 +90,7 @@ export default async function SportLandingPage({ params }: PageProps) {
   ];
 
   return (
-    <main className="min-h-screen bg-white text-zinc-950">
+    <><main className="min-h-screen bg-white text-zinc-950">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
       <header className="absolute inset-x-0 top-0 z-20 border-b border-white/20 bg-black/25">
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-5 sm:px-8">
@@ -98,15 +103,15 @@ export default async function SportLandingPage({ params }: PageProps) {
       </header>
 
       <section className="relative flex min-h-[78vh] items-end overflow-hidden bg-black text-white">
-        <Image src={landing.heroImage} alt={landing.heroAlt} fill priority className="object-cover" sizes="100vw" />
-        <div className="absolute inset-0 bg-black/65" />
+        <Image src={landing.heroImage} alt={landing.heroAlt} {...PUBLIC_IMAGE_DIMENSIONS[landing.heroImage]} priority className="absolute inset-0 h-full w-full object-cover object-[70%_center]" sizes="100vw" />
+        <div className="absolute inset-0 bg-linear-to-r from-black/85 via-black/60 to-black/20" />
         <div className="relative mx-auto w-full max-w-7xl px-5 pb-16 pt-36 sm:px-8 sm:pb-20">
           <p className="text-xs font-black uppercase text-primary">The Squad for {landing.name}</p>
           <h1 className="mt-4 max-w-5xl text-4xl font-black uppercase leading-tight tracking-normal sm:text-6xl lg:text-7xl">{landing.headline}</h1>
           <p className="mt-6 max-w-3xl text-base font-medium leading-8 text-white/80 sm:text-xl">{landing.description}</p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link href="/signup" className="inline-flex min-h-12 items-center justify-center rounded-lg bg-primary px-7 text-xs font-black uppercase text-white">Start your {landing.name.toLowerCase()} squad<ArrowRight className="ml-3 h-4 w-4" /></Link>
-            <Link href="/#pricing" className="inline-flex min-h-12 items-center justify-center rounded-lg border border-white/40 bg-black/25 px-7 text-xs font-black uppercase text-white">Review plans</Link>
+            <Link href={`/sports-hub/templates/${landing.scoresheetSlug}`} className="inline-flex min-h-12 items-center justify-center rounded-lg border border-white/40 bg-black/25 px-7 text-xs font-black uppercase text-white">Explore scoresheets</Link>
           </div>
         </div>
       </section>
@@ -118,6 +123,19 @@ export default async function SportLandingPage({ params }: PageProps) {
           <div className="flex items-center gap-3"><Trophy className="h-5 w-5 text-primary" /><span className="text-sm font-black uppercase">Season and tournament tools</span></div>
         </div>
       </section>
+
+      {landing.scoresheetSlug && (
+        <section className="border-b bg-zinc-100 py-12">
+          <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-5 sm:px-8 lg:flex-row lg:items-center">
+            <div>
+              <p className="text-xs font-black uppercase text-primary">Free game-day resource</p>
+              <h2 className="mt-3 text-2xl font-black uppercase">Your {landing.name.toLowerCase()} scoresheet, ready to print</h2>
+              <p className="mt-3 max-w-2xl text-sm leading-7 text-zinc-600">Keep event details, sport-specific scoring, and game-day logs together. Print a blank copy or save it as a PDF.</p>
+            </div>
+            <Link href={`/sports-hub/templates/${landing.scoresheetSlug}`} className="inline-flex min-h-12 shrink-0 items-center rounded-lg bg-primary px-6 text-sm font-bold text-white">Open {landing.name.toLowerCase()} scoresheet<ArrowRight className="ml-3 h-4 w-4" /></Link>
+          </div>
+        </section>
+      )}
 
       <section className="py-16 sm:py-24">
         <div className="mx-auto max-w-7xl px-5 sm:px-8">
@@ -170,9 +188,13 @@ export default async function SportLandingPage({ params }: PageProps) {
             <h2 className="text-3xl font-black uppercase tracking-normal">Bring your {landing.name.toLowerCase()} season together</h2>
             <p className="mt-3 max-w-2xl text-base font-medium leading-7 text-white/65">Create a free squad and add the organization tools your program needs.</p>
           </div>
-          <Link href="/signup" className="inline-flex min-h-12 items-center rounded-lg bg-primary px-7 text-xs font-black uppercase text-white">Create a squad<ArrowRight className="ml-3 h-4 w-4" /></Link>
+          <div className="flex flex-wrap items-center gap-5">
+            <Link href="/signup" className="inline-flex min-h-12 items-center rounded-lg bg-primary px-7 text-xs font-black uppercase text-white">Create a squad<ArrowRight className="ml-3 h-4 w-4" /></Link>
+            {!isStoreDistribution && <Link href="/#pricing" className="text-sm font-semibold underline underline-offset-4">Review plans</Link>}
+          </div>
         </div>
       </section>
-    </main>
+      <SportResources sport={sport} />
+    </main><SquadFooter /></>
   );
 }

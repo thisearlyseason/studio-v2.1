@@ -1,3 +1,4 @@
+import { currentSeasonWorkspace } from '@/lib/server-current-season';
 import { randomBytes } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { NextRequest, NextResponse } from 'next/server';
@@ -16,7 +17,8 @@ async function familyActor(req: NextRequest) {
   if (anonymous) return anonymous;
   const profile = await adminDb.collection('users').doc(auth.uid).get();
   const role = String(profile.data()?.role || auth.role || '').toLowerCase();
-  return FAMILY_ROLES.has(role) ? auth : NextResponse.json({ error: 'Family access required.' }, { status: 403 });
+  const linked = !FAMILY_ROLES.has(role) && role !== 'youth_player' && (await adminDb.collection('verified_family_guardians').doc(auth.uid).get()).exists && !(await adminDb.collection('players').where('parentId','==',auth.uid).limit(1).get()).empty;
+  return (FAMILY_ROLES.has(role) || linked) ? auth : NextResponse.json({ error: 'Family access required.' }, { status: 403 });
 }
 
 async function ownedChild(uid: string, childId: unknown) {
@@ -70,10 +72,18 @@ export async function PATCH(req: NextRequest) {
     }
     const memberId = typeof child.snapshot.data()?.userId === 'string' && child.snapshot.data()!.userId
       ? child.snapshot.data()!.userId : child.snapshot.id;
-    const batch = adminDb.batch();
-    batch.update(child.ref, { joinedTeamIds: FieldValue.arrayRemove(teamId) });
-    batch.delete(adminDb.collection('teams').doc(teamId).collection('members').doc(memberId));
-    await batch.commit();
+    await adminDb.runTransaction(async tx => {
+      const season = await currentSeasonWorkspace(teamId,tx);
+      const currentChild = (await tx.get(child.ref)).data();
+      if (currentChild?.parentId !== auth.uid) throw new RequestBodyError('Linked athlete not found.',404);
+      const members = season.collection('members');
+      const matches = await tx.get(members.where('playerId','==',child.snapshot.id));
+      const direct = await tx.get(members.doc(memberId));
+      const rows = new Map(matches.docs.map(row=>[row.id,row.ref]));
+      if (direct.exists && (!direct.data()?.playerId || direct.data()?.playerId === child.snapshot.id)) rows.set(direct.id,direct.ref);
+      tx.update(child.ref, {joinedTeamIds:FieldValue.arrayRemove(teamId)});
+      rows.forEach(ref=>tx.delete(ref));
+    });
     return NextResponse.json({ ok: true, childId: child.snapshot.id, teamId });
   } catch (error) {
     if (error instanceof RequestBodyError) return NextResponse.json({ error: error.message }, { status: error.status });
@@ -97,9 +107,20 @@ export async function DELETE(req: NextRequest) {
     }
     const memberId = typeof data.userId === 'string' && data.userId ? data.userId : child.snapshot.id;
     const teamIds = Array.isArray(data.joinedTeamIds) ? data.joinedTeamIds.filter((id): id is string => typeof id === 'string' && ID_PATTERN.test(id)) : [];
-    const batch = adminDb.batch();
-    for (const teamId of teamIds) batch.delete(adminDb.collection('teams').doc(teamId).collection('members').doc(memberId));
-    await batch.commit();
+    await adminDb.runTransaction(async tx => {
+      const current = (await tx.get(child.ref)).data();
+      if (current?.parentId !== auth.uid || current.hasLogin || current.userId) throw new RequestBodyError('The child profile changed. Reload the family page.',409);
+      const rows = await Promise.all(teamIds.map(async teamId => {
+        const season = await currentSeasonWorkspace(teamId,tx);
+        const members = season.collection('members');
+        const matches = await tx.get(members.where('playerId','==',child.snapshot.id));
+        const direct = await tx.get(members.doc(memberId));
+        const refs = new Map(matches.docs.map(row=>[row.id,row.ref]));
+        if (direct.exists && (!direct.data()?.playerId || direct.data()?.playerId === child.snapshot.id)) refs.set(direct.id,direct.ref);
+        return Array.from(refs.values());
+      }));
+      rows.flat().forEach(ref=>tx.delete(ref));
+    });
     await adminDb.recursiveDelete(child.ref);
     return NextResponse.json({ ok: true, childId: child.snapshot.id });
   } catch (error) {

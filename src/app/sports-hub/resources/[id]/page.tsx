@@ -1,3 +1,7 @@
+import { renderMarkdown } from '@/components/sports-hub/resource-markdown';
+import { relatedResources, resourceGuidance, resourceSources } from '@/lib/sports-hub-resource-guidance';
+import { resourceSearchDescription } from '@/lib/seo-metadata';
+import { WORKBOOKS, workbookTopic } from '@/lib/sports-hub-workbooks';
 import React from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
@@ -12,6 +16,7 @@ import { BookmarkButton } from '@/components/sports-hub/BookmarkButton';
 import { NewsletterSignup } from '@/components/sports-hub/NewsletterSignup';
 import { ResourcePDFSection } from '@/components/sports-hub/ResourcePDFSection';
 import { cn } from '@/lib/utils';
+import { isExternalPurchaseUrl, isStoreDistribution } from '@/lib/app-distribution';
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -53,148 +58,21 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   if (!resource) return { title: 'Resource Not Found | Sports Hub', robots: { index: false, follow: false } };
   const title = `${resource.title} | Sports Hub Playbook`;
   const url = `${SITE_URL}/sports-hub/resources/${id}`;
+  const description = resourceSearchDescription(resource);
+  const topic = workbookTopic(resource);
   return {
     title,
-    description: resource.description,
-    alternates: { canonical: `/sports-hub/resources/${id}` },
-    openGraph: { type: 'article', url, title, description: resource.description, siteName: 'The Squad' },
-    twitter: { card: 'summary_large_image', title, description: resource.description },
+    description,
+    alternates: { canonical: topic ? `/sports-hub/guides/${topic}` : `/sports-hub/resources/${id}` },
+    openGraph: { type: 'article', url, title, description, images: [{url:'/sports-hub-share.png',width:1200,height:630}], siteName: 'The Squad' },
+    twitter: { card: 'summary_large_image', title, description, images:['/sports-hub-share.png'] },
   };
 }
 
 // ---------------------------------------------------------------------------
 // Markdown renderer — handles headings, lists, tables, blockquotes, links
 // ---------------------------------------------------------------------------
-function renderMarkdown(content: string): React.ReactNode[] {
-  const lines = content.trim().split('\n');
-  const out: React.ReactNode[] = [];
-  let listItems: string[] = [];
-  let isOrdered = false;
-  let tableHead: string[] = [];
-  let tableBody: string[][] = [];
-  let expectingBody = false;
 
-  /** Inline formatting: bold, italic, code, and [text](url) links */
-  const fmt = (t: string) =>
-    t
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" class="text-primary font-bold underline underline-offset-2 hover:opacity-80" target="_blank" rel="noopener noreferrer">$1</a>')
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.+?)\*/g, '<em>$1</em>')
-      .replace(/`(.+?)`/g, '<code class="bg-muted px-1 py-0.5 rounded text-xs font-mono">$1</code>');
-
-  const pushList = (k: string) => {
-    if (!listItems.length) return;
-    out.push(
-      isOrdered
-        ? <ol key={k} className="list-decimal list-inside space-y-1.5 my-3 ml-4 text-foreground/80">
-            {listItems.map((x, i) => <li key={i} className="text-sm md:text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: x }} />)}
-          </ol>
-        : <ul key={k} className="list-disc list-inside space-y-1.5 my-3 ml-4 text-foreground/80">
-            {listItems.map((x, i) => <li key={i} className="text-sm md:text-base leading-relaxed" dangerouslySetInnerHTML={{ __html: x }} />)}
-          </ul>
-    );
-    listItems = [];
-    isOrdered = false;
-  };
-
-  const pushTable = (k: string) => {
-    if (!tableHead.length && !tableBody.length) return;
-    out.push(
-      <div key={k} className="overflow-x-auto my-6 rounded-xl border border-border">
-        <table className="w-full text-left">
-          {tableHead.length > 0 && (
-            <thead>
-              <tr className="border-b-2 border-border bg-muted/30">
-                {tableHead.map((c, i) => (
-                  <th key={i} className="px-4 py-2.5 text-left text-xs font-black uppercase tracking-widest text-muted-foreground">{c}</th>
-                ))}
-              </tr>
-            </thead>
-          )}
-          <tbody>
-            {tableBody.map((row, ri) => (
-              <tr key={ri} className="border-b border-border hover:bg-muted/20 transition-colors">
-                {row.map((c, ci) => (
-                  <td key={ci} className="px-4 py-3 text-sm text-foreground/80" dangerouslySetInnerHTML={{ __html: fmt(c) }} />
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-    tableHead = [];
-    tableBody = [];
-    expectingBody = false;
-  };
-
-  lines.forEach((line, idx) => {
-    const k = `r${idx}`;
-
-    if (line.startsWith('|')) {
-      pushList(`l${idx}`);
-      const isSep = line.replace(/[|\s:-]/g, '').length === 0;
-      if (isSep) { expectingBody = true; return; }
-      const cells = line.split('|').filter(Boolean).map(c => c.trim());
-      const next = lines[idx + 1] ?? '';
-      const nextIsSep = next.startsWith('|') && next.replace(/[|\s:-]/g, '').length === 0;
-      if (nextIsSep) {
-        tableHead = cells;
-      } else {
-        tableBody.push(cells);
-        expectingBody = true;
-      }
-      return;
-    }
-
-    if (expectingBody || tableHead.length || tableBody.length) {
-      pushTable(`t${idx}`);
-    }
-
-    if (line.startsWith('## ')) {
-      pushList(`l${idx}`);
-      out.push(<h2 key={k} className="text-xl md:text-2xl font-black tracking-tight mt-10 mb-4 pb-2 border-b">{line.slice(3)}</h2>);
-    } else if (line.startsWith('### ')) {
-      pushList(`l${idx}`);
-      out.push(<h3 key={k} className="text-lg md:text-xl font-black tracking-tight mt-8 mb-3">{line.slice(4)}</h3>);
-    } else if (line.startsWith('#### ')) {
-      pushList(`l${idx}`);
-      out.push(<h4 key={k} className="text-base font-black tracking-tight mt-6 mb-2">{line.slice(5)}</h4>);
-    } else if (line.startsWith('> ')) {
-      pushList(`l${idx}`);
-      out.push(
-        <blockquote key={k} className="border-l-4 border-primary pl-4 py-1 my-4 bg-primary/5 rounded-r-xl italic text-muted-foreground text-sm leading-relaxed"
-          dangerouslySetInnerHTML={{ __html: fmt(line.slice(2)) }} />
-      );
-    } else if (line.startsWith('- ') || line.startsWith('* ')) {
-      listItems.push(fmt(line.slice(2)));
-      isOrdered = false;
-    } else if (/^\d+\.\s/.test(line)) {
-      listItems.push(fmt(line.replace(/^\d+\.\s/, '')));
-      isOrdered = true;
-    } else if (line.startsWith('---')) {
-      pushList(`l${idx}`);
-      out.push(<hr key={k} className="my-8 border-border" />);
-    } else if (line.startsWith('```')) {
-      pushList(`l${idx}`);
-      // skip fence markers
-    } else if (line.trim() === '') {
-      pushList(`l${idx}`);
-      out.push(<div key={k} className="h-2" />);
-    } else {
-      pushList(`l${idx}`);
-      out.push(
-        <p key={k} className="text-sm md:text-base leading-relaxed text-foreground/80 my-2"
-          dangerouslySetInnerHTML={{ __html: fmt(line) }} />
-      );
-    }
-  });
-
-  pushList('final');
-  pushTable('final');
-
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // Page
@@ -205,9 +83,10 @@ export default async function ResourceViewerPage({ params }: Params) {
 
   if (!resource) notFound();
 
-  const related = RESOURCES
-    .filter(r => r.id !== resource.id && (r.type === resource.type || r.sport === resource.sport))
-    .slice(0, 3);
+  const topic = workbookTopic(resource);
+  const related = relatedResources(resource, RESOURCES);
+  const guidance = resourceGuidance(resource.type);
+  const references = resourceSources(resource.type);
 
   const pdfFilename = `TheSquad-${resource.title.replace(/[^a-z0-9]/gi, '-').replace(/-+/g, '-').slice(0, 50)}.pdf`;
   const category = TYPE_LABELS[resource.type] ?? resource.type;
@@ -220,6 +99,7 @@ export default async function ResourceViewerPage({ params }: Params) {
       description: resource.description,
       url: resourceUrl,
       learningResourceType: category,
+      ...(resource.reviewer && {reviewedBy: {'@type':'Person',name:resource.reviewer.name,url:resource.reviewer.url,...(resource.reviewer.profiles?.length && {sameAs:resource.reviewer.profiles})}}),
       provider: { '@type': 'Organization', name: 'The Squad', url: SITE_URL },
       isAccessibleForFree: true,
     },
@@ -239,6 +119,8 @@ export default async function ResourceViewerPage({ params }: Params) {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
       <div className="max-w-4xl mx-auto px-4 md:px-8 py-8 md:py-12">
 
+      <nav aria-label="Breadcrumb" className="mb-3 text-sm"><Link href="/sports-hub">Sports Hub</Link> / <Link href="/sports-hub/resources">Resources</Link> / {resource.title}</nav>
+      {topic && <p className="mb-4"><Link className="underline" href={`/sports-hub/guides/${topic}#${id}`}>{WORKBOOKS[topic][0]}</Link></p>}
       {/* Back nav */}
       <div className="mb-8">
         <Link href="/sports-hub/playbook">
@@ -278,15 +160,12 @@ export default async function ResourceViewerPage({ params }: Params) {
           {resource.title}
         </h1>
         <p className="text-lg text-muted-foreground font-medium leading-relaxed mb-6">
-          {resource.description}
+          {resource.id.startsWith('expanded-') && guidance ? guidance.definition + ' ' : ''}{resource.description}
         </p>
 
         <div className="flex items-center justify-between flex-wrap gap-4">
           <div className="flex items-center gap-4 text-xs font-bold text-muted-foreground uppercase tracking-wider">
-            <span className="flex items-center gap-1.5">
-              <Eye className="h-3.5 w-3.5" />
-              {resource.downloadCount.toLocaleString()} views
-            </span>
+            
             <span className="flex items-center gap-1.5">
               <BookOpen className="h-3.5 w-3.5" />
               {category}
@@ -300,7 +179,7 @@ export default async function ResourceViewerPage({ params }: Params) {
       </header>
 
       {/* ── PDF Download Banner ────────────────────────────────────────────── */}
-      {resource.downloadUrl && (
+      {resource.downloadUrl && (!isStoreDistribution || !isExternalPurchaseUrl(resource.downloadUrl)) && (
         <div className="mb-10 rounded-2xl border-2 border-primary/20 bg-primary/5 p-6">
           <h2 className="text-xl font-bold mb-2">Print-ready score sheet</h2>
           <p className="mb-4 text-sm text-muted-foreground">Choose your page orientation. Both PDFs include scoring tables and a scorer guide. Letter size; fits A4.</p>
@@ -309,7 +188,7 @@ export default async function ResourceViewerPage({ params }: Params) {
               <Button asChild><a href={resource.downloadUrl} download>Download landscape PDF</a></Button>
               <a href={resource.downloadUrl} target="_blank" rel="noopener noreferrer" className="py-3 text-sm underline">Preview landscape PDF</a>
             </div>
-            {resource.portraitDownloadUrl && (
+            {resource.portraitDownloadUrl && (!isStoreDistribution || !isExternalPurchaseUrl(resource.portraitDownloadUrl)) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Button asChild><a href={resource.portraitDownloadUrl} download>Download portrait PDF</a></Button>
                 <a href={resource.portraitDownloadUrl} target="_blank" rel="noopener noreferrer" className="py-3 text-sm underline">Preview portrait PDF</a>
@@ -345,6 +224,10 @@ export default async function ResourceViewerPage({ params }: Params) {
       {/* Resource Content */}
       <div className="mb-12">
         {renderMarkdown(resource.content.body)}
+        {guidance && <section className="mt-7"><h2 className="text-xl font-bold">{guidance.question}</h2><p className="mt-2">{guidance.answer}</p></section>}
+        {!!references.length && <section className="mt-7"><h2 className="text-xl font-bold">Sources and further reading</h2><ul className="mt-2 space-y-2">{references.map(source=><li key={source.url}><a href={source.url} className="underline">{source.title}</a><p>{source.note}</p></li>)}</ul></section>}
+        {resource.reviewer && <p className="mt-6 text-sm">Reviewed by <a className="underline" href={resource.reviewer.url}>{resource.reviewer.name}</a>.</p>}
+        {resource.id.startsWith('expanded-') && !resource.reviewer && <p className="mt-6 text-sm text-muted-foreground">The Squad used AI assistance to draft and revise this worksheet. An individual reviewer has not been credited for this edition.</p>}
       </div>
 
       {/* Tags */}

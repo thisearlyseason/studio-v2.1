@@ -1,0 +1,31 @@
+.page { min-height:100svh; display:grid; align-content:center; padding:clamp(16px,5vw,80px); background:#eaf0f4; color:#0b2043; }
+.layout { width:100%; max-width:1160px; margin:auto; display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); overflow:hidden; border-radius:24px; background:white; box-shadow:0 20px 64px #10203c20; }
+.hero { isolation:isolate; position:relative; display:flex; flex-direction:column; justify-content:space-between; min-height:clamp(460px,60vh,680px); padding:clamp(24px,4vw,56px); color:white; background:#081a34; }
+.photo,.shade { position:absolute; inset:0; width:100%; height:100%; z-index:0;pointer-events:none; }
+.photo { object-fit:cover; }
+.shade { background:linear-gradient(180deg,#06132999 0%,#06132926 38%,#061329ea 100%); }
+.brand { width:120px; height:48px; }
+.sport { display:flex; align-items:center; gap:10px; margin:0 0 12px; text-transform:uppercase; font-size:14px; letter-spacing:.12em; font-weight:750; }
+.sport::before { content:""; width:28px; height:4px; background:#f64c55; }
+.identity h1 { margin:0; color:white; font-size:clamp(40px,5.6vw,84px); line-height:1; font-weight:850; letter-spacing:-.045em; overflow-wrap:anywhere; }
+.identity h1 span { display:block; font-size:.48em; letter-spacing:-.02em; line-height:1.4; }
+.panel { display:flex; flex-direction:column; align-items:stretch; justify-content:center; padding:clamp(24px,3.6vw,56px); }
+.crest { width:76px; height:76px; object-fit:contain; margin-bottom:20px; }
+.panel h2 { font-size:clamp(26px,3vw,38px); line-height:1.1; letter-spacing:-.04em; font-weight:800; margin:0 0 12px; }
+.panel p { color:#44546b; line-height:1.55; }
+.coach { margin-top:12px; }
+.coach strong { color:#0b2043; }
+.panel .join,.panel .signin { min-height:46px; height:auto; padding:12px 18px; border-radius:12px; white-space:normal; overflow-wrap:anywhere; font-weight:700; }
+.panel .join { margin-top:24px; background:#bd1426; color:white; }
+.panel .join:hover { background:#9c1020; }
+.panel .signin { margin-top:8px; border-color:#c8d2de; background:white; color:#0b2043; }
+.guide { display:inline-block; align-self:flex-start; padding:12px 0; margin-top:12px; font-size:14px; text-decoration:underline; text-underline-offset:3px; }
+@media(max-width:720px) {
+  .layout { grid-template-columns:minmax(0,1fr); border-radius:18px; }
+  .hero { min-height:clamp(220px,33svh,320px); gap:36px; }
+  .brand { width:96px; height:38px; }
+  .panel { padding:24px; }
+  .crest { width:52px; height:52px; margin-bottom:12px; }
+}
+
+.brand,.identity { position:relative; z-index:1; }

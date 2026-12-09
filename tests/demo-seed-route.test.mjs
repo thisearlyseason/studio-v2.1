@@ -81,6 +81,8 @@ test('elite demo bootstrap server-seeds tournament events for every protected sq
     const response = await app.route.POST(request({ planId: 'elite_teams' }));
     assert.equal(response.status, 200);
     const body = await response.json();
+    assert.equal(body.leagueBlueprintReady, true);
+    assert.equal(records.get(`leagues/${body.leagueId}`).schedule.length, 6);
     assert.equal(body.teamIds.length, 3);
     for (const teamId of body.teamIds) {
       const event = records.get(`teams/${teamId}/events/tourn_${teamId}`);
@@ -88,6 +90,13 @@ test('elite demo bootstrap server-seeds tournament events for every protected sq
       assert.equal(event?.eventType, 'tournament');
       assert.ok(event?.tournamentTeamsData?.length >= 2);
       assert.ok(event?.tournamentGames?.length >= 1);
+      assert.equal(event.competition?.version,2);
+      assert.equal(event.competition?.status,'published');
+      assert.equal(event.tournamentType,'pool_play_knockout');
+      const bookings=[...records.values()].filter(value=>value.sourceId===`tournament:${teamId}:${event.id}`);
+      assert.equal(bookings.length,event.competition.schedule.length);
+      assert.ok(bookings.every(booking=>booking.venueKey && booking.travelMinutes===30));
+      assert.ok(bookings.every(booking=>booking.hostTeamId===teamId&&booking.startMs<booking.endMs));
       assert.equal(records.get(`teams/${teamId}/feedPosts/demo_feed_1_${teamId}`)?.isDemo, true);
       assert.equal(records.get(`teams/${teamId}/incidents/demo_incident_${teamId}`)?.isDemo, true);
       assert.equal(records.get(`teams/${teamId}/files/demo_file_${teamId}`)?.isDemo, true);
@@ -111,14 +120,19 @@ test('parent demo bootstrap server-seeds protected tournaments and leaves no cli
     const response = await app.route.POST(request({ planId: 'parent_demo' }));
     assert.equal(response.status, 200);
     const body = await response.json();
+    assert.equal(body.teamResourcesCommitted, true);
+    for (const teamId of body.teamIds) {
+      assert.ok(records.get(`teams/${teamId}/drills/d1_${teamId}`));
+      assert.ok(records.get(`teams/${teamId}/fundraising/fund1_${teamId}/donations/don1_${teamId}`));
+    }
     assert.equal(body.teamIds.length, 2);
     for (const teamId of body.teamIds) {
       const event = records.get(`teams/${teamId}/events/tourn_${teamId}`);
       assert.equal(event?.isTournament, true);
       assert.equal(event?.eventType, 'tournament');
     }
-    const clientSeeder = await readFile(new URL('../src/lib/db-seeder.ts', import.meta.url), 'utf8');
-    assert.doesNotMatch(clientSeeder, /batch\.set\(doc\(db, 'teams', tid, 'events', tournamentId\)/);
+    const clientSeeder = await readFile(new URL('../src/lib/demo-workspace-blueprint.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(clientSeeder, /batch\.set\(reference\('teams', tid, 'events', tournamentId\)/);
   } finally {
     app.dispose();
   }
@@ -199,6 +213,7 @@ test('demo blueprint ignores no client fixture authority and derives teams and s
       planId: 'league_demo',
       demoNamespace: namespace,
       leagueId,
+      leagueBlueprintReady: true,
       teamIds: [],
       primaryTeamId: null,
     });
@@ -221,5 +236,42 @@ test('demo blueprint ignores no client fixture authority and derives teams and s
     assert.equal(league.schedule.some(game => game.id === 'forged'), false);
   } finally {
     app.dispose();
+  }
+});
+
+test('starter demo keeps its free Single Elimination Pool while adopting the versioned workspace',async()=>{
+ const {db,records}=communicationDb({});const app=await loadCommunicationRoute(routePath,db,{uid:'starter-tournament-demo',signInProvider:'anonymous'});
+ try{const response=await app.route.POST(request({planId:'starter_squad'}));assert.equal(response.status,200);const body=await response.json();const teamId=body.primaryTeamId;assert.equal(records.get(`teams/${teamId}`).isPro,false);const event=records.get(`teams/${teamId}/events/tourn_${teamId}`);assert.equal(event.competition.version,2);assert.equal(event.tournamentType,'single_elimination');assert.equal(event.competition.status,'published');}finally{app.dispose();}
+});
+
+test('fresh school, parent, coach and player launches finish the shared blueprint before returning a receipt', async () => {
+  for (const planId of ['school_demo', 'parent_demo', 'squad_pro', 'player_demo']) {
+    const uid = `fresh-${planId}`;
+    const { db, records } = communicationDb({});
+    const app = await loadCommunicationRoute(routePath, db, { uid, signInProvider: 'anonymous' });
+    try {
+      const req = request({ planId });
+      req.headers.set('x-demo-workspace', 'complete');
+      const response = await app.route.POST(req);
+      assert.equal(response.status, 200);
+      const { completedWorkspace: receipt, primaryTeamId } = await response.json();
+      assert.equal(receipt.primaryTeamId, primaryTeamId);
+      assert.ok(records.has(`teams/${primaryTeamId}/members/${uid}`));
+      if (planId === 'parent_demo') {
+        assert.equal(receipt.family.uid, uid);
+        assert.ok(receipt.family.events.every(e => records.has(`teams/${e.teamId}/events/${e.id}`)));
+        assert.ok(records.has(`players/c2_${uid}`));
+      } else if (planId === 'player_demo') {
+        const player = records.get(`players/${uid}`);
+        assert.equal(player.userId, uid);
+        assert.equal(player.joinedTeamIds.length, 2);
+        for (const id of player.joinedTeamIds) {
+          assert.ok(records.has(`teams/${id}/members/${uid}`));
+          assert.ok(records.has(`teams/${id}/events/lg_${id}_1`));
+        }
+      } else {
+        assert.ok(records.has(`teams/${primaryTeamId}/events/lg1_${primaryTeamId}`));
+      }
+    } finally { app.dispose(); }
   }
 });

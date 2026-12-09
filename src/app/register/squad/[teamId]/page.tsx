@@ -1,6 +1,9 @@
 
 "use client";
 
+import { SignatureConsent } from '@/components/legal/signature-consent';
+import { ESIGN_CONSENT_VERSION } from '@/lib/esign-consent';
+import { TeamJoinRole, type TeamJoinChoice } from '@/components/team-join-role';
 import React, { useState, useMemo, useEffect, Suspense } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTeam } from '@/components/providers/team-provider';
@@ -40,15 +43,18 @@ function RapidJoinForm() {
   const searchParams = useSearchParams();
   const code = searchParams.get('code');
   const auth = useAuth();
-  const { user, firebaseUser, isParent, myChildren } = useTeam();
+  const { user, firebaseUser, myChildren, setActiveTeam } = useTeam();
+  const [choice, setChoice] = useState<TeamJoinChoice>('');
   const [joinData, setJoinData] = useState<RapidJoinData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [waiverAgreed, setWaiverAgreed] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [signature, setSignature] = useState('');
   const [step, setStep] = useState(1);
+  const [confirmedSession, setConfirmedSession] = useState('');
   const [formData, setFormData] = useState({
     name: user?.name || '',
     email: user?.email || '',
@@ -133,19 +139,19 @@ function RapidJoinForm() {
     e.preventDefault();
     if (!team || isSubmitting) return;
 
-    if (activeWaiver && (currentStepId === 'compliance') && (!waiverAgreed || !signature.trim())) {
+    if (activeWaiver && (currentStepId === 'compliance') && (!consent || !waiverAgreed || !signature.trim())) {
       toast({ title: "Compliance Required", description: "Please sign the required documentation.", variant: "destructive" });
       return;
     }
 
-    if (isParent && !formData.playerId) {
+    if (!choice || (choice === 'child' && !formData.playerId)) {
       toast({ title: "Player Required", description: "Please select which player is joining.", variant: "destructive" });
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const playerId = isParent ? formData.playerId : `p_${firebaseUser?.uid}`;
+      const playerId = choice === 'child' ? formData.playerId : `p_${firebaseUser?.uid}`;
       
       if (!firebaseUser || !joinData?.sessionToken) throw new Error('Sign in before joining this squad.');
       const idToken = await getAuthToken(auth);
@@ -153,16 +159,17 @@ function RapidJoinForm() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeader(idToken) },
         body: JSON.stringify({
-          sessionToken: joinData.sessionToken, playerId, enrollmentIntent: 'player',
+          sessionToken: joinData.sessionToken, playerId, enrollmentIntent: choice === 'parent' ? 'parent' : 'player',
           ...(activeWaiver ? { waiverAcceptance: {
-            documentId: activeWaiver.id, signatureName: signature.trim(),
+            consentVersion: consent ? ESIGN_CONSENT_VERSION : null, documentId: activeWaiver.id, signatureName: signature.trim(),
             expectedVersion: activeWaiver.version, expectedTextHash: activeWaiver.textHash,
           } } : {}),
         }),
       });
       const joinResult = await joinResponse.json().catch(() => ({}));
-      if (!joinResponse.ok) throw new Error(joinResult.error || 'Join failed.');
+      if (!joinResponse.ok || !joinResult.success || !joinResult.teamId) throw new Error(joinResult.error || 'Enrollment has not been confirmed. Please reopen your invitation.');
 
+      setActiveTeam({ id: joinResult.teamId });
       setIsSuccess(true);
     } catch (error) {
       console.error(error);
@@ -212,9 +219,25 @@ function RapidJoinForm() {
             </p>
           </div>
 
-          <Button className="mt-10 w-full h-16 rounded-2xl font-black uppercase shadow-xl" onClick={() => router.push('/')}>Open Dashboard</Button>
+          <Button className="mt-10 w-full h-16 rounded-2xl font-black uppercase shadow-xl" onClick={() => router.push('/events')}>View team schedule</Button>
         </Card>
       </div>
+    );
+  }
+
+  if (joinData && confirmedSession !== joinData.sessionToken) {
+    return (
+      <main className="min-h-screen grid place-items-center p-6">
+        <Card className="w-full max-w-md">
+          <CardHeader><CardTitle>Join {team.name}?</CardTitle>
+            <CardDescription>Continue to join this team as a parent or player.</CardDescription>
+          </CardHeader>
+          <CardFooter className="gap-3">
+            <Button variant="outline" onClick={() => router.replace('/dashboard')}>Cancel</Button>
+            <Button onClick={() => setConfirmedSession(joinData.sessionToken)}>Continue</Button>
+          </CardFooter>
+        </Card>
+      </main>
     );
   }
 
@@ -233,7 +256,7 @@ function RapidJoinForm() {
         </div>
 
         <Card className="rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5">
-          <div className="h-2 bg-primary w-full" />
+
           <form onSubmit={handleSubmit}>
             <CardHeader className="p-8 lg:p-10 pb-4">
               <div className="flex items-center justify-between mb-4">
@@ -299,7 +322,8 @@ function RapidJoinForm() {
                     )}
                   </div>
 
-                  {isParent && (
+                  <TeamJoinRole value={choice} onChange={setChoice} allowParent={user?.role !== 'youth_player'} allowChild={myChildren.length > 0} />
+                  {choice === 'child' && (
                     <div className="space-y-3 pt-4 border-t">
                       <Label id="squad-player-label" className="text-[10px] font-black uppercase tracking-widest ml-1">Select Active Player <span className="text-primary">*</span></Label>
                       <div role="radiogroup" aria-labelledby="squad-player-label" className="grid grid-cols-1 gap-3">
@@ -415,6 +439,7 @@ function RapidJoinForm() {
                   </div>
                   
                   <div className="space-y-2">
+                    <SignatureConsent checked={consent} onChange={setConsent} />
                     <Label htmlFor="squad-waiver-signature" className="text-[10px] font-black uppercase tracking-widest ml-1">Digital Execution (Full Legal Name)</Label>
                     <Input 
                         id="squad-waiver-signature"
@@ -436,7 +461,7 @@ function RapidJoinForm() {
                   Back
                 </Button>
               )}
-              <Button type="button" className="flex-1 h-14 rounded-xl text-base font-black shadow-2xl shadow-primary/20" disabled={isSubmitting || (step === 1 && (!formData.name || !formData.email || !formData.dateOfBirth)) || (step === 2 && isUnder18 && (!formData.guardianName || !formData.guardianEmail))} onClick={handleNextStep}>
+              <Button type="button" className="flex-1 h-14 rounded-xl text-base font-black shadow-2xl shadow-primary/20" disabled={isSubmitting || (currentStepId === "compliance" && !!activeWaiver && !consent) || (step === 1 && (!choice || (choice === 'child' && !formData.playerId) || !formData.name || !formData.email || !formData.dateOfBirth)) || (step === 2 && isUnder18 && (!formData.guardianName || !formData.guardianEmail))} onClick={handleNextStep}>
                 {step < totalSteps ? 'Continue' : 'Execute Join Portal'}
               </Button>
             </CardFooter>

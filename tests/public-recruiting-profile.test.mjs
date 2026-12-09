@@ -61,7 +61,7 @@ test('private player documents are no longer the public recruiting transport', (
 test('public recruiting metadata and API share one canonical status writer', () => {
   const layout = fs.readFileSync(new URL('../src/app/recruit/player/[playerId]/layout.tsx', import.meta.url), 'utf8');
   const provider = fs.readFileSync(new URL('../src/components/providers/team-provider.tsx', import.meta.url), 'utf8');
-  const editor = fs.readFileSync(new URL('../src/app/(dashboard)/coaches-corner/page.tsx', import.meta.url), 'utf8');
+  const editor = fs.readFileSync(new URL('../src/app/(dashboard)/coaches-corner/recruiting-profile-manager.tsx', import.meta.url), 'utf8');
   const toggle = provider.match(/const toggleRecruitingProfile[\s\S]*?\n\s*}, \[db, activeTeam\?\.id\]\);/)?.[0] || '';
   assert.match(layout, /recruitingProfile.*profile/s);
   assert.match(layout, /isProspectActivated/);

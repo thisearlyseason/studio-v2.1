@@ -1,5 +1,11 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
+import { PasswordInput } from '@/components/ui/password-input';
+
+
+
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { League, TournamentGame } from '@/components/providers/team-provider';
@@ -20,6 +26,7 @@ import { PortalStatus } from '@/components/public/PortalStatus';
 import { format, parseISO } from 'date-fns';
 
 export default function PublicLeagueScorekeeperEntryPage() {
+  const clockMode = useClockFormat();
   const { leagueId, gameId } = useParams();
   const router = useRouter();
   const pendingCommands = useRef(new Map<string, string>());
@@ -114,12 +121,12 @@ export default function PublicLeagueScorekeeperEntryPage() {
       <div className="max-w-xl w-full space-y-6">
         <Button variant="ghost" onClick={() => router.push(`/leagues/scorekeeper/${leagueId}`)} className="font-black uppercase text-[10px] tracking-widest"><ChevronLeft className="h-4 w-4 mr-2" /> Back to Schedule</Button>
         <Card className="rounded-[3rem] border-none shadow-2xl overflow-hidden bg-white ring-1 ring-black/5">
-          <div className="h-2 bg-primary w-full" />
+
           <CardHeader className="p-8 lg:p-10 pb-4">
             <div className="flex items-center gap-4 mb-4"><div className="bg-primary/10 p-3 rounded-2xl text-primary"><ShieldAlert className="h-6 w-6" /></div><div><CardTitle className="text-2xl font-black uppercase tracking-tight">Post Result</CardTitle><CardDescription className="text-[10px] font-bold uppercase tracking-widest mt-1">Official Score Entry</CardDescription></div></div>
             <div className="bg-muted/30 p-6 rounded-2xl border-2 border-dashed space-y-4">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{(() => { try { return format(parseISO(game.date), 'MMMM d, yyyy'); } catch { return game.date; } })()}{game.time ? ` • ${game.time}` : ''}</span>
+                <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{(() => { try { return format(parseISO(game.date), 'MMMM d, yyyy'); } catch { return game.date; } })()}{game.time ? ` • ${formatActivityTime(game.time, clockMode)}` : ''}</span>
               </div>
               <div className="flex items-center justify-center gap-6">
                 <div className="flex flex-col items-center gap-2">
@@ -193,8 +200,8 @@ export default function PublicLeagueScorekeeperEntryPage() {
                   <Label className="text-[10px] font-black uppercase tracking-widest flex items-center gap-2">
                     <Lock className="h-3 w-3" /> Institutional Entry PIN
                   </Label>
-                  <Input 
-                    type="password" 
+                  <PasswordInput 
+                     
                     placeholder="4-8 Digit Key" 
                     value={pin}
                     onChange={e => setPin(e.target.value)}
@@ -227,7 +234,7 @@ export default function PublicLeagueScorekeeperEntryPage() {
 
       <Dialog open={isDisputeOpen} onOpenChange={setIsDisputeOpen}>
         <DialogContent className="rounded-[2.5rem] p-0 border-none shadow-2xl overflow-hidden sm:max-w-md">
-          <div className="h-2 bg-red-600 w-full" />
+
           <div className="p-8 space-y-6">
             <DialogHeader>
               <div className="flex items-center gap-3 mb-2">

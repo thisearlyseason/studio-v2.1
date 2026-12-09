@@ -115,7 +115,7 @@ function ArticleCard({
     <motion.div variants={fadeUp} className="group h-full">
       <div className="h-full bg-card border rounded-2xl overflow-hidden flex flex-col transition-all duration-300 hover:shadow-xl hover:-translate-y-0.5">
         {/* Top accent bar */}
-        <div className="h-1 hero-gradient shrink-0" />
+
 
         <div className="p-5 flex-1 flex flex-col">
           {/* Header row */}
@@ -305,12 +305,13 @@ export default function NewsPage() {
           </div>
         </div>
         <p className="text-sm text-muted-foreground font-medium max-w-2xl leading-relaxed">
-          Original, in-depth articles from The Squad covering coaching, team management, tournaments, nutrition, sports science, and athlete development.
+          Sports Hub articles cover coaching, team management and tournament operations. Browse nutrition, recovery and athlete-development guidance by topic.
         </p>
         <div className="flex items-center gap-2 mt-2 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
           <span className="h-2 w-2 rounded-full hero-gradient" />
           {articles.length} articles · Updated regularly
         </div>
+        <figure className="mt-5 max-w-md"><Link href="/sports-hub/articles/tournament-scheduling-guide" className="block underline"><img src="/how-to/screenshots/league-schedule.webp" width="1440" height="1000" loading="lazy" alt="Scheduled games and venues in a demo league" className="h-auto w-full rounded-xl border" /><span className="mt-2 inline-block">See how an organizer schedules a tournament</span></Link><figcaption className="text-xs text-muted-foreground">Demo workspace</figcaption></figure>
       </motion.div>
 
       {/* Controls */}

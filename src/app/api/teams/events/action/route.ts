@@ -1,5 +1,8 @@
+import { scheduleChanges } from '@/lib/activity-priorities';
+import { ActivityConflictError, type ActivityConflict, type ActivityPublishOptions } from '@/lib/activity-publish';
+import { teamEventRequestFingerprint } from '@/lib/team-event-request';
 import { NextRequest, NextResponse } from 'next/server';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { adminDb } from '@/lib/firebase-admin';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import { isActiveTeamMembership } from '@/lib/team-membership-security';
@@ -8,10 +11,11 @@ import {
   readJsonBodyWithLimit,
   RequestBodyError,
 } from '@/lib/server-request-guards';
-import { hasStaffRole } from '@/lib/staff-position';
+import { getSeasonAuthority, seasonBatch, checkSeasonWrite, SeasonClosed } from '@/lib/server-season-access';
+type EventAccess = NonNullable<Awaited<ReturnType<typeof getSeasonAuthority>>>;
 import { ScheduleDeploymentError, withScheduleMutationLock } from '@/lib/server-schedule-deployment';
 import { buildTeamEventBooking } from '@/lib/server-team-event-booking';
-import { buildRecurringEventDates, shiftCalendarDate } from '@/lib/team-event-recurrence';
+import { buildRecurringEventDates, calendarDayOffset, shiftCalendarDate, type TeamEventRecurrence } from '@/lib/team-event-recurrence';
 import { normalizeTeamEventInterval, teamEventConflictDates, teamEventIntervalsOverlap } from '@/lib/team-event-interval';
 import { validateTeamEventInput } from '@/lib/team-event-input';
 import { eventActionNeedsGeneratedId } from '@/lib/team-event-action';
@@ -23,16 +27,6 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 const REGISTRATION_CODE_PATTERN = /^[A-Z0-9_-]{4,32}$/;
 const RSVP_STATUSES = new Set(['going', 'maybe', 'declined', 'no', 'no_response']);
 
-function recurrenceInput(value: unknown): { frequency: 'weekly'; count: number } {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new EventMutationError('A weekly recurrence configuration is required.');
-  }
-  const input = value as Record<string, unknown>;
-  if (input.frequency !== 'weekly' || !Number.isInteger(input.count)) {
-    throw new EventMutationError('A valid weekly recurrence configuration is required.');
-  }
-  return { frequency: 'weekly', count: input.count as number };
-}
 
 class EventMutationError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -45,8 +39,8 @@ function cleanDate(value: unknown): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(candidate) ? candidate : '';
 }
 
-function eventBookingId(teamId: string, eventId: string) {
-  return `team_event_${teamId}_${eventId}`;
+function eventBookingId(access: EventAccess, teamId: string, eventId: string) {
+  return access.seasonId === "original" ? `team_event_${teamId}_${eventId}` : `season_event_${teamId}_${access.seasonId}_${eventId}`;
 }
 
 function safeEventData(value: unknown): Record<string, unknown> {
@@ -54,7 +48,7 @@ function safeEventData(value: unknown): Record<string, unknown> {
     throw new EventMutationError('A valid event payload is required.');
   }
   const data = { ...(value as Record<string, unknown>) };
-  for (const key of ['id', 'teamId', 'ownerUserId', 'sourceId', 'sourceType', 'sourceGameId', 'leagueId']) {
+  for (const key of ['id', 'teamId', 'ownerUserId', 'sourceId', 'sourceType', 'sourceGameId', 'leagueId', 'lastScheduleChanges']) {
     delete data[key];
   }
   return data;
@@ -68,22 +62,43 @@ function assertValidEventInput(data: Record<string, unknown>) {
   }
 }
 
+type AvailabilityRecords = {
+  events: FirebaseFirestore.QueryDocumentSnapshot[];
+  bookings: FirebaseFirestore.QueryDocumentSnapshot[];
+};
+
+async function readAvailability(access: EventAccess, teamId: string, dates: string[]): Promise<AvailabilityRecords> {
+  const collection = adminDb.collection('scheduleBookings');
+  const requests = [];
+  for (let offset = 0; offset < dates.length; offset += 30) {
+    requests.push(collection.where('date', 'in', dates.slice(offset, offset + 30)).get());
+  }
+  const [events, bookings] = await Promise.all([
+    access.collection('events').get(),
+    Promise.all(requests),
+  ]);
+  return { events: events.docs, bookings: bookings.flatMap(snapshot => snapshot.docs) };
+}
+
 async function assertEventAvailability(
+  access: EventAccess,
   teamId: string,
   eventId: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  conflicts?: ActivityConflict[],
+  records?: AvailabilityRecords,
 ) {
   const interval = normalizeTeamEventInterval(data);
   if (!interval) return null;
-  const [bookings, events] = await Promise.all([
-    adminDb.collection('scheduleBookings').where('date', 'in', teamEventConflictDates(interval)).get(),
-    adminDb.collection('teams').doc(teamId).collection('events').get(),
-  ]);
+  const { bookings, events } = records || await readAvailability(access, teamId, teamEventConflictDates(interval));
   const resourceId = typeof data.resourceId === 'string' ? data.resourceId.trim() : '';
   const location = typeof data.location === 'string' ? data.location.trim().toLocaleLowerCase() : '';
-  for (const booking of bookings.docs) {
+  const ownedBookings = new Set(events.filter(doc =>
+    teamEventIntervalsOverlap(interval, normalizeTeamEventInterval(doc.data()))
+  ).map(doc => eventBookingId(access, teamId, doc.id)));
+  for (const booking of bookings) {
     const bookingData = booking.data();
-    if (booking.id === eventBookingId(teamId, eventId)) continue;
+    if (booking.id === eventBookingId(access, teamId, eventId)) continue;
     const other = {
       date: cleanDate(bookingData.date),
       startMinute: Number(bookingData.startMinute),
@@ -94,37 +109,28 @@ async function assertEventAvailability(
     const sameResource = resourceId && bookingData.resourceId === resourceId;
     const sameLocation = location && String(bookingData.location || '').trim().toLocaleLowerCase() === location;
     if (teamIds.includes(teamId) || sameResource || sameLocation) {
+      if (conflicts) {
+        if (!ownedBookings.has(booking.id)) conflicts.push({ date: interval.date, title: 'Team or facility reservation' });
+        continue;
+      }
       throw new EventMutationError('This event conflicts with an existing team or facility reservation.', 409);
     }
   }
-  for (const event of events.docs) {
+  for (const event of events) {
     if (event.id === eventId) continue;
     const other = normalizeTeamEventInterval(event.data());
     if (teamEventIntervalsOverlap(interval, other)) {
+      if (conflicts) {
+        const item = event.data();
+        const managed = item.isTournament || item.eventType === 'tournament' || item.leagueId || item.sourceGameId || item.sourceType === 'league' || item.sourceType === 'tournament' || item.registrationCode;
+        conflicts.push({ date: interval.date, title: String(item.title || 'Team activity'), time: String(item.startTime || ''),
+          ...(managed ? {} : { replaceId: event.id, revision: createHash('sha256').update(teamEventRequestFingerprint(item)).digest('hex') }) });
+        continue;
+      }
       throw new EventMutationError('This squad already has an event during the selected time.', 409);
     }
   }
   return interval;
-}
-
-async function teamAccess(teamId: string, uid: string, role?: string) {
-  const teamRef = adminDb.collection('teams').doc(teamId);
-  if (role === 'superadmin') {
-    const team = await teamRef.get();
-    return team.exists
-      ? { teamRef, teamData: team.data() || {}, isMember: true, isStaff: true }
-      : null;
-  }
-  const [team, membership] = await Promise.all([
-    teamRef.get(),
-    teamRef.collection('members').doc(uid).get(),
-  ]);
-  if (!team.exists) return null;
-  const member = membership.data() || {};
-  const isActiveMember = membership.exists && isActiveTeamMembership(member);
-  const isOwner = team.data()?.ownerUserId === uid;
-  const isStaff = isOwner || (isActiveMember && hasStaffRole(member));
-  return { teamRef, teamData: team.data() || {}, isMember: isActiveMember || isOwner, isStaff };
 }
 
 export async function POST(req: NextRequest) {
@@ -142,40 +148,106 @@ export async function POST(req: NextRequest) {
     const requestedEventId = String(body.eventId || '');
     const needsGeneratedId = eventActionNeedsGeneratedId(action);
     const requestedCreateId = action === 'create' && requestedEventId ? requestedEventId : '';
-    const requiresEventId = !needsGeneratedId;
+    const requiresEventId = !needsGeneratedId && action !== 'list-drafts';
     if (!ID_PATTERN.test(teamId) || (requiresEventId && !ID_PATTERN.test(requestedEventId)) || (requestedCreateId && !ID_PATTERN.test(requestedCreateId))) {
       return NextResponse.json({ error: 'Invalid squad or event.' }, { status: 400 });
     }
 
     const submittedTournament = body.event && typeof body.event === 'object' && ((body.event as Record<string, unknown>).isTournament === true || (body.event as Record<string, unknown>).eventType === 'tournament');
     if (submittedTournament) return NextResponse.json({ error: 'Use /api/tournaments/lifecycle with requestId and expectedVersion.' }, { status: 410 });
-    const access = await teamAccess(teamId, auth.uid, auth.role);
-    if (!access?.isMember) return NextResponse.json({ error: 'Squad membership required.' }, { status: 403 });
+    const requestId = body.requestId;
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{16,100}$/.test(requestId))) {
+      return NextResponse.json({ error: 'Invalid event request identity.' }, { status: 400 });
+    }
+    const access = await getSeasonAuthority(teamId, auth.uid, auth.role, req.headers, true, auth);
+    if (!access) return NextResponse.json({ error: 'Squad membership required.' }, { status: 403 });
+    const draftRoot = adminDb.collection('coachActivityDrafts').doc(auth.uid).collection('teams').doc(teamId);
+    const drafts = access.seasonId === 'original' ? draftRoot.collection('items') : draftRoot.collection('seasons').doc(access.seasonId).collection('items');
+    if (action === 'list-drafts' || action === 'save-draft') {
+      if (!access.isStaff) return NextResponse.json({ error: 'Squad staff access required.' }, { status: 403 });
+      if (action === 'list-drafts') {
+        const snapshot = await drafts.get();
+        return NextResponse.json({ drafts: snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })) }, { headers: { 'Cache-Control': 'private, no-store' } });
+      }
+      const event = safeEventData(body.event);
+      if (typeof event.title !== 'string' || !event.title.trim() || event.title.length > 200) throw new EventMutationError('Enter a draft title.');
+      const version = randomBytes(16).toString('hex');
+      await withScheduleMutationLock(async () => {
+        const ref = drafts.doc(requestedEventId);
+        await adminDb.runTransaction(async tx => {
+        await checkSeasonWrite(tx,access);
+        const previous = await tx.get(ref);
+        if ((previous.data()?.version || null) !== (body.version || null)) throw new EventMutationError('This draft changed. Reopen it before saving.', 409);
+        tx.set(ref,{ event, recurrence: body.recurrence || null, version, updatedAt: new Date().toISOString() });
+        });
+      });
+      return NextResponse.json({ version });
+    }
+    const options = (body.publishOptions || {}) as ActivityPublishOptions;
+    const draft = options.draft;
+    if (draft && (!ID_PATTERN.test(draft.id) || !ID_PATTERN.test(draft.version))) throw new EventMutationError('Invalid draft.');
+    const draftRef = draft ? drafts.doc(draft.id) : null;
+    async function checkDraft() {
+      if (draftRef && (await draftRef.get()).data()?.version !== draft?.version) throw new EventMutationError('This draft changed or has already been published. Reopen your drafts.', 409);
+    }
     const eventRef = needsGeneratedId
       ? requestedCreateId
-        ? access.teamRef.collection('events').doc(requestedCreateId)
-        : access.teamRef.collection('events').doc()
-      : access.teamRef.collection('events').doc(requestedEventId);
+        ? access.collection('events').doc(requestedCreateId)
+        : access.collection('events').doc()
+      : access.collection('events').doc(requestedEventId);
     const eventId = eventRef.id;
+
+    const receiptUserId = auth.uid;
+    const receiptRef = typeof requestId === 'string' && (action === 'create' || action === 'create-series')
+      ? adminDb.collection('teamEventMutationReceipts').doc(createHash('sha256').update(teamEventRequestFingerprint([teamId, auth.uid, requestId, ...(access.seasonId==='original'?[]:[access.seasonId])])).digest('hex'))
+      : null;
+    const requestHash = receiptRef
+      ? createHash('sha256').update(teamEventRequestFingerprint({ action, teamId, eventId: requestedCreateId, event: safeEventData(body.event), ...(body.publishOptions ? { publishOptions: options } : {}), ...(action === 'create-series' ? { recurrence: body.recurrence } : {}) })).digest('hex')
+      : null;
+    async function recoverCreateReceipt() {
+      if (!receiptRef) return null;
+      const snapshot = await receiptRef.get();
+      if (!snapshot.exists) return null;
+      const receipt = snapshot.data() || {};
+      if (receipt.teamId !== teamId || receipt.userId !== receiptUserId || receipt.requestHash !== requestHash) throw new EventMutationError('This event request was already used with different details.', 409);
+      return receipt;
+    }
+    function writeCreateReceipt(batch: ReturnType<typeof seasonBatch>, eventIds: string[]) {
+      if (draftRef) batch.delete(draftRef);
+      if (receiptRef) batch.set(receiptRef, { teamId, userId: receiptUserId, action, requestHash, eventIds, createdAt: new Date().toISOString() });
+    }
 
     if (action === 'create-series') {
       if (!access.isStaff) return NextResponse.json({ error: 'Squad staff access required.' }, { status: 403 });
       const result = await withScheduleMutationLock(async () => {
+        const receipt = await recoverCreateReceipt();
+        if (receipt) return { eventIds: receipt.eventIds as string[], replayed: true };
+        await checkDraft();
         const submitted = safeEventData(body.event);
-        const recurrence = recurrenceInput(body.recurrence);
+        if (!body.recurrence || typeof body.recurrence !== 'object') throw new EventMutationError('Choose a repeat schedule.');
+        const recurrence = body.recurrence as TeamEventRecurrence;
         const recurrenceStartDate = cleanDate(submitted.date);
         // Validate the submitted interval before deriving later occurrences.  Each
         // occurrence then carries the same calendar-day span as the source event.
         assertValidEventInput({ ...submitted, date: recurrenceStartDate });
         let dates: string[];
         try {
-          dates = buildRecurringEventDates(recurrenceStartDate, recurrence.frequency, recurrence.count);
+          dates = buildRecurringEventDates(recurrenceStartDate, recurrence.frequency, recurrence.count, recurrence);
         } catch (error) {
           throw new EventMutationError(error instanceof Error ? error.message : 'Invalid recurrence configuration.');
         }
         const now = new Date().toISOString();
         const seriesId = randomBytes(16).toString('hex');
-        const occurrences = dates.map(date => ({ ref: access.teamRef.collection('events').doc(), date }));
+        if (!Array.isArray(options.skipDates || []) || !Array.isArray(options.replace || [])) throw new EventMutationError('Invalid conflict choices.');
+        dates = dates.filter(date => !options.skipDates?.includes(date));
+        if (!dates.length) throw new EventMutationError('Keep at least one occurrence or save a draft.');
+        const baseInterval = normalizeTeamEventInterval(submitted);
+        const records = baseInterval ? await readAvailability(access, teamId, [...new Set(
+          dates.flatMap(date => teamEventConflictDates({ ...baseInterval, date }))
+        )]) : undefined;
+        const unresolved: ActivityConflict[] = [];
+        const replaceIds = new Set<string>();
+        const occurrences = dates.map(date => ({ ref: access.collection('events').doc(), date }));
         const prepared = [] as Array<{ ref: FirebaseFirestore.DocumentReference; event: Record<string, unknown>; interval: ReturnType<typeof normalizeTeamEventInterval> }>;
         for (const occurrence of occurrences) {
           const event = {
@@ -185,31 +257,45 @@ export async function POST(req: NextRequest) {
             ownerUserId: access.teamData.ownerUserId || auth.uid,
             date: occurrence.date,
             ...(typeof submitted.endDate === 'string'
-              ? { endDate: shiftCalendarDate(submitted.endDate, prepared.length * 7) }
+              ? { endDate: shiftCalendarDate(submitted.endDate, calendarDayOffset(recurrenceStartDate, occurrence.date)) }
               : {}),
             recurrenceSeriesId: seriesId,
             recurrenceFrequency: recurrence.frequency,
             recurrenceIndex: prepared.length,
-            recurrenceCount: recurrence.count,
+            recurrenceCount: dates.length,
             createdAt: now,
             updatedAt: now,
           };
           assertValidEventInput(event);
-          const interval = await assertEventAvailability(teamId, occurrence.ref.id, event);
+          const conflicts: ActivityConflict[] = [];
+          const interval = await assertEventAvailability(access, teamId, occurrence.ref.id, event, conflicts, records);
+          for (const conflict of conflicts) {
+            if (conflict.replaceId && options.replace?.some(choice => choice.id === conflict.replaceId && choice.revision === conflict.revision)) replaceIds.add(conflict.replaceId);
+            else unresolved.push(conflict);
+          }
+          if (prepared.some(other => teamEventIntervalsOverlap(other.interval, interval))) unresolved.push({ date: occurrence.date, title: 'Another occurrence in this series' });
           prepared.push({ ref: occurrence.ref, event, interval });
         }
-        const batch = adminDb.batch();
+        if (unresolved.length) throw new ActivityConflictError(unresolved);
+        if (replaceIds.size > 150) throw new EventMutationError('Too many replacements. Publish a smaller series.');
+        const batch = seasonBatch(access);
+        for (const id of replaceIds) {
+          batch.delete(access.collection('events').doc(id));
+          batch.delete(adminDb.collection('scheduleBookings').doc(eventBookingId(access, teamId, id)));
+        }
         for (const occurrence of prepared) {
           batch.set(occurrence.ref, occurrence.event);
           if (occurrence.interval) {
-            batch.set(adminDb.collection('scheduleBookings').doc(eventBookingId(teamId, occurrence.ref.id)),
-              buildTeamEventBooking({ bookingId: eventBookingId(teamId, occurrence.ref.id), teamId, eventId: occurrence.ref.id, event: occurrence.event, interval: occurrence.interval, now }));
+            batch.set(adminDb.collection('scheduleBookings').doc(eventBookingId(access, teamId, occurrence.ref.id)),
+              buildTeamEventBooking({ bookingId: eventBookingId(access, teamId, occurrence.ref.id), teamId, eventId: occurrence.ref.id, event: occurrence.event, interval: occurrence.interval, now }));
           }
         }
+        const eventIds = prepared.map(occurrence => occurrence.ref.id);
+        writeCreateReceipt(batch, eventIds);
         await batch.commit();
-        return { eventIds: prepared.map(occurrence => occurrence.ref.id) };
+        return { eventIds, replayed: false };
       });
-      return NextResponse.json({ success: true, eventIds: result.eventIds });
+      return NextResponse.json({ success: true, eventIds: result.eventIds, replayed: result.replayed });
     }
 
     if (action === 'update-series' || action === 'delete-series') {
@@ -220,29 +306,29 @@ export async function POST(req: NextRequest) {
         if (source.data()?.isTournament === true || source.data()?.eventType === 'tournament') throw new EventMutationError('Use /api/tournaments/lifecycle.', 410);
         const seriesId = typeof source.data()?.recurrenceSeriesId === 'string' ? source.data()?.recurrenceSeriesId : '';
         if (!seriesId) return { status: 'not-series' as const };
-        const siblings = await access.teamRef.collection('events').where('recurrenceSeriesId', '==', seriesId).get();
+        const siblings = await access.collection('events').where('recurrenceSeriesId', '==', seriesId).get();
         if (siblings.docs.some(sibling => sibling.data().isTournament === true || sibling.data().eventType === 'tournament')) throw new EventMutationError('Use /api/tournaments/lifecycle.', 410);
         if (siblings.empty) return { status: 'missing' as const };
         const now = new Date().toISOString();
-        const batch = adminDb.batch();
+        const batch = seasonBatch(access);
         if (action === 'delete-series') {
           for (const sibling of siblings.docs) {
             batch.delete(sibling.ref);
-            batch.delete(adminDb.collection('scheduleBookings').doc(eventBookingId(teamId, sibling.id)));
+            batch.delete(adminDb.collection('scheduleBookings').doc(eventBookingId(access, teamId, sibling.id)));
           }
           await batch.commit();
           return { status: 'deleted' as const };
         }
         const submitted = safeEventData(body.event);
-        const updates = siblings.docs.map(sibling => ({ ref: sibling.ref, id: sibling.id, event: { ...sibling.data(), ...submitted, updatedAt: now } }));
+        const updates = siblings.docs.map(sibling => ({ ref: sibling.ref, id: sibling.id, event: { ...sibling.data(), ...submitted, ...scheduleChanges(sibling.data(), submitted), updatedAt: now } }));
         for (const update of updates) {
           assertValidEventInput(update.event);
-          await assertEventAvailability(teamId, update.id, update.event);
+          await assertEventAvailability(access, teamId, update.id, update.event);
         }
         for (const update of updates) {
           batch.set(update.ref, update.event, { merge: true });
           const interval = normalizeTeamEventInterval(update.event);
-          const bookingRef = adminDb.collection('scheduleBookings').doc(eventBookingId(teamId, update.id));
+          const bookingRef = adminDb.collection('scheduleBookings').doc(eventBookingId(access, teamId, update.id));
           if (interval) batch.set(bookingRef, buildTeamEventBooking({ bookingId: bookingRef.id, teamId, eventId: update.id, event: update.event, interval, now }));
           else batch.delete(bookingRef);
         }
@@ -261,6 +347,11 @@ export async function POST(req: NextRequest) {
     if (action === 'create' || action === 'update' || action === 'delete') {
       if (!access.isStaff) return NextResponse.json({ error: 'Squad staff access required.' }, { status: 403 });
       const result = await withScheduleMutationLock(async () => {
+        if (action === 'create') {
+          const receipt = await recoverCreateReceipt();
+          if (receipt) return { status: 'replayed' as const, eventId: (receipt.eventIds as string[])[0] };
+          await checkDraft();
+        }
         const existing = await eventRef.get();
         if (action !== 'create' && !existing.exists) return { status: 'missing' as const };
         if (action === 'create' && existing.exists) return { status: 'conflict' as const };
@@ -270,9 +361,9 @@ export async function POST(req: NextRequest) {
             existingData.leagueId || existingData.sourceGameId) {
           return { status: 'managed' as const };
         }
-        const bookingRef = adminDb.collection('scheduleBookings').doc(eventBookingId(teamId, eventId));
+        const bookingRef = adminDb.collection('scheduleBookings').doc(eventBookingId(access, teamId, eventId));
         if (action === 'delete') {
-          const batch = adminDb.batch();
+          const batch = seasonBatch(access);
           batch.delete(eventRef);
           batch.delete(bookingRef);
           batch.delete(adminDb.collection('tournamentRegistrationCodes').doc(eventId));
@@ -287,7 +378,7 @@ export async function POST(req: NextRequest) {
         const submitted = safeEventData(body.event);
         const eventData = action === 'update' ? { ...existingData, ...submitted } : submitted;
         assertValidEventInput(eventData);
-        const interval = await assertEventAvailability(teamId, eventId, eventData);
+        const interval = await assertEventAvailability(access, teamId, eventId, eventData);
         const now = new Date().toISOString();
         const registrationCode = action === 'create' && submitted.isTournament === true
           ? randomBytes(5).toString('hex').toUpperCase()
@@ -307,6 +398,7 @@ export async function POST(req: NextRequest) {
         }
         const persisted = {
           ...submitted,
+          ...(action === 'update' ? scheduleChanges(existingData, submitted) : {}),
           id: eventId,
           teamId,
           ownerUserId: access.teamData.ownerUserId || auth.uid,
@@ -314,7 +406,7 @@ export async function POST(req: NextRequest) {
           ...(action === 'create' ? { createdAt: now } : {}),
           ...(registrationCode ? { registrationCode } : {}),
         };
-        const batch = adminDb.batch();
+        const batch = seasonBatch(access);
         batch.set(eventRef, persisted, { merge: action === 'update' });
         if (eventData.isTournament === true) {
           const directory = adminDb.collection('tournamentRegistrationCodes');
@@ -341,9 +433,11 @@ export async function POST(req: NextRequest) {
         } else {
           batch.delete(bookingRef);
         }
+        if (action === 'create') writeCreateReceipt(batch, [eventId]);
         await batch.commit();
         return { status: action === 'create' ? 'created' as const : 'updated' as const, eventId };
       });
+      if (result.status === 'replayed') return NextResponse.json({ success: true, eventId: result.eventId, replayed: true });
       if (result.status === 'missing') return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
       if (result.status === 'conflict') return NextResponse.json({ error: 'Event request already exists.' }, { status: 409 });
       if (result.status === 'managed') {
@@ -351,7 +445,7 @@ export async function POST(req: NextRequest) {
       }
       if (result.status === 'created' && access.teamData.isDemo !== true && access.teamData.outboundProvidersEnabled !== false) {
         try {
-          const members = await access.teamRef.collection('members').get();
+          const members = await access.collection('members').get();
           const recipientUserIds = members.docs.flatMap(member => {
             const data = member.data();
             const userId = typeof data.userId === 'string' ? data.userId.trim() : '';
@@ -376,7 +470,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (!access.isStaff && participantId !== auth.uid) {
-        const participant = await access.teamRef.collection('members').doc(participantId).get();
+        const participant = await access.collection('members').doc(participantId).get();
         const participantData = participant.data() || {};
         const isLinkedParticipant = participant.exists && isActiveTeamMembership(participantData) &&
           (participantData.userId === auth.uid || participantData.parentId === auth.uid);
@@ -388,7 +482,7 @@ export async function POST(req: NextRequest) {
       if (!(await eventRef.get()).exists) {
         return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
       }
-      await eventRef.update({ [`userRsvps.${participantId}`]: status });
+      await adminDb.runTransaction(async tx => { await checkSeasonWrite(tx,access); tx.update(eventRef,{ [`userRsvps.${participantId}`]: status }); });
       return NextResponse.json({ success: true });
     }
 
@@ -401,13 +495,14 @@ export async function POST(req: NextRequest) {
       const assigneeName = user.data()?.fullName || user.data()?.name || auth.email || 'Squad Member';
 
       const result = await adminDb.runTransaction(async transaction => {
+        await checkSeasonWrite(transaction,access);
         const event = await transaction.get(eventRef);
         if (!event.exists) return 'missing';
         const assignments = Array.isArray(event.data()?.assignments) ? event.data()!.assignments : [];
         const index = assignments.findIndex((assignment: any) => assignment.id === assignmentId);
         if (index < 0) return 'missing-assignment';
         const assignment = assignments[index];
-        if (assignment.assigneeId && assignment.status !== 'open') return 'claimed';
+        if (assignment.assigneeId || assignment.assignedToId) return 'claimed';
         assignments[index] = {
           ...assignment,
           assigneeId: auth.uid,
@@ -426,6 +521,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid event action.' }, { status: 400 });
   } catch (error) {
+    if (error instanceof SeasonClosed) return NextResponse.json({error:error.message},{status:409});
+    if (error instanceof ActivityConflictError) return NextResponse.json({ error: error.message, conflicts: error.conflicts }, { status: 409 });
     if (error instanceof RequestBodyError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

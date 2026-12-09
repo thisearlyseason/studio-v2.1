@@ -26,7 +26,7 @@ test('affected Film records supported protected upload and gallery deletion uses
   const audit=readFileSync(new URL('../scripts/qa/run-phase2-emulator-audit.mjs',import.meta.url),'utf8');
   const film=audit.slice(audit.indexOf('async function runPracticeFilmWorkflowAudit'),audit.indexOf('async function runLibraryWorkflowAudit'));
   assert.match(film,/captureOperationRequests\('film-photo'[\s\S]*?apiJsonResult\('\/api\/media\?path='/);
-  const ui=readFileSync(new URL('../src/app/(dashboard)/coaches-corner/page.tsx',import.meta.url),'utf8');
+  const ui=readFileSync(new URL('../src/app/(dashboard)/coaches-corner/recruiting-profile-manager.tsx',import.meta.url),'utf8');
   assert.match(ui,/e\.stopPropagation\(\);\s*void handleDeletePhoto\(photoUrl\)/);
 });
 test('Media browser steps reject empty or malformed stdout with exact case diagnostics',()=>{

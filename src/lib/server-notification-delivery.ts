@@ -1,3 +1,4 @@
+import { sendAppleAlerts } from '@/lib/server-apple-push';
 import * as admin from 'firebase-admin';
 import * as webpush from 'web-push';
 import type { RequestOptions } from 'web-push';
@@ -185,6 +186,9 @@ export async function sendNotificationToUsers(input: DeliveryInput): Promise<Not
   const [fcm, webPush] = await Promise.all([
     sendFcmNotifications(fcmTokens, input),
     sendWebPushNotifications(webPushSubscriptions, input),
+    sendAppleAlerts(profiles.filter(s => s.exists && s.get('notificationsEnabled') === true).map(s => s.id), input.title, input.body)
+      .catch(() => console.warn('[Apple Push] Delivery unavailable')),
+
   ]);
   return { ...fcm, ...webPush };
 }

@@ -141,7 +141,7 @@ export default function TemplatesPage() {
           </div>
         </div>
         <p className="text-muted-foreground font-medium text-sm max-w-2xl leading-relaxed">
-          Ready-to-use templates built by coaches, for coaches. View and use every template directly in your browser — no signup, no download required.
+          A sports team template is an editable starting point for a plan, checklist or record. View and use these templates in your browser without signing up.
         </p>
       </motion.div>
 
@@ -173,7 +173,7 @@ export default function TemplatesPage() {
                           <span key={tag} className="text-[9px] font-black uppercase tracking-wider text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-full">{tag}</span>
                         ))}
                       </div>
-                      <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider shrink-0">{t.useCount} uses</span>
+                      
                     </div>
                     <div className="mt-4 flex items-center gap-1.5 text-xs font-black text-primary uppercase tracking-widest group-hover:gap-2.5 transition-all">
                       Open Template <ChevronRight className="h-3.5 w-3.5" />

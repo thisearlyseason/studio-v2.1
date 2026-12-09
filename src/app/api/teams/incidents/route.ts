@@ -22,14 +22,18 @@ async function context(req:NextRequest) {
   if (!incidentId(teamId) || [...params.keys()].some(key => !['teamId','incidentId','download','export','ids'].includes(key) || params.getAll(key).length !== 1)) return fail('Invalid incident request.',400);
   const authority = await getTeamAuthority(teamId,auth.uid,auth.role);
   if (!authority?.isStaff) return fail('Incident unavailable.',403);
-  return {auth,params,teamId,authority};
+  const season = authority.season;
+  if (req.headers.get('x-squad-season-team') === teamId && req.headers.get('x-squad-season') !== season.seasonId) return fail('Open the current season to access incidents.',409);
+  const assetTeam = season.original ? teamId : teamId+'/seasons/'+season.seasonId;
+  return {auth,params,teamId,authority,season,assetTeam};
 }
 type Context = Exclude<Awaited<ReturnType<typeof context>>, NextResponse>;
 async function currentAuthority(transaction:Transaction, ctx:Context) {
+  if (!await ctx.season.isCurrent(transaction)) throw new IncidentInputError('The current season changed. Reload the incident.',409);
   const team = await transaction.get(ctx.authority.teamRef);
-  const memberRef = ctx.authority.member?.ref || ctx.authority.teamRef.collection('members').doc(ctx.auth.uid);
+  const memberRef = ctx.authority.member?.ref || ctx.season.collection('members').doc(ctx.auth.uid);
   const member = await transaction.get(memberRef), data = member.data();
-  const belongs = memberRef.path.startsWith(`teams/${ctx.teamId}/members/`) && memberRef.path.split('/').length === 4 && (data?.userId === ctx.auth.uid || (memberRef.id === ctx.auth.uid && !data?.userId));
+  const belongs = memberRef.path === ctx.season.collection('members').doc(memberRef.id).path && (data?.userId === ctx.auth.uid || (memberRef.id === ctx.auth.uid && !data?.userId));
   if (!team.exists || !(ctx.auth.role === 'superadmin' || team.data()?.ownerUserId === ctx.auth.uid || (belongs && member.exists && data?.status !== 'removed' && data?.isDeleted !== true && isStaffMember(data)))) throw new IncidentInputError('Incident unavailable.',403);
   return team.data()!;
 }
@@ -73,10 +77,10 @@ export async function POST(req:NextRequest) {
     const ctx = await context(req); if (ctx instanceof NextResponse) return ctx;
     const limited = await enforceUserRateLimit(ctx.auth.uid,'incident-create',30,300000); if (limited) return limited;
     const {report,attachment,requestId} = await input(req);
-    const eventRef = report.eventKind === 'team' ? ctx.authority.teamRef.collection('events').doc(report.eventId) : adminDb.collection(report.eventKind === 'league' ? 'leagues' : 'tournaments').doc(report.eventId);
+    const eventRef = report.eventKind === 'team' ? ctx.season.collection('events').doc(report.eventId) : adminDb.collection(report.eventKind === 'league' ? 'leagues' : 'tournaments').doc(report.eventId);
     const key = createHash('sha256').update(`${ctx.teamId}:${ctx.auth.uid}:${requestId}`).digest('hex');
     const payloadHash = createHash('sha256').update(JSON.stringify(canonical({report,attachment:attachment?{name:attachment.name,contentType:attachment.contentType,hash:createHash('sha256').update(attachment.bytes).digest('hex')}:null}))).digest('hex');
-    const ref = ctx.authority.teamRef.collection('incidents').doc('incident_'+key), file = attachmentFile(ctx.teamId,ref.id);
+    const ref = ctx.season.collection('incidents').doc('incident_'+key), file = attachmentFile(ctx.assetTeam,ref.id);
     const replay = await adminDb.runTransaction(async transaction => {
       await currentAuthority(transaction,ctx); const previous = await transaction.get(ref);
       if (previous.exists && previous.data()?.payloadHash !== payloadHash) throw new IncidentInputError('Request identity already belongs to different report facts.',409);
@@ -95,7 +99,7 @@ export async function POST(req:NextRequest) {
         const team = await currentAuthority(transaction,ctx), event = await transaction.get(eventRef), previous = await transaction.get(ref);
         if (previous.exists) {if (previous.data()?.payloadHash !== payloadHash) throw new IncidentInputError('Request identity collision.',409);return;}
         if (!event.exists || (report.eventKind !== 'team' && event.data()?.creatorId !== team.ownerUserId && event.data()?.ownerUserId !== team.ownerUserId)) throw new IncidentInputError('Select an event belonging to this team.');
-        created = true; transaction.create(ref,{...report,payloadHash,teamId:ctx.teamId,teamName:team.name || '',ownerUserId:team.ownerUserId,reportedBy:ctx.auth.uid,reportedByName:String(reporter?.name || ctx.auth.uid).slice(0,200),createdAt,eventName:String(event.data()?.title || event.data()?.name || report.eventId).slice(0,500),...(report.eventKind === 'league'?{leagueId:report.eventId}:report.eventKind === 'tournament'?{tournamentId:report.eventId}:{}),auditHistory:[{action:'created',userId:ctx.auth.uid,at:createdAt}],...(report.status === 'resolved'?{resolvedBy:ctx.auth.uid,resolvedAt:createdAt}:{}),...(attachment?{attachment:{storagePath:attachmentPath(ctx.teamId,ref.id),name:attachment.name,contentType:attachment.contentType,sizeBytes:attachment.bytes.length,sha256:createHash('sha256').update(attachment.bytes).digest('hex')}}:{})});
+        created = true; transaction.create(ref,{...report,payloadHash,teamId:ctx.teamId,teamName:team.name || '',ownerUserId:team.ownerUserId,reportedBy:ctx.auth.uid,reportedByName:String(reporter?.name || ctx.auth.uid).slice(0,200),createdAt,eventName:String(event.data()?.title || event.data()?.name || report.eventId).slice(0,500),...(report.eventKind === 'league'?{leagueId:report.eventId}:report.eventKind === 'tournament'?{tournamentId:report.eventId}:{}),auditHistory:[{action:'created',userId:ctx.auth.uid,at:createdAt}],...(report.status === 'resolved'?{resolvedBy:ctx.auth.uid,resolvedAt:createdAt}:{}),...(attachment?{attachment:{storagePath:attachmentPath(ctx.assetTeam,ref.id),name:attachment.name,contentType:attachment.contentType,sizeBytes:attachment.bytes.length,sha256:createHash('sha256').update(attachment.bytes).digest('hex')}}:{})});
       });
     } catch (error) {
       // A lost commit acknowledgement is not proof of rollback. Never remove
@@ -112,7 +116,7 @@ export async function PATCH(req:NextRequest) {
     const ctx = await context(req); if (ctx instanceof NextResponse) return ctx;
     const id = ctx.params.get('incidentId'), body = await readJsonBodyWithLimit<Record<string,unknown>>(req,1024);
     if (!incidentId(id) || !body || Object.keys(body).length !== 1 || !INCIDENT_STATUSES.includes(body.status as typeof INCIDENT_STATUSES[number])) throw new IncidentInputError('Only a valid status transition is permitted.');
-    const ref = ctx.authority.teamRef.collection('incidents').doc(id);
+    const ref = ctx.season.collection('incidents').doc(id);
     await adminDb.runTransaction(async transaction => {
       await currentAuthority(transaction,ctx); const snapshot = await transaction.get(ref), record = snapshot.data();
       if (!record) throw new IncidentInputError('Incident unavailable.',404);
@@ -129,11 +133,11 @@ export async function GET(req:NextRequest) {
     const id = ctx.params.get('incidentId');
     if (id !== null && !incidentId(id)) throw new IncidentInputError('Invalid incident.');
     if (id) {
-      const snapshot = await adminDb.runTransaction(async transaction => {await currentAuthority(transaction,ctx);return transaction.get(ctx.authority.teamRef.collection('incidents').doc(id));}), record = snapshot.data();
+      const snapshot = await adminDb.runTransaction(async transaction => {await currentAuthority(transaction,ctx);return transaction.get(ctx.season.collection('incidents').doc(id));}), record = snapshot.data();
       if (!record) throw new IncidentInputError('Incident unavailable.',404);
       if (ctx.params.get('download') === 'attachment') {
-        if (record.attachmentDeletedAt || record.attachment?.storagePath !== attachmentPath(ctx.teamId,id)) throw new IncidentInputError('Attachment unavailable.',404);
-        const file = attachmentFile(ctx.teamId,id); if (!(await file.exists())[0]) throw new IncidentInputError('Attachment unavailable.',404);
+        if (record.attachmentDeletedAt || record.attachment?.storagePath !== attachmentPath(ctx.assetTeam,id)) throw new IncidentInputError('Attachment unavailable.',404);
+        const file = attachmentFile(ctx.assetTeam,id); if (!(await file.exists())[0]) throw new IncidentInputError('Attachment unavailable.',404);
         const [metadata] = await file.getMetadata(); if (Number(metadata.size) > LIBRARY_FILE_LIMIT || metadata.metadata?.firebaseStorageDownloadTokens) throw new IncidentInputError('Attachment unavailable.',404);
         const [bytes] = await file.download(); validateLibraryBytes(bytes,record.attachment.contentType);
         if (createHash('sha256').update(bytes).digest('hex') !== record.attachment.sha256) throw new IncidentInputError('Attachment integrity check failed.',503);
@@ -146,7 +150,7 @@ export async function GET(req:NextRequest) {
       if (ctx.params.has('export')) return exportResponse([{...record,id} as TeamIncident],ctx.params.get('export'));
       return NextResponse.json({incident:{...record,id}},{headers});
     }
-    const snapshot = await adminDb.runTransaction(async transaction => {await currentAuthority(transaction,ctx);return transaction.get(ctx.authority.teamRef.collection('incidents').orderBy('date','desc').limit(501));});
+    const snapshot = await adminDb.runTransaction(async transaction => {await currentAuthority(transaction,ctx);return transaction.get(ctx.season.collection('incidents').orderBy('date','desc').limit(501));});
     if (snapshot.size > 500) throw new IncidentInputError('Narrow the incident ledger before exporting more than 500 reports.',413);
     const ids = ctx.params.get('ids')?.split(',');
     if (ids && (ids.length > 100 || ids.some(id=>!incidentId(id)))) throw new IncidentInputError('Invalid incident selection.');
@@ -166,16 +170,16 @@ export async function DELETE(req:NextRequest) {
     const ctx = await context(req); if (ctx instanceof NextResponse) return ctx;
     const id = ctx.params.get('incidentId');
     if (!incidentId(id) || ctx.params.get('download') !== 'attachment') return fail('Original incidents cannot be deleted.',403);
-    const ref = ctx.authority.teamRef.collection('incidents').doc(id);
+    const ref = ctx.season.collection('incidents').doc(id);
     // Mark unavailable transactionally first. A failed object delete is retryable;
     // the protected read stays revoked, while original metadata remains audited.
     await adminDb.runTransaction(async transaction => {
       await currentAuthority(transaction,ctx); const snapshot = await transaction.get(ref), record = snapshot.data();
-      if (!record || record.attachment?.storagePath !== attachmentPath(ctx.teamId,id)) throw new IncidentInputError('Attachment unavailable.',404);
+      if (!record || record.attachment?.storagePath !== attachmentPath(ctx.assetTeam,id)) throw new IncidentInputError('Attachment unavailable.',404);
       if (record.attachmentDeletedAt) return;
       const audit = record.auditHistory || []; if (!Array.isArray(audit) || audit.length >= 100) throw new IncidentInputError('Incident audit limit reached.',409);
       const at = new Date().toISOString(); transaction.update(ref,{attachmentDeletedAt:at,auditHistory:[...audit,{action:'attachment:deleted',userId:ctx.auth.uid,at}]});
     });
-    await attachmentFile(ctx.teamId,id).delete({ignoreNotFound:true}); return NextResponse.json({ok:true},{headers});
+    await attachmentFile(ctx.assetTeam,id).delete({ignoreNotFound:true}); return NextResponse.json({ok:true},{headers});
   } catch (error) { return failure(error); }
 }

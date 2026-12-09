@@ -1,3 +1,4 @@
+import { currentSeasonEvent, seasonChild } from '@/lib/server-season-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { adminDb } from '@/lib/firebase-admin';
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
       if (!league) return NextResponse.json({ error: 'League portal not found.' }, { status: 404 });
       const billingOwnerId = leagueBillingOwnerUserId(league.data() || {});
       const creator = billingOwnerId ? await adminDb.collection('users').doc(billingOwnerId).get() : null;
-      if (!creator?.exists || !permitsLegacyOrPaidPortals(creator.data()?.plan_type)) {
+      if (!creator?.exists || !permitsLegacyOrPaidPortals(creator.data()?.planId, creator.data()?.plan_type, creator.data()?.subscriptionPlanId)) {
         return NextResponse.json({ error: 'This subscription does not include public portals.' }, { status: 403 });
       }
       const publicLeagueData = publicLeague(league.id, league.data());
@@ -60,10 +61,10 @@ export async function GET(req: NextRequest) {
       const eventId = req.nextUrl.searchParams.get('eventId');
       const protocolId = req.nextUrl.searchParams.get('protocolId') || 'team_config';
       if (!isSafeId(teamId) || !isSafeId(eventId) || !isSafeId(protocolId)) return NextResponse.json({ error: 'Missing or invalid tournament identifiers.' }, { status: 400 });
-      const eventRef = adminDb.collection('teams').doc(teamId).collection('events').doc(eventId);
+      const eventRef = await currentSeasonEvent(teamId, eventId);
       const [event, config, team] = await Promise.all([
         eventRef.get(),
-        eventRef.collection('registration').doc(protocolId).get(),
+        seasonChild(eventRef, 'registration').doc(protocolId).get(),
         adminDb.collection('teams').doc(teamId).get(),
       ]);
       if (!team.exists || !event.exists || !event.data()?.isTournament) return NextResponse.json({ error: 'Tournament portal not found.' }, { status: 404 });
@@ -73,7 +74,9 @@ export async function GET(req: NextRequest) {
       if (!permitsLegacyOrPaidPortals(team.data()?.planId, team.data()?.plan_type, team.data()?.subscriptionPlanId)) {
         return NextResponse.json({ error: 'This subscription does not include public portals.' }, { status: 403 });
       }
-      const publicEvent = publicTournament(event.id, event.data());
+      // Registration must open before schedule publication. Never expose draft games here.
+      const registrationEvent = event.data()!;
+      const publicEvent = publicTournament(event.id, registrationEvent.competition?.version === 2 ? {...registrationEvent,competition:undefined,tournamentGames:[]} : registrationEvent);
       if (!publicEvent.isActive) return NextResponse.json({ error: 'Tournament portal is inactive.' }, { status: 404 });
       if (!config.exists || config.data()?.is_active !== true) return NextResponse.json({ error: 'Registration portal is inactive.' }, { status: 404 });
       return NextResponse.json({ data: { event: publicEvent, config: publicRegistrationConfig(config.id, config.data()) } });
@@ -99,8 +102,8 @@ export async function GET(req: NextRequest) {
       if (!isSafeId(teamId) || !isSafeId(eventId)) {
         return NextResponse.json({ error: 'Missing teamId or eventId.' }, { status: 400 });
       }
-      const eventRef = adminDb.collection('teams').doc(teamId).collection('events').doc(eventId);
-      const [event, scoringCredential] = await Promise.all([eventRef.get(), eventRef.collection('private').doc('scoring').get()]);
+      const eventRef = await currentSeasonEvent(teamId, eventId);
+      const [event, scoringCredential] = await Promise.all([eventRef.get(), seasonChild(eventRef, 'private').doc('scoring').get()]);
       if (!event.exists) return NextResponse.json({ error: 'Tournament portal not found.' }, { status: 404 });
       const team = await adminDb.collection('teams').doc(teamId).get();
       if (!team.exists) return NextResponse.json({ error: 'Tournament portal not found.' }, { status: 404 });

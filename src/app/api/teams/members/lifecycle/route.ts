@@ -1,3 +1,4 @@
+import {currentSeasonWorkspace} from '@/lib/server-current-season';
 import { FieldValue } from 'firebase-admin/firestore';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase-admin';
@@ -46,13 +47,18 @@ export async function POST(request: NextRequest) {
     }
 
     const teamRef = adminDb.collection('teams').doc(teamId);
-    const membersRef = teamRef.collection('members');
+    const season = await currentSeasonWorkspace(teamId);
+    if (request.headers.get('x-squad-season-team') === teamId && request.headers.get('x-squad-season') !== season.seasonId) {
+      return NextResponse.json({error:'Only the current season roster can be changed.'},{status:409});
+    }
+    const membersRef = season.collection('members');
     const targetRef = membersRef.doc(memberId);
     const linkedActorQuery = membersRef.where('userId', '==', auth.uid).limit(10);
 
     await adminDb.runTransaction(async transaction => {
       // All authorization and lifecycle reads happen before any write so the
       // decision cannot be raced by a concurrent member removal.
+      if (!await season.isCurrent(transaction)) throw new Error('SEASON_CHANGED');
       const [teamSnapshot, targetSnapshot, directActorSnapshot, linkedActors] = await Promise.all([
         transaction.get(teamRef),
         transaction.get(targetRef),
@@ -64,7 +70,7 @@ export async function POST(request: NextRequest) {
       const team = teamSnapshot.data() || {};
       const target = targetSnapshot.data() || {};
       const linkedActor = linkedActors.docs.find(snapshot => activeMember(snapshot.data()));
-      const actorMember = activeMember(directActorSnapshot.data())
+      const actorMember = activeMember(directActorSnapshot.data()) && (!directActorSnapshot.data()?.userId || directActorSnapshot.data()?.userId === auth.uid)
         ? directActorSnapshot.data()
         : linkedActor?.data();
       const isOwner = ownerId(team) === auth.uid;
@@ -82,6 +88,33 @@ export async function POST(request: NextRequest) {
       const playerRef = playerId ? adminDb.collection('players').doc(playerId) : null;
       const playerSnapshot = playerRef ? await transaction.get(playerRef) : null;
 
+      // A guardian may have several season roster links. Keep the access index
+      // pointing at an active member, preferring the account's own membership.
+      if (!season.original) {
+        const accounts = [...new Set([targetUserId || memberId, target.parentId,
+          ...(Array.isArray(target.guardianIds) ? target.guardianIds : [])].filter(validStoredDocumentId))];
+        const links = await Promise.all(accounts.map(async uid => {
+          const [direct, own, children, guarded] = await Promise.all([
+            transaction.get(membersRef.doc(uid)),
+            transaction.get(membersRef.where('userId','==',uid)),
+            transaction.get(membersRef.where('parentId','==',uid)),
+            transaction.get(membersRef.where('guardianIds','array-contains',uid)),
+          ]);
+          const records = [direct,...own.docs,...children.docs,...guarded.docs].filter(row=>row.exists);
+          const chosen = records.find(row => {
+            const data = row.data()!;
+            const active = row.id === memberId ? action === 'reinstate' : activeMember(data);
+            return active && (data.userId === uid || (!data.userId && row.id === uid) ||
+              data.parentId === uid || (Array.isArray(data.guardianIds) && data.guardianIds.includes(uid)));
+          });
+          return {ref:season.collection('access').doc(uid), memberId:chosen?.id};
+        }));
+        for (const link of links) {
+          if (link.memberId) transaction.set(link.ref,{memberId:link.memberId});
+          else transaction.delete(link.ref);
+        }
+      }
+
       if (action === 'remove') {
         transaction.update(targetRef, {
           status: 'removed',
@@ -89,6 +122,7 @@ export async function POST(request: NextRequest) {
           removedAt: FieldValue.serverTimestamp(),
           removedBy: auth.uid,
         });
+        if (!season.original) return; // Preserve squad discovery for earlier seasons.
         if (validStoredDocumentId(targetUserId)) {
           transaction.delete(adminDb.collection('users').doc(targetUserId).collection('teamMemberships').doc(teamId));
         }
@@ -143,6 +177,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     const code = error instanceof Error ? error.message : '';
+    if (code === 'SEASON_CHANGED') return NextResponse.json({error:'The current season changed. Reload the roster.'},{status:409});
     if (code === 'NOT_FOUND') return NextResponse.json({ error: 'Squad member not found.' }, { status: 404 });
     if (code === 'FORBIDDEN' || code === 'PRIVILEGED_TARGET' || code === 'OWNER_PROTECTED') {
       return NextResponse.json({ error: 'You do not have permission to change this squad member.' }, { status: 403 });

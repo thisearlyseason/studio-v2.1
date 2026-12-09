@@ -1,3 +1,4 @@
+import { seasonDataScope } from '@/lib/server-season-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken } from '@/lib/api-auth';
 import { adminDb } from '@/lib/firebase-admin';
@@ -31,12 +32,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Tournament code or ID not found.' }, { status: 404 });
     }
   }
-  const tournament = await adminDb.collection('teams').doc(teamId).collection('events').doc(eventId).get();
+  const scope = await seasonDataScope(teamId, new Headers());
+  const tournament = await scope.collection('events').doc(eventId).get();
   if (!tournament.exists || tournament.data()?.isTournament !== true) {
     return NextResponse.json({ error: 'Tournament code or ID not found.' }, { status: 404 });
   }
   const tournamentData = tournament.data() || {};
-  const config = await tournament.ref.collection('registration').doc('team_config').get();
+  const config = await tournament.ref.collection(scope.seasonId === 'original' ? 'registration' : 'seasonRegistration').doc('team_config').get();
   if (!config.exists || config.data()?.is_active !== true || tournamentData.isArchived === true) {
     return NextResponse.json({ error: 'Tournament registration is not active.' }, { status: 409 });
   }

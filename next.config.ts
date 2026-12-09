@@ -1,12 +1,19 @@
+import { ARTICLE_MERGES, ARTICLE_REDIRECTS } from './src/lib/sports-hub-article-redirects';
 import type {NextConfig} from 'next';
+
+const configuredDistribution = process.env.NEXT_PUBLIC_APP_DISTRIBUTION;
+if (configuredDistribution && configuredDistribution !== 'web' && configuredDistribution !== 'store') {
+  throw new Error('NEXT_PUBLIC_APP_DISTRIBUTION must be either "web" or "store".');
+}
+const appDistribution = configuredDistribution || 'web';
 
 const localEmulatorConnectSources =
   process.env.NODE_ENV !== 'production' &&
   process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === 'true'
-    ? ' http://127.0.0.1:8080 http://127.0.0.1:9099 http://127.0.0.1:9199 http://localhost:8080 http://localhost:9099 http://localhost:9199'
+    ? ` http://127.0.0.1:${process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080} http://127.0.0.1:${process.env.NEXT_PUBLIC_AUTH_EMULATOR_PORT || 9099} http://127.0.0.1:${process.env.NEXT_PUBLIC_STORAGE_EMULATOR_PORT || 9199} http://localhost:${process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080} http://localhost:${process.env.NEXT_PUBLIC_AUTH_EMULATOR_PORT || 9099} http://localhost:${process.env.NEXT_PUBLIC_STORAGE_EMULATOR_PORT || 9199}`
     : '';
 const localEmulatorMediaSources = localEmulatorConnectSources
-  ? ' http://127.0.0.1:9199 http://localhost:9199'
+  ? ` http://127.0.0.1:${process.env.NEXT_PUBLIC_STORAGE_EMULATOR_PORT || 9199} http://localhost:${process.env.NEXT_PUBLIC_STORAGE_EMULATOR_PORT || 9199}`
   : '';
 
 /** Security headers applied to every response. */
@@ -36,16 +43,18 @@ const securityHeaders = [
     key: 'Content-Security-Policy',
     value: [
       "default-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
       // Stripe Connect requires connect-js.stripe.com in script-src
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com js.stripe.com connect-js.stripe.com *.stripe.com elfsightcdn.com *.elfsightcdn.com",
+      `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV !== 'production' ? " 'unsafe-eval'" : ''} https://apis.google.com https://www.gstatic.com js.stripe.com connect-js.stripe.com *.stripe.com https://in.heycatch.ai elfsightcdn.com *.elfsightcdn.com`,
       "style-src 'self' 'unsafe-inline' fonts.googleapis.com",
       "font-src 'self' fonts.gstatic.com",
-      "img-src 'self' data: blob: https: storage.googleapis.com *.firebasestorage.app placehold.co images.unsplash.com picsum.photos api.dicebear.com freeimage.host",
+      `img-src 'self' data: blob: https: storage.googleapis.com *.firebasestorage.app placehold.co images.unsplash.com picsum.photos api.dicebear.com freeimage.host${localEmulatorMediaSources}`,
       `media-src 'self' blob: data: https: storage.googleapis.com *.firebasestorage.app${localEmulatorMediaSources}`,
       // Stripe Connect needs several stripe.com subdomains for its onboarding iframe/XHR
-      `connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebase.com https://*.firebaseapp.com https://api.stripe.com https://*.stripe.com https://freeimage.host wss://*.firebaseio.com elfsight.com *.elfsight.com elfsightcdn.com *.elfsightcdn.com https://wttr.in https://nominatim.openstreetmap.org${localEmulatorConnectSources}`,
+      `connect-src 'self' https://in.heycatch.ai https://*.googleapis.com https://*.firebaseio.com https://*.firebase.com https://*.firebaseapp.com https://api.stripe.com https://*.stripe.com https://freeimage.host wss://*.firebaseio.com elfsight.com *.elfsight.com elfsightcdn.com *.elfsightcdn.com https://wttr.in https://nominatim.openstreetmap.org${localEmulatorConnectSources}`,
       // Stripe Connect onboarding is iframe-based
-      "frame-src 'self' https://*.firebaseapp.com js.stripe.com connect-js.stripe.com *.stripe.com checkout.stripe.com hooks.stripe.com elfsight.com *.elfsight.com elfsightcdn.com *.elfsightcdn.com youtube.com *.youtube.com youtu.be *.youtu.be www.youtube-nocookie.com",
+      "frame-src 'self' blob: https://*.firebaseapp.com js.stripe.com connect-js.stripe.com *.stripe.com checkout.stripe.com hooks.stripe.com elfsight.com *.elfsight.com elfsightcdn.com *.elfsightcdn.com youtube.com *.youtube.com youtu.be *.youtu.be www.youtube-nocookie.com player.vimeo.com",
       "worker-src 'self' blob:",
       "child-src 'self' blob:",
     ].join('; '),
@@ -64,6 +73,7 @@ const nextConfig: NextConfig = {
   // that public web-SDK configuration to the browser bundle so each backend
   // connects to its own Firebase project instead of the local fallback.
   env: {
+    NEXT_PUBLIC_APP_DISTRIBUTION: appDistribution,
     NEXT_PUBLIC_FIREBASE_WEBAPP_CONFIG:
       process.env.VERCEL_ENV === 'production'
         ? ''
@@ -130,6 +140,17 @@ const nextConfig: NextConfig = {
   // ─── Keep PDF/canvas libs server-side (they're only triggered on-click) ───
   // This removes jspdf (~800KB) and html2canvas (~400KB) from the client bundle entirely.
   serverExternalPackages: ['jspdf', 'html2canvas'],
+
+  async redirects() {
+    return [
+      ...Object.entries(ARTICLE_REDIRECTS).map(([slug, destination]) => ({
+        source: `/sports-hub/articles/${slug}`,
+        destination: `/sports-hub/articles/${destination}${(ARTICLE_MERGES[destination] || []).includes(slug) ? `#${slug}` : ''}`,
+        permanent: true,
+      })),
+      { source: '/:l([a-z0-9])', destination: '/?utm_source=heycatch&utm_campaign=:l', permanent: false },
+    ];
+  },
 
   // ─── HTTP Security Headers ────────────────────────────────────────────────
   async headers() {

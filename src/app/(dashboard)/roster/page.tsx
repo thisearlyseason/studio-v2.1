@@ -1,5 +1,16 @@
 "use client";
 
+import { DismissibleGuide } from '@/components/guidance/DismissibleGuide';
+import { TeamRoles } from '@/components/team/team-roles';
+import { PendingAthleteRoster } from '@/components/team/pending-athlete-roster';
+import { CoachSafetyPanel } from '@/components/team/coach-safety-panel';
+import { isCoachProfile } from '@/lib/coach-safety';
+import {DirectoryParentManager} from '@/components/team/directory-parent-manager';
+import {hasStaffRole, isRosterAthlete} from '@/lib/staff-position';
+import { RosterParentEditor } from '@/components/team/roster-parent-editor';
+import { teamShareLink } from '@/lib/team-share-link';
+import { PlayerGameStats, useStatsApi, type ProfileLine } from '@/components/game-stats/TeamGameStats';
+import { useClockFormat } from '@/hooks/use-clock-format';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -76,7 +87,7 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, doc, query, orderBy, setDoc, where, onSnapshot } from 'firebase/firestore';
+import { collection, doc, query, orderBy, setDoc, where, onSnapshot } from '@/firebase/season-firestore';
 import {
   Tooltip,
   TooltipContent,
@@ -102,9 +113,16 @@ const POSITION_OPTIONS = [
   'Squad Leader'
 ];
 
+function isParentMember(member: Member & { enrollmentRole?: 'player' | 'parent' }) {
+  if (member.enrollmentRole) return member.enrollmentRole === 'parent';
+  return ['parent', 'guardian'].includes(member.position?.trim().toLowerCase());
+}
+
 export default function RosterPage() {
+  const clockMode = useClockFormat();
   const { activeTeam, isTeamsLoading, user, members, isMembersLoading, isStaff, isPlayer, isParent, myChildren, updateStaffEvaluation, getStaffEvaluation, updateMember, updateTeam, purchasePro, getLeagueMembers, createChat, removeMember, getRecruitingProfile, getAthleticMetrics, getPlayerStats, getEvaluations, getRecruitingContact, isPrimaryClubAuthority, isSuperAdmin } = useTeam();
 
+  const gameStatsApi = useStatsApi(activeTeam?.id || '');
   const db = useFirestore();
   const router = useRouter();
   const [searchTerm, setSearchTerm] = useState('');
@@ -112,6 +130,14 @@ export default function RosterPage() {
   const [mounted, setMounted] = useState(false);
   
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const coachId = url.searchParams.get('coach');
+    if (!coachId || !activeTeam || url.searchParams.get('team') !== activeTeam.id || !members.some(m => m.id === coachId && isCoachProfile(m))) return;
+    setSelectedMemberId(coachId);
+    url.searchParams.delete('coach'); url.searchParams.delete('team');
+    window.history.replaceState(window.history.state, '', url);
+  }, [activeTeam, members]);
   const selectedMember = useMemo(() => members.find(m => m.id === selectedMemberId) || null, [members, selectedMemberId]);
   const [staffNote, setStaffNote] = useState('');
   const [isSavingNote, setIsSavingNote] = useState(false);
@@ -145,10 +171,11 @@ export default function RosterPage() {
   }, [teamDocs]);
 
   // Fetch signatures for compliance tracking
+  const athleteSelected = isRosterAthlete(selectedMember);
   const memberSigsQuery = useMemoFirebase(() => {
-    if (!db || !activeTeam?.id || !selectedMember?.id) return null;
+    if (!athleteSelected || !db || !activeTeam?.id || !selectedMember?.id) return null;
     return query(collection(db, 'teams', activeTeam.id, 'members', selectedMember.id, 'signatures'));
-  }, [db, activeTeam?.id, selectedMember?.id]);
+  }, [athleteSelected, db, activeTeam?.id, selectedMember?.id]);
   const { data: memberSigs } = useCollection(memberSigsQuery);
   const signedDocIds = useMemo(() => (memberSigs || []).map(s => s.docId), [memberSigs]);
 
@@ -157,7 +184,7 @@ export default function RosterPage() {
   const savedFilmProgressRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!db || !selectedMember?.playerId) {
+    if (!athleteSelected || !db || !selectedMember?.playerId) {
       setVideos([]);
       return;
     }
@@ -166,7 +193,7 @@ export default function RosterPage() {
       setVideos(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
     return () => unsubscribe();
-  }, [db, selectedMember?.playerId]);
+  }, [athleteSelected, db, selectedMember?.playerId]);
 
   useEffect(() => {
     setMounted(true);
@@ -189,7 +216,7 @@ export default function RosterPage() {
   const recruitmentUrl = useMemo(() => {
     if (!activeTeam || typeof window === 'undefined') return '';
     const inviteCode = activeTeam.code || activeTeam.teamCode || activeTeam.inviteCode || '';
-    return `${window.location.origin}/teams/join?code=${encodeURIComponent(inviteCode)}`;
+    return teamShareLink(window.location.origin, activeTeam.id, inviteCode);
   }, [activeTeam, mounted]);
 
   const handleCopyRecruitmentUrl = async () => {
@@ -237,34 +264,37 @@ export default function RosterPage() {
     }
   };
 
-  const parents = useMemo(() => {
-    const pMap = new Map<string, { email: string; name: string; children: string[]; parentId?: string; phone?: string }>();
-    members.filter(m => m.status !== 'removed').forEach(m => {
-      if (m.parentEmail) {
-        const key = m.parentEmail.toLowerCase();
-        if (!pMap.has(key)) {
-          pMap.set(key, {
-            email: m.parentEmail,
-            name: `Guardian of ${m.name}`,
-            children: [m.name],
-            parentId: m.parentId,
-            phone: m.phone // This might be the player's phone, but we'll use it as contact if available
-          });
-        } else {
-          const p = pMap.get(key)!;
-          if (!p.children.includes(m.name)) {
-            p.children.push(m.name);
-            if (p.children.length > 2) {
-              p.name = `Guardian of ${p.children[0]}, ${p.children[1]} +${p.children.length - 2}`;
-            } else {
-              p.name = `Guardian of ${p.children.join(' & ')}`;
-            }
-          }
-        }
-      }
-    });
-    return Array.from(pMap.values());
-  }, [members]);
+  const activeMembers = members.filter(member => member.status !== 'removed');
+  const visibleMembers = activeMembers.filter(member => !isParentMember(member));
+  const viewer = user && members.find(member => (member.userId || member.id) === user.id);
+  const [editingParent,setEditingParent] = useState('');
+  const canViewParents = user && viewer?.status !== 'removed' && (
+    isStaff || (viewer && isParentMember(viewer)) ||
+    ['coach', 'head coach', 'assistant coach'].includes(viewer?.position?.trim().toLowerCase() || '') ||
+    visibleMembers.some(member => member.parentId === user?.id)
+  );
+  const parents = new Map<string, { name: string; parentId?: string; row?:Member; children: string[]; playerIds:string[] }>();
+  if (canViewParents) {
+    const emails = new Map<string, string>();
+    for (const member of activeMembers.filter(isParentMember)) {
+      const id = member.userId || member.id;
+      parents.set(id, { name: (member as Member & {parentContactName?:string}).parentContactName || member.name, row:member, parentId: member.userId, children: [], playerIds:[] });
+      if (member.email) emails.set(member.email.trim().toLowerCase(), id);
+    }
+    for (const member of visibleMembers) {
+      const email = member.parentEmail?.trim().toLowerCase();
+      if (email && member.parentId) emails.set(email, member.parentId);
+    }
+    for (const member of visibleMembers) {
+      const email = member.parentEmail?.trim().toLowerCase();
+      const key = member.parentId || (email && (emails.get(email) || email));
+      if (!key) continue;
+      const parent = parents.get(key) || { name: (member as Member & {parentContactName?:string}).parentContactName || '', parentId: member.parentId, children: [] as string[], playerIds:[] as string[] };
+      if (!parent.children.includes(member.name)) parent.children.push(member.name);
+      parent.playerIds.push(member.id);
+      parents.set(key, parent);
+    }
+  }
 
   const handleChatWithParent = async (parent: any) => {
     if (!parent.parentId) {
@@ -286,8 +316,8 @@ export default function RosterPage() {
     }
   };
 
-  const handleExportPortfolio = useCallback(async () => {
-    if (!selectedMember) return;
+  const handleExportPortfolio = useCallback(async (format: 'summary' | 'pdf' | 'csv' = 'summary') => {
+    if (!selectedMember || !isRosterAthlete(selectedMember)) return;
 
     toast({ title: "Building Scouting Pack", description: "Fetching full athlete profile..." });
 
@@ -313,10 +343,35 @@ export default function RosterPage() {
         evals = e || [];
         if (c) contact = c;
       } catch (err) {
-        console.warn('Could not fetch scouting data:', err);
+        toast({ title: 'Could not load the scouting report', description: 'Please try again.', variant: 'destructive' });
+        return;
       }
     }
     
+    if (format !== 'summary') {
+      let games: ProfileLine[];
+      try {
+        games = (await gameStatsApi({ action: 'profile', player: selectedMember.id })).lines;
+      } catch {
+        toast({ title: 'Could not load game statistics', description: 'Please try the export again.', variant: 'destructive' });
+        return;
+      }
+      const { downloadScoutingReport } = await import('@/lib/scouting-report');
+      const member = selectedMember;
+      downloadScoutingReport(format, activeTeam?.name || 'Team', member.name, [
+        { section: 'Athlete', fields: { name: member.name, position: member.position, jersey: member.jersey, division: member.division, graduationYear: member.gradYear, GPA: member.gpa, narrative: member.notes, skills: member.skills, achievements: member.achievements } },
+        { section: 'Recruiting profile', fields: profile },
+        { section: 'Recruiting contact', fields: contact },
+        { section: 'Athletic metrics', fields: metrics },
+        ...[...stats].sort((a,b) => String(a.season || '').localeCompare(String(b.season || ''), undefined, { numeric: true })).map((stat,i) => ({ section: 'Season statistics', record: String(stat.season || 'Record ' + (i+1)), fields: stat })),
+        ...games.map(game => ({ section: 'Scorekeeper game', record: game.date + ' / ' + game.opponent, fields: { counters: game.counters.map(counter => ({ [counter.name]: counter.value })) } })),
+        ...evals.map((evaluation,i) => ({ section: 'Evaluation', record: String(i+1), fields: evaluation })),
+        { section: 'Staff notes', fields: { notes: staffNote } },
+        { section: 'Team records', fields: { medicalClearance: member.medicalClearance, feesPaid: member.feesPaid, signedDocuments: signedDocIds.length } },
+      ]);
+      toast({ title: 'Scouting report exported', description: member.name + ' · ' + format.toUpperCase() });
+      return;
+    }
     generateBrandedPDF({
       title: "VERIFIED ATHLETE SCOUTING PACK",
       subtitle: "SQUADFORGE RECRUITING COURIER • INSTITUTIONAL DATA",
@@ -539,11 +594,7 @@ export default function RosterPage() {
     });
     
     toast({ title: "Scouting Pack Exported", description: `Full profile for ${selectedMember.name} generated successfully.` });
-  }, [selectedMember, staffNote, activeTeam, signedDocIds, getRecruitingProfile, getAthleticMetrics, getPlayerStats, getEvaluations, getRecruitingContact]);
-
-  // All roles see the full roster list.
-  // Visibility restriction is applied at the *detail panel* level, not the list level.
-  const visibleMembers = useMemo(() => members, [members]);
+  }, [gameStatsApi, selectedMember, staffNote, activeTeam, signedDocIds, getRecruitingProfile, getAthleticMetrics, getPlayerStats, getEvaluations, getRecruitingContact]);
 
   if (!mounted || isTeamsLoading) {
     return (
@@ -553,7 +604,7 @@ export default function RosterPage() {
       </div>
     );
   }
-  if (!activeTeam) return <NoActiveTeamState title="Build Your First Roster" description="A roster belongs to a squad. Create your free squad or join an existing squad to add athletes, staff, and guardians." />;
+  if (!activeTeam) return <DismissibleGuide id="first-roster" fallback={<a className="font-semibold underline" href="/teams/new">Create a team</a>}><NoActiveTeamState title="Build Your First Roster" description="A roster belongs to a squad. Create your free squad or join an existing squad to add athletes, staff, and guardians." /></DismissibleGuide>;
   if (isMembersLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center animate-pulse">
@@ -590,9 +641,63 @@ export default function RosterPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl lg:text-3xl font-black tracking-tight uppercase leading-none">Roster</h1>
-            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">Squad Directory & Intelligence</p>
+            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">Team directory</p>
           </div>
           <div className="flex gap-2">
+            {isStaff && <TeamRoles key={activeTeam.id} teamId={activeTeam.id}/>}
+            {canViewParents && (
+              <Dialog key={activeTeam.id} onOpenChange={()=>setEditingParent('')}>
+                <DialogTrigger asChild>
+                  <Button size="sm" variant="outline"><Users className="mr-2 h-4 w-4" />Parents</Button>
+                </DialogTrigger>
+                <DialogContent hideClose className="left-1/2 top-1/2 h-auto max-h-[85dvh] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-3xl bg-card shadow-2xl sm:max-w-md sm:rounded-3xl">
+                  <DialogHeader className="shrink-0 space-y-0 border-b border-border bg-muted/40 px-5 py-5 text-left sm:px-6">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                        <Users aria-hidden="true" className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <DialogDescription className="break-words text-xs font-bold uppercase tracking-wide">{activeTeam.name}</DialogDescription>
+                        <DialogTitle className="mt-1 text-xl font-black leading-tight tracking-tight">Parents &amp; guardians</DialogTitle>
+                      </div>
+                      <DialogClose asChild>
+                        <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label="Close directory">
+                          <X aria-hidden="true" className="h-5 w-5" />
+                        </Button>
+                      </DialogClose>
+                    </div>
+                  </DialogHeader>
+                  {parents.size === 0 ? (
+                    <div className="px-5 py-8 text-center sm:px-6">
+                      <p className="text-base font-bold text-foreground">No parents listed yet</p>
+                      <p className="mt-1 text-sm font-medium leading-relaxed text-muted-foreground">Parents will appear here when they join the team or are linked to a player.</p>
+                    </div>
+                  ) : (
+                  <ul className="min-h-0 overflow-y-auto overscroll-contain divide-y divide-border px-5 sm:px-6">
+                    {Array.from(parents, ([key, parent]) => {
+                      const guardianLabel = `Guardian of ${parent.children.join(' & ')}`;
+                      const name = parent.name || guardianLabel;
+                      return (
+                        <li key={key} className="flex flex-wrap items-center justify-between gap-3 py-4">
+                          <div className="min-w-0 break-words">
+                            <p className="text-sm font-bold leading-snug">{name}</p>
+                            {parent.name && parent.children.length > 0 && <p className="text-sm text-muted-foreground">{guardianLabel}</p>}
+                          </div>
+                          {isStaff && <Button variant="outline" aria-expanded={editingParent===key} onClick={()=>setEditingParent(editingParent===key?'':key)}>{editingParent===key?'Done':'Manage'}</Button>}
+                          {parent.parentId && parent.parentId !== user?.id && (
+                            <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0 rounded-full bg-primary/10 text-primary" aria-label={`Message ${name}`} onClick={() => handleChatWithParent({ ...parent, name })}>
+                              <MessageSquare className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {isStaff && editingParent===key && <DirectoryParentManager teamId={activeTeam.id} parentId={parent.parentId} parentRow={parent.row} players={visibleMembers.filter(m=>!hasStaffRole(m) && !(m as Member & {isDeleted?:boolean}).isDeleted)} linkedIds={parent.playerIds}/>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  )}
+                </DialogContent>
+              </Dialog>
+            )}
             {isStaff && (
               <EmailExportDialog 
                 members={members} 
@@ -619,8 +724,8 @@ export default function RosterPage() {
                 </DialogTrigger>
                 <DialogContent className="sm:max-w-md rounded-[2.5rem] border-none shadow-2xl p-0 overflow-y-auto bg-white text-foreground">
                   <DialogTitle className="sr-only">Invite Teammates</DialogTitle>
-                  <DialogDescription className="sr-only">Enroll new teammates via squad code or recruitment link</DialogDescription>
-                  <div className="h-2 bg-primary w-full" />
+                  <DialogDescription className="sr-only">Invite teammates with a team code or link</DialogDescription>
+
                   <div className="p-8 space-y-8">
                     <DialogHeader>
                       <DialogTitle className="text-3xl font-black uppercase tracking-tight text-foreground">Recruit Hub</DialogTitle>
@@ -642,7 +747,7 @@ export default function RosterPage() {
                             placeholder="Set Seat Limit..."
                             value={activeTeam.rosterLimit || ''}
                             onChange={(e) => updateTeam(activeTeam.id, { rosterLimit: parseInt(e.target.value) || 0 })}
-                            className="h-12 rounded-[1.5rem] border-2 font-black text-lg bg-white"
+                            className="h-12 rounded-3xl border-2 font-black text-lg bg-white"
                           />
                           <div className="p-3 bg-white rounded-2xl border-2 text-muted-foreground/30">
                             <Settings className="h-5 w-5" />
@@ -662,7 +767,7 @@ export default function RosterPage() {
                       </div>
 
                       <div className="space-y-3">
-                        <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-foreground">Recruitment Pipeline Link</Label>
+                        <Label className="text-[10px] font-black uppercase tracking-widest ml-1 text-foreground">Recruiting link</Label>
                         <div className="flex gap-2">
                           <Input value={recruitmentUrl} readOnly className="h-12 rounded-xl bg-muted/30 border-none font-bold text-xs truncate text-foreground" />
                           <Tooltip>
@@ -672,7 +777,7 @@ export default function RosterPage() {
                               </Button>
                             </TooltipTrigger>
                             <TooltipContent>
-                              Copy Recruitment Link
+                              Copy invite link
                             </TooltipContent>
                           </Tooltip>
                         </div>
@@ -701,7 +806,7 @@ export default function RosterPage() {
               <ShieldAlert className="h-4 w-4 text-amber-600" />
             </div>
             <div className="space-y-1">
-              <p className="text-[10px] font-black uppercase tracking-widest text-amber-900">U18 Safety Protocol Active</p>
+              <p className="text-[10px] font-black uppercase tracking-widest text-amber-900">Youth safety settings enabled</p>
               <p className="text-[11px] font-medium text-amber-800 leading-relaxed">
                 This is classified as an Under 18 team. Parental features **must** be initiated for all athletes. Ensure every student has a verified guardian linked to their roster profile for compliance and safety.
               </p>
@@ -711,8 +816,9 @@ export default function RosterPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-3">
+        {isStaff && <PendingAthleteRoster key={activeTeam.id} teamId={activeTeam.id} search={searchTerm} />}
         {filteredRoster.map((member) => (
-          <Card key={member.id} className="overflow-hidden border-none shadow-sm transition-all duration-300 ring-1 ring-black/5 rounded-[2rem] cursor-pointer group hover:shadow-md bg-white" onClick={() => setSelectedMemberId(member.id)}>
+          <Card key={member.id} className="overflow-hidden border-none shadow-sm transition-all duration-300 ring-1 ring-black/5 rounded-4xl cursor-pointer group hover:shadow-md bg-white" onClick={() => setSelectedMemberId(member.id)}>
             <CardContent className="p-4 flex items-center justify-between">
               <div className="flex items-center gap-4">
                 <Avatar className="h-14 w-14 rounded-2xl border-2 border-background shadow-md">
@@ -722,8 +828,8 @@ export default function RosterPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-0.5">
                     <h3 className="font-black truncate text-lg tracking-tight group-hover:text-primary transition-colors text-foreground">{member.name}</h3>
-                    {member.jersey !== 'HQ' && <Badge variant="outline" className="text-[9px] h-5 border-primary/20 text-primary font-black uppercase">#{member.jersey}</Badge>}
-                    {member.medicalClearance && (
+                    {isRosterAthlete(member) && member.jersey && member.jersey !== 'HQ' && <Badge variant="outline" className="text-[9px] h-5 border-primary/20 text-primary font-black uppercase">#{member.jersey}</Badge>}
+                    {isRosterAthlete(member) && member.medicalClearance && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <div className="bg-green-500 rounded-full h-1.5 w-1.5 animate-pulse shrink-0" />
@@ -736,7 +842,7 @@ export default function RosterPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <p className="text-[10px] text-muted-foreground font-black uppercase tracking-widest truncate">{member.position}</p>
-                    {member.medicalClearance && (
+                    {isRosterAthlete(member) && member.medicalClearance && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge variant="outline" className="h-4 px-1 text-primary border-none bg-primary/5 -mt-0.5">
@@ -757,70 +863,10 @@ export default function RosterPage() {
         ))}
       </div>
 
-      {/* Parents & Guardians Section */}
-      {isStaff && parents.length > 0 && (
-        <div className="space-y-6 pt-12 pb-10">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-               <div className="h-12 w-12 rounded-[1.25rem] bg-primary/10 flex items-center justify-center text-primary shadow-inner">
-                 <Users className="h-6 w-6" />
-               </div>
-               <div>
-                 <h2 className="text-xl lg:text-2xl font-black uppercase tracking-tight">Parents & Guardians</h2>
-                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-0.5 opacity-70">Logistical Support & Emergency Coordination</p>
-               </div>
-            </div>
-            <Badge variant="outline" className="rounded-full px-4 border-primary/20 text-primary font-black text-[10px] uppercase">
-              {parents.length} Active Guardians
-            </Badge>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3">
-            {parents.map((parent, idx) => (
-              <Card key={idx} className="overflow-hidden border-none shadow-sm transition-all duration-300 ring-1 ring-black/5 rounded-[2rem] cursor-pointer group hover:shadow-md bg-white" onClick={() => handleChatWithParent(parent)}>
-                <CardContent className="p-4 flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <Avatar className="h-14 w-14 rounded-2xl border-2 border-background shadow-md">
-                      <AvatarFallback className="rounded-2xl font-black bg-primary/5 text-primary text-xs flex flex-col items-center justify-center">
-                        <Users className="h-6 w-6" />
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <h3 className="font-black truncate text-lg tracking-tight group-hover:text-primary transition-colors text-foreground">{parent.name}</h3>
-                        <Badge variant="outline" className="text-[9px] h-5 border-primary/20 text-primary font-black uppercase">Guardian</Badge>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <p className="text-[10px] text-muted-foreground font-black uppercase tracking-widest truncate">
-                          {parent.children.length > 2 ? `Guardian of ${parent.children[0]}, ${parent.children[1]} +${parent.children.length-2}` : `Guardian of ${parent.children.join(' & ')}`}
-                        </p>
-                        {parent.parentId && (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge variant="outline" className="h-4 px-1 text-primary border-none bg-primary/5 -mt-0.5">
-                                <MessageSquare className="h-3 w-3" />
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              Direct Messaging Enabled
-                            </TooltipContent>
-                          </Tooltip>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <ChevronRight className={cn("h-5 w-5 text-primary transition-all", parent.parentId ? "opacity-20 group-hover:opacity-100" : "opacity-5")} />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </div>
-      )}
-
       <Dialog open={!!selectedMemberId} onOpenChange={(open) => !open && setSelectedMemberId(null)}>
         <DialogContent className="rounded-t-[3rem] sm:rounded-[3rem] sm:max-w-5xl border-none shadow-2xl p-0 flex flex-col bg-white max-h-[95dvh] sm:max-h-[90vh] text-foreground overflow-hidden">
-          <DialogTitle className="sr-only">Player Profile: {selectedMember?.name}</DialogTitle>
-          <DialogDescription className="sr-only">Detailed athletic portfolio and personnel evaluation for {selectedMember?.name}</DialogDescription>
+          <DialogTitle className="sr-only">Team profile for {selectedMember?.name}</DialogTitle>
+          <DialogDescription className="sr-only">Team directory details for {selectedMember?.name}</DialogDescription>
           {/* Sticky close button */}
           <div className="sticky top-0 z-50 flex justify-end p-3 shrink-0 bg-white/80 backdrop-blur-sm">
             <DialogClose asChild>
@@ -830,8 +876,64 @@ export default function RosterPage() {
             </DialogClose>
           </div>
           <div className="overflow-y-auto custom-scrollbar flex-1">
-          {selectedMember && <div className="px-4"><PlayerSelfMedia subject={{actorId:user?.id,actorRole:user?.role,isPlayer,member:selectedMember}}/></div>}
+          {athleteSelected && selectedMember && <div className="px-4"><PlayerSelfMedia subject={{actorId:user?.id,actorRole:user?.role,isPlayer,member:selectedMember}}/></div>}
           {selectedMember && (() => {
+            const removeFromTeam = activeTeam?.role === 'Admin' && (
+                          <Dialog>
+                            <DialogTrigger asChild>
+                              <Button variant="outline" className="w-full h-11 rounded-xl border-red-500/30 text-red-500 hover:bg-red-500 hover:text-white font-black uppercase text-[10px] transition-all">Remove from team</Button>
+                            </DialogTrigger>
+                            <DialogContent className="left-[50%] top-[50%] -translate-x-1/2 -translate-y-1/2 h-auto w-[calc(100vw-1rem)] max-w-md max-h-[calc(100dvh-1rem)] overflow-hidden rounded-3xl sm:rounded-[2.5rem] p-0 border-none bg-white text-foreground">
+                              <DialogHeader className="px-5 pt-6 sm:px-8 sm:pt-8">
+                                <DialogTitle className="text-xl sm:text-2xl font-black uppercase tracking-tight pr-8">Remove from team</DialogTitle>
+                                <DialogDescription className="font-bold text-muted-foreground text-sm">Remove {selectedMember.name} from this team.</DialogDescription>
+                              </DialogHeader>
+                              <div className="space-y-4 px-5 py-5 sm:px-8 sm:py-6 overflow-y-auto">
+                                <div className="space-y-3">
+                                  <Label htmlFor="removal-reason-main" className="text-[10px] font-black uppercase tracking-widest ml-1">Reason for removal <span className="opacity-40 normal-case">(Required for audit)</span></Label>
+                                  <Textarea 
+                                    id="removal-reason-main"
+                                    placeholder="e.g. Seasonal turnover, voluntary withdrawal..." 
+                                    className="min-h-[100px] bg-muted/20 border-none rounded-2xl font-bold p-4 text-sm text-foreground"
+                                  />
+                                </div>
+                                <div className="p-4 bg-red-50 rounded-2xl border border-red-100 space-y-2">
+                                  <p className="text-[10px] font-black text-red-700 uppercase">Warning</p>
+                                  <p className="text-sm font-medium text-red-600 leading-relaxed">This member will immediately lose access to this team’s roster and communications. Their team record will be archived. This does not delete their account.</p>
+                                </div>
+                              </div>
+                              <DialogFooter className="px-5 pb-5 sm:px-8 sm:pb-8">
+                                <Button 
+                                  className="w-full h-14 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black uppercase tracking-widest shadow-xl shadow-red-600/20"
+                                  onClick={async () => {
+                                    const reason = (document.getElementById('removal-reason-main') as HTMLTextAreaElement)?.value;
+                                    if (!reason) {
+                                      toast({ title: "Reason Required", description: "Please provide a reason for removing this member.", variant: "destructive" });
+                                      return;
+                                    }
+                                    await removeMember(selectedMember.id, reason);
+                                    setSelectedMemberId(null);
+                                  }}
+                                >
+                                  Remove from Team
+                                </Button>
+                              </DialogFooter>
+                            </DialogContent>
+                          </Dialog>
+                        );
+            if (!athleteSelected) {
+              const position = selectedMember.position || (isParentMember(selectedMember) ? 'Parent or guardian' : 'Team staff');
+              return <div className="flex flex-col items-center gap-4 px-6 pb-10 text-center">
+                <Avatar className="h-24 w-24"><AvatarImage src={selectedMember.avatar} /><AvatarFallback>{selectedMember.name[0]}</AvatarFallback></Avatar>
+                <div><h2 className="text-3xl font-bold">{selectedMember.name}</h2><p className="text-sm text-muted-foreground">{position}</p></div>
+                {(isStaff || selectedMember.userId === user?.id) && selectedMember.email && <p className="text-sm">{selectedMember.email}</p>}
+                {canAssignPosition && <Button variant="outline" onClick={() => setIsEditPositionOpen(true)}>Edit team role</Button>}
+                {activeTeam && isCoachProfile(selectedMember) && (isSuperAdmin || activeTeam.ownerUserId === user?.id || members.some(m =>
+                  !!user?.id && (m.userId || m.id) === user.id && m.status !== 'removed' && m.role === 'Admin'
+                )) && <CoachSafetyPanel key={activeTeam.id + '/' + selectedMember.id} teamId={activeTeam.id} memberId={selectedMember.id} />}
+                {isStaff && removeFromTeam}
+              </div>;
+            }
             // Determine if the viewer can see the full detail panel:
             //   - Staff always can
             //   - Players can only see their own full profile
@@ -929,6 +1031,8 @@ export default function RosterPage() {
                     </div>
                   </div>
 
+                  {isStaff && activeTeam && <RosterParentEditor key={selectedMember.id} teamId={activeTeam.id} player={selectedMember} />}
+
                   {isPro && (
                     <div className="w-full pt-4 border-t border-white/10 space-y-3">
                       <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-white/40">
@@ -937,7 +1041,7 @@ export default function RosterPage() {
                           <div className="flex gap-2">
                             <Tooltip>
                               <TooltipTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-8 w-8 text-white hover:bg-white/10" onClick={handleExportPortfolio}>
+                                <Button variant="ghost" size="icon" className="h-8 w-8 text-white hover:bg-white/10" onClick={() => handleExportPortfolio()}>
                                   <Download className="h-4 w-4" />
                                 </Button>
                               </TooltipTrigger>
@@ -959,53 +1063,13 @@ export default function RosterPage() {
                               <PenTool className="h-4 w-4 mr-2" />
                               Edit in Coaches Corner
                             </Button>
-                            <Button className="w-full h-11 rounded-xl bg-white text-black font-black uppercase text-[10px] shadow-xl hover:bg-white/90" onClick={handleExportPortfolio}>Generate Scouting Pack</Button>
+                            <Button className="w-full h-11 rounded-xl bg-white text-black font-black uppercase text-[10px] shadow-xl hover:bg-white/90" onClick={() => handleExportPortfolio()}>Scouting summary PDF</Button>
+                            <Button variant="secondary" onClick={() => handleExportPortfolio('pdf')}>Full scouting report PDF</Button>
+                            <Button variant="secondary" onClick={() => handleExportPortfolio('csv')}>Full scouting report CSV</Button>
                           </>
                         )}
                         
-                        {activeTeam?.role === 'Admin' && (
-                          <Dialog>
-                            <DialogTrigger asChild>
-                              <Button variant="outline" className="w-full h-11 rounded-xl border-red-500/30 text-red-500 hover:bg-red-500 hover:text-white font-black uppercase text-[10px] transition-all">Decommission Athlete</Button>
-                            </DialogTrigger>
-                            <DialogContent className="left-[50%] top-[50%] -translate-x-1/2 -translate-y-1/2 h-auto w-[calc(100vw-1rem)] max-w-md max-h-[calc(100dvh-1rem)] overflow-hidden rounded-3xl sm:rounded-[2.5rem] p-0 border-none bg-white text-foreground">
-                              <DialogHeader className="px-5 pt-6 sm:px-8 sm:pt-8">
-                                <DialogTitle className="text-xl sm:text-2xl font-black uppercase tracking-tight pr-8">Personnel Decommission</DialogTitle>
-                                <DialogDescription className="font-bold text-muted-foreground uppercase text-[10px] tracking-widest">Permanent Archive Request for {selectedMember.name}</DialogDescription>
-                              </DialogHeader>
-                              <div className="space-y-4 px-5 py-5 sm:px-8 sm:py-6 overflow-y-auto">
-                                <div className="space-y-3">
-                                  <Label className="text-[10px] font-black uppercase tracking-widest ml-1">Archive Reason <span className="opacity-40 normal-case">(Required for Audit)</span></Label>
-                                  <Textarea 
-                                    id="removal-reason-main"
-                                    placeholder="e.g. Seasonal turnover, voluntary withdrawal..." 
-                                    className="min-h-[100px] bg-muted/20 border-none rounded-2xl font-bold p-4 text-sm text-foreground"
-                                  />
-                                </div>
-                                <div className="p-4 bg-red-50 rounded-2xl border border-red-100 space-y-2">
-                                  <p className="text-[10px] font-black text-red-700 uppercase">Warning</p>
-                                  <p className="text-[10px] font-medium text-red-600 leading-relaxed italic">Decommissioned personnel are immediately removed from active rosters and communications. Their profile remains in the administrative archives for 7 years.</p>
-                                </div>
-                              </div>
-                              <DialogFooter className="px-5 pb-5 sm:px-8 sm:pb-8">
-                                <Button 
-                                  className="w-full h-14 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black uppercase tracking-widest shadow-xl shadow-red-600/20"
-                                  onClick={async () => {
-                                    const reason = (document.getElementById('removal-reason-main') as HTMLTextAreaElement)?.value;
-                                    if (!reason) {
-                                      toast({ title: "Reason Required", description: "Please provide an audit reason for decommissioning.", variant: "destructive" });
-                                      return;
-                                    }
-                                    await removeMember(selectedMember.id, reason);
-                                    setSelectedMemberId(null);
-                                  }}
-                                >
-                                  Authorize Full Decommission
-                                </Button>
-                              </DialogFooter>
-                            </DialogContent>
-                          </Dialog>
-                        )}
+                        {removeFromTeam}
                       </div>
                     </div>
                   )}
@@ -1027,7 +1091,7 @@ export default function RosterPage() {
                              placeholder="e.g. Varsity, Junior Varsity, Elite..."
                              value={selectedMember.division || ''}
                              onChange={(e) => handleUpdateMemberField('division', e.target.value)}
-                             className="h-12 rounded-[1.5rem] border-2 font-black text-lg bg-white"
+                             className="h-12 rounded-3xl border-2 font-black text-lg bg-white"
                            />
                            <p className="text-[9px] font-medium text-muted-foreground italic leading-relaxed">Assign this athlete to a specific competitive division for league and tournament sorting.</p>
                          </div>
@@ -1040,6 +1104,7 @@ export default function RosterPage() {
                       </div>
                     </div>
 
+                    {activeTeam && <PlayerGameStats key={activeTeam.id + selectedMember.id} teamId={activeTeam.id} player={selectedMember.id} />}
                     {/* Skills & Achievements — read-only in roster, editable in Pack Architect */}
                     {((selectedMember.skills?.length || 0) > 0 || (selectedMember.achievements?.length || 0) > 0) && (
                       <div className="space-y-3 pt-4 border-t border-muted/30">
@@ -1094,10 +1159,10 @@ export default function RosterPage() {
                                   {isSigned && signatureRecord.signedAt && (
                                     <div className="space-y-0.5 mt-1">
                                       <p className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider">
-                                        {format(new Date(signatureRecord.signedAt), 'MMMM d, yyyy h:mm a')}
+                                        {format(new Date(signatureRecord.signedAt), (clockMode === '24' ? 'MMMM d, yyyy HH:mm' : 'MMMM d, yyyy h:mm a'))}
                                       </p>
                                       {signatureRecord.signedByParent && signatureRecord.parentName && (
-                                        <p className="text-[8px] font-black text-primary uppercase tracking-[0.1em]">
+                                        <p className="text-[8px] font-black text-primary uppercase tracking-widest">
                                           Signed by {signatureRecord.parentName}
                                         </p>
                                       )}
@@ -1222,7 +1287,7 @@ export default function RosterPage() {
         <DialogContent className="sm:max-w-md rounded-[2.5rem] p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
           <DialogTitle className="sr-only">Provision Role</DialogTitle>
           <DialogDescription className="sr-only">Update organizational authority and team position</DialogDescription>
-          <div className="h-2 bg-primary w-full" />
+
           <div className="p-8 space-y-6">
             <DialogHeader>
               <div className="flex items-center gap-3 mb-2">

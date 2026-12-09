@@ -1,5 +1,7 @@
 "use client";
 
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
 import React from 'react';
 import {exportCurrentIncidents, downloadIncidentAttachment, incidentRequest} from '@/lib/incident-client';
 import {toast} from '@/hooks/use-toast';
@@ -14,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { format, parseISO } from 'date-fns';
 
 export function IncidentDetailDialog({ incident, isOpen, onOpenChange }: { incident: TeamIncident | null, isOpen: boolean, onOpenChange: (o: boolean) => void }) {
+  const clockMode = useClockFormat();
   const { firebaseUser } = useTeam();
   const [deletedAttachmentId, setDeletedAttachmentId] = React.useState('');
   if (!incident) return null;
@@ -27,7 +30,7 @@ export function IncidentDetailDialog({ incident, isOpen, onOpenChange }: { incid
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="rounded-[3.5rem] p-0 border-none shadow-2xl overflow-hidden sm:max-w-3xl bg-white text-foreground">
         <DialogTitle className="sr-only">Incident Audit: {incident.title}</DialogTitle>
-        <div className="h-2 bg-primary w-full" />
+
         <div className="p-8 lg:p-12 space-y-10 overflow-y-auto max-h-[90vh] custom-scrollbar text-foreground">
           <DialogHeader>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -36,7 +39,7 @@ export function IncidentDetailDialog({ incident, isOpen, onOpenChange }: { incid
                 <div className="min-w-0">
                   <DialogTitle className="text-3xl font-black uppercase tracking-tight truncate">{incident.title}</DialogTitle>
                   <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                    {(() => { try { return format(parseISO(incident.date), 'MMMM d, yyyy'); } catch { return incident.date; } })()} {incident.time && (() => { try { return format(parseISO(`${incident.date}T${incident.time}`), 'h:mm a'); } catch { return incident.time; } })()} • {incident.location}
+                    {(() => { try { return format(parseISO(incident.date), 'MMMM d, yyyy'); } catch { return incident.date; } })()} {incident.time && formatActivityTime(incident.time, clockMode)} • {incident.location}
                   </p>
                 </div>
               </div>
@@ -55,7 +58,7 @@ export function IncidentDetailDialog({ incident, isOpen, onOpenChange }: { incid
             <div className="space-y-8">
               <div className="space-y-3">
                 <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-primary ml-1">Factual Narrative</h4>
-                <div className="bg-muted/30 p-6 rounded-[2rem] border-2 border-dashed">
+                <div className="bg-muted/30 p-6 rounded-4xl border-2 border-dashed">
                   <p className="text-sm font-medium leading-relaxed italic text-foreground/80 leading-relaxed">"{incident.description}"</p>
                 </div>
               </div>

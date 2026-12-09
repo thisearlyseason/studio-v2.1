@@ -1,7 +1,13 @@
 'use client';
+import {ArrivalLabel} from '@/components/events/ArrivalTime';
+import { useClockFormat } from '@/hooks/use-clock-format';
+import { formatActivityTime } from '@/lib/format-activity-time';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { syncFromFirestore, SyncEvent, SyncResult, watchScheduleUser } from './sync';
 import { loadScopedTodos, saveScopedTodos, type ScheduleTodo } from './storage';
+
+import { TodoSyncPanel } from './todo-sync-panel';
+import { verifyTasksBeforeExit } from './exit';
 
 const THEME_KEY = 'squad_schedule_theme';
 
@@ -20,23 +26,11 @@ const EVENT_LABELS: Record<string, string> = {
 function fmt(d: string) {
   try { return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); } catch { return d; }
 }
-function fmtTime(t?: string) {
-  if (!t) return '';
-  // Already in 12h format e.g. "08:00 PM"
-  if (/[ap]m/i.test(t)) return t.trim();
-  // 24h format e.g. "20:00" or "20:00:00"
-  try {
-    const parts = t.split(':');
-    const h = Number(parts[0]);
-    const m = Number(parts[1]);
-    if (isNaN(h) || isNaN(m)) return t;
-    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-  } catch { return t; }
-}
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 function genId() { return Math.random().toString(36).slice(2, 10); }
 
 export default function ScheduleApp() {
+  const clockMode = useClockFormat();
   const [tab, setTab] = useState<Tab>('schedule');
   const [events, setEvents] = useState<SyncEvent[]>([]);
   const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -51,32 +45,54 @@ export default function ScheduleApp() {
   const [teamName, setTeamName] = useState<string>('');
   const [theme, setTheme] = useState<Theme>('light');
   const [showInstall, setShowInstall] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [installPrompt, setInstallPrompt] = useState<(Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }) | null>(null);
+  const [guide, setGuide] = useState('');
   const [installed, setInstalled] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<SyncEvent | null>(null);
   const [newText, setNewText] = useState('');
-  const [newDue, setNewDue] = useState(todayStr());
+  const defaultDue = useRef(todayStr());
+  const [newDue, setNewDue] = useState(defaultDue.current);
   const [addOpen, setAddOpen] = useState(false);
+  const [exitError, setExitError] = useState('');
+  const [cloudExitBlocked, setCloudExitBlocked] = useState(false);
   const textRef = useRef<HTMLInputElement>(null);
   const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
 
+  async function installSchedule() {
+    if (installPrompt) {
+      setInstallPrompt(null);
+      try {
+        await installPrompt.prompt();
+        if ((await installPrompt.userChoice).outcome === 'accepted') {
+          setInstalled(true);
+          setShowInstall(false);
+          return;
+        }
+      } catch { /* The browser may have withdrawn the prompt. */ }
+    }
+    setShowInstall(true);
+  }
+
+  const syncRequest = useRef(0);
   const doSync = useCallback(async () => {
+    const request = ++syncRequest.current;
     setSyncing(true);
     setSyncError(null);
     try {
       const result: SyncResult = await syncFromFirestore();
+      if (request !== syncRequest.current) return;
       setEvents(result.events);
       setSyncSource(result.source);
-      if (result.teamName) setTeamName(result.teamName);
-      if (result.teamId) setSyncTeamId(result.teamId);
+      setTeamName(result.teamName || '');
+      setSyncTeamId(result.teamId || '');
       if (!result.userId) {
         setStorageUserId('');
         setTodos([]);
       }
       if (result.error) setSyncError(result.error);
-      setLastSync(new Date().toLocaleTimeString());
+      setLastSync(new Date().toISOString());
     } finally {
-      setSyncing(false);
+      if (request === syncRequest.current) setSyncing(false);
     }
   }, []);
 
@@ -86,11 +102,26 @@ export default function ScheduleApp() {
       const t = localStorage.getItem(THEME_KEY) as Theme;
       if (t === 'light' || t === 'dark') setTheme(t);
     } catch {}
-    const h = (e: Event) => { e.preventDefault(); setInstallPrompt(e); };
+    const intent = new URLSearchParams(window.location.search).get('install');
+    if (intent) { setGuide(intent); setShowInstall(true); }
+    const onInstalled = () => { setInstalled(true); setInstallPrompt(null); };
+    const h = (e: Event) => { e.preventDefault(); setInstallPrompt(e as NonNullable<typeof installPrompt>); };
     window.addEventListener('beforeinstallprompt', h);
-    window.addEventListener('appinstalled', () => setInstalled(true));
-    if (window.matchMedia('(display-mode: standalone)').matches) setInstalled(true);
+    window.addEventListener('appinstalled', onInstalled);
+    if (window.matchMedia('(display-mode: standalone)').matches || (window as Window & { webkit?: { messageHandlers?: { squadNativeDocuments?: unknown } } }).webkit?.messageHandlers?.squadNativeDocuments) setInstalled(true);
+    const refreshScope = () => {
+      setEvents([]);
+      setSelectedEvent(null);
+      setSyncTeamId('');
+      setTeamName('');
+      void doSync();
+    };
+    const onTeamChange = (event: StorageEvent) => {
+      if (!event.key || event.key === 'sf_session_team_id') refreshScope();
+    };
+    window.addEventListener('storage', onTeamChange);
     const unsubscribeAuth = watchScheduleUser(user => {
+      refreshScope();
       setTodosHydrated(false);
       if (!user) {
         setStorageUserId('');
@@ -101,10 +132,12 @@ export default function ScheduleApp() {
       }
       setTodosHydrated(true);
     });
-    doSync();
     return () => {
+      ++syncRequest.current;
+      window.removeEventListener('storage', onTeamChange);
       unsubscribeAuth();
       window.removeEventListener('beforeinstallprompt', h);
+      window.removeEventListener('appinstalled', onInstalled);
     };
   }, [doSync]);
 
@@ -135,9 +168,28 @@ export default function ScheduleApp() {
   const done = todos.filter(t => t.completed);
 
   const addTodo = () => {
-    if (!newText.trim()) return;
+    if (!storageUserId || !todosHydrated || !newText.trim()) return;
     setTodos(p => [...p, { id: genId(), text: newText.trim(), dueDate: newDue || todayStr(), completed: false, createdAt: new Date().toISOString() }]);
-    setNewText(''); setNewDue(todayStr()); setAddOpen(false);
+    setNewText(''); defaultDue.current = todayStr(); setNewDue(defaultDue.current); setAddOpen(false);
+  };
+
+  const leaveSchedule = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (newText || newDue !== defaultDue.current || cloudExitBlocked) {
+      event.preventDefault();
+      setExitError('Finish or clear your unfinished task and wait for any current operation before returning. Nothing has been discarded.');
+      setTab('todos');
+      if (newText || newDue !== defaultDue.current) {
+        setAddOpen(true);
+        requestAnimationFrame(() => textRef.current?.focus());
+      }
+      return;
+    }
+    try {
+      if (storageUserId) verifyTasksBeforeExit(localStorage, storageUserId, todos);
+    } catch {
+      event.preventDefault();
+      setExitError('Device tasks are not confirmed saved. Stay here and review before leaving.');
+    }
   };
 
   const S = {
@@ -152,11 +204,18 @@ export default function ScheduleApp() {
 
   return (
     <div style={S.root}>
-      <style>{`@keyframes spin{to{transform:rotate(360deg)}} @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}`}</style>
+      <style>{`.schedule-exit:focus-visible{outline:3px solid ${RED};outline-offset:3px}@keyframes spin{to{transform:rotate(360deg)}} @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}`}</style>
       <div style={{ height: 'env(safe-area-inset-top)' }} />
 
       {/* Header */}
       <header style={S.header}>
+        <nav aria-label="Schedule navigation" style={{ maxWidth: 600, margin: '0 auto 8px' }}>
+          <a href="/dashboard" onClick={leaveSchedule} className="schedule-exit" aria-describedby={exitError ? 'schedule-exit-error' : undefined} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 12px', border: `1px solid ${border}`, borderRadius: 12, color: text, fontSize: 14, fontWeight: 800, textDecoration: 'none' }}>
+            <span aria-hidden="true">←</span> Back to Squad
+          </a>
+          <a href="/events?print=1" style={{ marginLeft: 16, color: text, fontSize: 14, fontWeight: 700 }}>Print schedule</a>
+          {exitError && <p id="schedule-exit-error" role="alert" style={{ margin: '8px 0 0', fontSize: 14 }}>{exitError}</p>}
+        </nav>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 600, margin: '0 auto' }}>
           <div>
             <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.15em', textTransform: 'uppercase', color: RED, margin: 0 }}>{teamName || 'Squad'}</p>
@@ -176,7 +235,7 @@ export default function ScheduleApp() {
 
             {/* Install */}
             {!installed && (
-              <button onClick={installPrompt ? async () => { installPrompt.prompt(); const { outcome } = await installPrompt.userChoice; if (outcome === 'accepted') setInstalled(true); } : () => setShowInstall(true)} style={S.btn('#22c55e')}>
+              <button onClick={installSchedule} style={S.btn('#22c55e')}>
                 <span style={{ fontSize: 13 }}>📲</span><span>Install</span>
               </button>
             )}
@@ -194,7 +253,7 @@ export default function ScheduleApp() {
             <div style={{ fontSize: 11, color: syncSource === 'firestore' ? '#22c55e' : '#f59e0b' }}>
               <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: 'currentColor', marginRight: 6, verticalAlign: 'middle' }} />
               {syncSource === 'firestore'
-                ? `✓ Live · ${events.length} event${events.length !== 1 ? 's' : ''} · synced ${lastSync}`
+                ? `✓ Live · ${events.length} event${events.length !== 1 ? 's' : ''} · synced ${new Date(lastSync).toLocaleTimeString(undefined, { hour12: clockMode === '12' })}`
                 : syncSource === 'cache'
                 ? `Offline cache · ${events.length} event${events.length !== 1 ? 's' : ''}`
                 : 'No data — sign in first'}
@@ -264,7 +323,7 @@ export default function ScheduleApp() {
                       <p style={{ fontSize: 15, fontWeight: 800, margin: '0 0 4px', color: text }}>{ev.title}</p>
                       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 11, color: muted }}>📅 {fmt(ev.date)}</span>
-                        {ev.startTime && <span style={{ fontSize: 11, color: muted }}>🕐 {fmtTime(ev.startTime)}</span>}
+                        {ev.startTime && <span style={{ fontSize: 11, color: muted }}>🕐 {formatActivityTime(ev.startTime, clockMode)}</span>}
                         {ev.location && <span style={{ fontSize: 11, color: muted }}>📍 {ev.location}</span>}
                       </div>
                     </div>
@@ -277,14 +336,26 @@ export default function ScheduleApp() {
         )}
 
         {/* TODOS TAB */}
-        {tab === 'todos' && (
-          <div>
-            {!addOpen && (
+          <div hidden={tab !== 'todos'}>
+            {process.env.NEXT_PUBLIC_SCHEDULE_TODOS_SYNC_ENABLED === 'true' && <TodoSyncPanel onExitBlockedChange={setCloudExitBlocked} dark={dark} />} 
+            <details open={process.env.NEXT_PUBLIC_SCHEDULE_TODOS_SYNC_ENABLED !== 'true' ? true : undefined} style={{ marginTop: 20 }}>
+              <summary style={{ display: process.env.NEXT_PUBLIC_SCHEDULE_TODOS_SYNC_ENABLED === 'true' ? 'list-item' : 'none', padding: '14px 0', cursor: 'pointer', fontWeight: 700, color: text }}>Older tasks on this device ({todos.length})</summary>
+            <div style={{ borderTop: `2px solid ${border}`, paddingTop: 20, marginTop: 24, marginBottom: 16 }}>
+              <h2 style={{ fontSize: 20, fontWeight: 850, color: text, margin: '0 0 6px' }}>Device-only tasks</h2>
+              <p style={{ fontSize: 14, color: dark ? '#d4d4d8' : muted, margin: 0 }}>Saved on this device. Not shared automatically.</p>
+            </div>
+            {!storageUserId && (
+              <div style={{ ...S.card, marginBottom: 16 }}>
+                <p style={{ color: text }}>Sign in to keep a private task list on this device.</p>
+                <a href="/login?returnTo=%2Fschedule-app" style={{ color: dark ? '#c4b5fd' : '#6d28d9', fontWeight: 800 }}>Sign in to manage tasks</a>
+              </div>
+            )}
+            {storageUserId && todosHydrated && !addOpen && (
               <button onClick={() => { setAddOpen(true); setTimeout(() => textRef.current?.focus(), 100); }} style={{ width: '100%', padding: '14px', background: '#7c3aed', border: 'none', borderRadius: 14, color: '#fff', fontSize: 13, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 16 }}>
-                <span style={{ fontSize: 18 }}>＋</span> Add Task
+                <span aria-hidden="true" style={{ fontSize: 18 }}>＋</span> Add device-only task
               </button>
             )}
-            {addOpen && (
+            {storageUserId && todosHydrated && addOpen && (
               <div style={{ ...S.card, marginBottom: 16 }}>
                 <p style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em', color: muted, margin: '0 0 8px' }}>New Task</p>
                 <input ref={textRef} value={newText} onChange={e => setNewText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addTodo(); if (e.key === 'Escape') setAddOpen(false); }} placeholder="What needs to get done?" style={{ ...S.input, marginBottom: 10 }} />
@@ -336,8 +407,8 @@ export default function ScheduleApp() {
                 <p style={{ fontSize: 13 }}>No tasks yet. Add one above.</p>
               </div>
             )}
+            </details>
           </div>
-        )}
       </main>
 
       {/* Event Detail Modal */}
@@ -374,7 +445,8 @@ export default function ScheduleApp() {
                         <span style={{ fontSize: 18 }}>🕐</span>
                         <div>
                           <p style={{ margin: 0, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', color: muted }}>Time</p>
-                          <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: text }}>{fmtTime(ev.startTime)}</p>
+                          <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: text }}>{formatActivityTime(ev.startTime, clockMode)}</p>
+                          <ArrivalLabel event={ev}/>
                         </div>
                       </div>
                     )}
@@ -493,20 +565,21 @@ export default function ScheduleApp() {
               thesquad.pro ↗
             </a>
             <p style={{ margin: 0, fontSize: 9, color: muted, fontWeight: 600 }}>
-              © {new Date().getFullYear()} The Squad · team@thesquad.pro
+              © 2026 The Squad by Gameday Sports<br />team@thesquad.pro
             </p>
           </div>
         </div>
       </footer>
 
-      {/* iOS Install Sheet */}
+      {/* Install dialog */}
       {showInstall && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 999, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }} onClick={() => setShowInstall(false)}>
-          <div style={{ width: '100%', maxWidth: 480, background: surface, borderRadius: '28px 28px 0 0', padding: '28px 24px 40px', border: `1px solid ${border}` }} onClick={e => e.stopPropagation()}>
-            <div style={{ width: 40, height: 4, background: border, borderRadius: 2, margin: '0 auto 24px' }} />
-            <p style={{ fontSize: 18, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '-0.02em', margin: '0 0 6px', textAlign: 'center', color: text }}>Add to Home Screen</p>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 999, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', padding: 16, justifyContent: 'center' }} onClick={() => setShowInstall(false)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="install-dialog-title" style={{ width: '100%', maxHeight: '100%', overflowY: 'auto', maxWidth: 480, background: surface, borderRadius: 24, padding: '28px 24px', border: `1px solid ${border}` }} onClick={e => e.stopPropagation()}>
+            <p id="install-dialog-title" style={{ fontSize: 18, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '-0.02em', margin: '0 0 6px', textAlign: 'center', color: text }}>Add to Home Screen</p>
             <p style={{ fontSize: 12, color: muted, textAlign: 'center', margin: '0 0 24px' }}>Install for offline access</p>
-            {isIOS ? (
+            {installed ? <p style={{ textAlign: 'center', color: text }}>Your schedule is available in this installed app.</p> :
+              installPrompt && guide !== 'ios' && guide !== 'android' ? <button style={S.btn('#22c55e')} onClick={installSchedule}>Install Schedule App</button> :
+              (guide === 'ios' || (guide !== 'android' && isIOS)) ? (
               [{ n: '1', i: '⬆️', t: 'Tap the Share button in Safari' }, { n: '2', i: '➕', t: 'Tap "Add to Home Screen"' }, { n: '3', i: '✅', t: 'Tap "Add"' }].map(s => (
                 <div key={s.n} style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 16 }}>
                   <div style={{ width: 30, height: 30, borderRadius: '50%', background: RED, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 900, color: '#fff', flexShrink: 0 }}>{s.n}</div>
@@ -514,7 +587,7 @@ export default function ScheduleApp() {
                 </div>
               ))
             ) : (
-              <p style={{ textAlign: 'center', color: muted, fontSize: 13 }}>Open in Chrome and tap the browser menu → "Add to Home Screen"</p>
+              <p style={{ textAlign: 'center', color: muted, fontSize: 13 }}>{guide === 'android' || /android/i.test(navigator.userAgent) ? 'Open this schedule in Chrome. Tap the menu (⋮), then Add to Home screen and Install or Create shortcut.' : 'In Chrome or Edge, open the browser menu and choose the option to install this page as an app. In Safari on Mac, choose File → Add to Dock.'}</p>
             )}
             <button onClick={() => setShowInstall(false)} style={{ width: '100%', marginTop: 20, background: 'transparent', border: `1px solid ${border}`, borderRadius: 14, height: 44, color: muted, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Close</button>
           </div>

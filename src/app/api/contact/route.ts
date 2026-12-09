@@ -26,10 +26,13 @@ function resendClient() {
 export async function POST(request: NextRequest) {
   try {
     const body = await readJsonBodyWithLimit<Record<string, unknown>>(request, 16_000);
+    const isReview = body.kind === 'product_review';
     const name = cleanText(body.name, 120);
     const email = cleanText(body.email, 254).toLowerCase();
     const organization = cleanText(body.organization, 200);
     const inquiry = cleanText(body.inquiry, 4_000);
+    const quoteFollowup = isReview && body.quoteFollowup === true;
+    const message = isReview ? `${inquiry}\n\nMay contact about a quote: ${quoteFollowup ? 'Yes' : 'No'}. Publication requires separate approval.` : inquiry;
     const submissionId = cleanText(body.submissionId, 100);
 
     if (!name || !inquiry || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) {
@@ -52,7 +55,7 @@ export async function POST(request: NextRequest) {
     if (rateLimit) return rateLimit;
 
     const documentId = createHash('sha256')
-      .update(`${email}:${submissionId}`)
+      .update(`${isReview ? 'review:' : ''}${email}:${submissionId}`)
       .digest('hex');
     const inquiryRef = adminDb.collection('contact_inquiries').doc(documentId);
     const now = Date.now();
@@ -74,7 +77,8 @@ export async function POST(request: NextRequest) {
         email,
         organization,
         inquiry,
-        source: 'landing_page_contact',
+        ...(isReview ? { quoteFollowup, publicationApproved: false } : {}),
+        source: isReview ? 'product_review' : 'landing_page_contact',
         status: 'new',
         deliveryStatus: 'pending',
         deliveryStartedAt: now,
@@ -110,19 +114,19 @@ export async function POST(request: NextRequest) {
         from: FROM,
         to: CONTACT_RECIPIENT,
         replyTo: email,
-        subject: `[Website Inquiry] ${subjectName}`,
+        subject: `[${isReview ? 'Product Review' : 'Website Inquiry'}] ${subjectName}`,
         html: `
           <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;color:#171717;">
-            <h1 style="font-size:24px;margin:0 0 24px;">New website inquiry</h1>
+            <h1 style="font-size:24px;margin:0 0 24px;">${isReview ? 'New product review' : 'New website inquiry'}</h1>
             <table style="width:100%;border-collapse:collapse;margin-bottom:24px;">
               <tr><td style="padding:8px 0;font-weight:700;width:140px;">Name</td><td>${escapeHtml(name)}</td></tr>
               <tr><td style="padding:8px 0;font-weight:700;">Email</td><td>${escapeHtml(email)}</td></tr>
               <tr><td style="padding:8px 0;font-weight:700;">Organization</td><td>${escapeHtml(organization || 'Not provided')}</td></tr>
             </table>
-            <div style="padding:20px;border-radius:16px;background:#f5f5f5;white-space:pre-wrap;line-height:1.6;">${escapeHtml(inquiry)}</div>
+            <div style="padding:20px;border-radius:16px;background:#f5f5f5;white-space:pre-wrap;line-height:1.6;">${escapeHtml(message)}</div>
           </div>
         `,
-        text: `New website inquiry\n\nName: ${name}\nEmail: ${email}\nOrganization: ${organization || 'Not provided'}\n\n${inquiry}`,
+        text: `New website inquiry\n\nName: ${name}\nEmail: ${email}\nOrganization: ${organization || 'Not provided'}\n\n${message}`,
       }, { idempotencyKey: documentId });
       if (error) throw new Error(error.message || 'Resend rejected the inquiry email.');
       if (!data?.id) throw new Error('Resend did not return an email identifier.');

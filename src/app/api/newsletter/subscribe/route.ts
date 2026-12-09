@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
     }>(request, 8_000);
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const source = body.source === 'sports_hub' ? 'sports_hub' : 'landing_page';
+    const source = body.source === 'starter_signup' ? 'starter_signup' : body.source === 'sports_hub' ? 'sports_hub' : 'landing_page';
 
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(email)) {
       return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 });

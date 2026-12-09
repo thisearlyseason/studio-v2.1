@@ -21,9 +21,9 @@ export function validatePracticeTemplate(
   drills: DrillSummary[],
 ): string | null {
   const title = value.title?.trim() || '';
-  if (!title) return 'A protocol title is required.';
-  if (title.length > MAX_PRACTICE_TITLE_LENGTH) return `Protocol title cannot exceed ${MAX_PRACTICE_TITLE_LENGTH} characters.`;
-  if ((value.description || '').length > MAX_PRACTICE_DESCRIPTION_LENGTH) return `Protocol description cannot exceed ${MAX_PRACTICE_DESCRIPTION_LENGTH} characters.`;
+  if (!title) return 'A practice plan title is required.';
+  if (title.length > MAX_PRACTICE_TITLE_LENGTH) return `Practice plan title cannot exceed ${MAX_PRACTICE_TITLE_LENGTH} characters.`;
+  if ((value.description || '').length > MAX_PRACTICE_DESCRIPTION_LENGTH) return `Practice plan description cannot exceed ${MAX_PRACTICE_DESCRIPTION_LENGTH} characters.`;
   if (!Array.isArray(value.drillIds) || value.drillIds.length === 0) return 'Select at least one drill block.';
   const selected = new Set(value.drillIds);
   if (drills.some(drill => drill.id && selected.has(drill.id) && !hasValidDuration(drill.estimatedTime))) return 'Every selected drill must have a valid duration.';
@@ -37,7 +37,7 @@ export function validatePracticeDrill(
   const title = value.title?.trim() || '';
   if (!title) return 'A drill title is required.';
   if (title.length > MAX_PRACTICE_TITLE_LENGTH) return `Drill title cannot exceed ${MAX_PRACTICE_TITLE_LENGTH} characters.`;
-  if (!(value.description?.trim())) return 'Strategic instructions are required.';
+  if (!(value.description?.trim())) return 'Drill instructions are required.';
   if ((value.description || '').length > MAX_PRACTICE_DESCRIPTION_LENGTH) return `Drill instructions cannot exceed ${MAX_PRACTICE_DESCRIPTION_LENGTH} characters.`;
   if (!hasValidDuration(value.estimatedTime)) return 'Enter a valid drill duration in minutes.';
   if (existing.some(drill => drill.id !== value.id && drill.title?.trim().toLocaleLowerCase() === title.toLocaleLowerCase())) return 'A drill with this title already exists.';

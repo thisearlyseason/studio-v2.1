@@ -1,7 +1,8 @@
+import { adminDb } from '@/lib/firebase-admin';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyFirebaseToken } from '@/lib/api-auth';
-import { getTeamAuthority } from '@/lib/server-team-access';
+import { getSeasonAuthority, checkSeasonWrite, seasonGameTrackingRef, SeasonClosed } from '@/lib/server-season-access';
 import { calendarEventDate } from '@/lib/calendar-event-date';
 import {
   enforceUserRateLimit,
@@ -44,13 +45,13 @@ export async function POST(req: NextRequest) {
 
     const rateLimit = await enforceUserRateLimit(auth.uid, 'team-game-write', 30, 10 * 60 * 1000);
     if (rateLimit) return rateLimit;
-    const authority = await getTeamAuthority(teamId, auth.uid, auth.role);
+    const authority = await getSeasonAuthority(teamId, auth.uid, auth.role, req.headers, true, auth);
     if (!authority?.isStaff) {
       return NextResponse.json({ error: 'Only authorized squad staff can record final scores.' }, { status: 403 });
     }
 
     const result = myScore > opponentScore ? 'Win' : myScore < opponentScore ? 'Loss' : 'Tie';
-    const games = authority.teamRef.collection('games');
+    const games = authority.collection('games');
     const resolvedId =
       gameId ||
       createHash('sha256')
@@ -71,13 +72,23 @@ export async function POST(req: NextRequest) {
       updatedAt: new Date().toISOString(),
       updatedBy: auth.uid,
     };
-    await games.doc(resolvedId).set(
-      gameId ? payload : { ...payload, id: resolvedId, createdAt: new Date().toISOString() },
-      { merge: gameId !== null }
-    );
+    const saved = await adminDb.runTransaction(async tx => {
+      await checkSeasonWrite(tx, authority);
+      const resultRef = games.doc(resolvedId);
+      const previous = gameId ? await tx.get(resultRef) : null;
+      const linked = new Set([eventId, previous?.data()?.eventId].filter((id): id is string => typeof id === 'string' && ID_PATTERN.test(id)));
+      for (const id of linked) {
+        const sheet = await tx.get(seasonGameTrackingRef(teamId,authority.seasonId).collection('sheets').doc(id));
+        if (sheet.get('started')) return false;
+      }
+      tx.set(resultRef,gameId ? payload : { ...payload, id: resolvedId, createdAt: new Date().toISOString() },{merge:gameId !== null});
+      return true;
+    });
+    if (!saved) return NextResponse.json({error:'Open this game in Scorekeeper to correct its tracked score.'},{status:409});
 
     return NextResponse.json({ ok: true, gameId: resolvedId });
   } catch (error) {
+    if (error instanceof SeasonClosed) return NextResponse.json({error:error.message},{status:409});
     if (error instanceof RequestBodyError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

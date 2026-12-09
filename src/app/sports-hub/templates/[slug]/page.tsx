@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import SportScoresheet from '@/components/sports-hub/SportScoresheet';
+import { getSportScoresheet } from '@/lib/sport-scoresheets';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
@@ -815,6 +817,9 @@ export default function TemplatePage({ params }: { params: Promise<{ slug: strin
   const [copied, setCopied] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
+  const scoresheet = getSportScoresheet(slug);
+  if (scoresheet) return <SportScoresheet sheet={scoresheet} />;
+
   if (!config) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center">
@@ -872,7 +877,7 @@ export default function TemplatePage({ params }: { params: Promise<{ slug: strin
             <h1 className="text-2xl md:text-3xl font-black tracking-tighter leading-tight mb-2">{config.title}</h1>
             <p className="text-muted-foreground font-medium text-sm leading-relaxed">{config.description}</p>
             <div className="flex items-center gap-4 mt-3 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-              <span className="flex items-center gap-1"><Users className="h-3 w-3" />{config.useCount} coaches using this</span>
+              
               <span className="flex items-center gap-1"><Clock className="h-3 w-3" />View in browser, print anytime</span>
             </div>
           </div>

@@ -3,7 +3,7 @@
 import React, { useState, useCallback } from 'react';
 import { useTeam, FundraisingOpportunity } from '@/components/providers/team-provider';
 import { useCollection, useMemoFirebase, useAuth } from '@/firebase';
-import { collection, query, orderBy } from 'firebase/firestore';
+import { collection, query, orderBy } from '@/firebase/season-firestore';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/tooltip";
 import { DatePicker } from "@/components/ui/date-picker";
 import { getAuthToken, authHeader } from '@/lib/client-auth';
+import { isStoreDistribution } from '@/lib/app-distribution';
 
 export function FundraisingManager() {
   const { activeTeam, db, user, addFundraisingOpportunity, updateFundraisingOpportunity, deleteFundraisingOpportunity } = useTeam();
@@ -178,7 +179,7 @@ export function FundraisingManager() {
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-2">
         <div className="flex items-center gap-3">
           <DollarIcon className="h-5 w-5 text-primary" />
-          <h3 className="text-xl font-black uppercase tracking-tight text-foreground">Fundraising Tactical Manager</h3>
+          <h3 className="text-xl font-black uppercase tracking-tight text-foreground">Fundraising</h3>
         </div>
         <Button
           className="flex-1 sm:flex-none rounded-xl h-11 px-6 font-black uppercase text-[10px] shadow-lg shadow-primary/20"
@@ -263,7 +264,7 @@ export function FundraisingManager() {
               </div>
 
               {/* ── Stripe Donation Link section ── */}
-              <div className="pt-2 border-t border-dashed space-y-3">
+              {!isStoreDistribution && <div className="pt-2 border-t border-dashed space-y-3">
                 {hasStripeLink ? (
                   <>
                     <div className="flex items-center justify-between">
@@ -328,7 +329,7 @@ export function FundraisingManager() {
                     )}
                   </Button>
                 )}
-              </div>
+              </div>}
             </Card>
           );
         })}
@@ -343,8 +344,8 @@ export function FundraisingManager() {
       {/* Create / Edit Dialog */}
       <Dialog open={isFormOpen} onOpenChange={o => { if (!isProcessing) { setIsFormOpen(o); if (!o) { setEditingCampaign(null); resetForm(); } } }}>
         <DialogContent className="rounded-[3.5rem] sm:max-w-xl p-0 border-none shadow-2xl overflow-hidden bg-white text-foreground">
-          <DialogTitle className="sr-only">Campaign Deployment Protocol</DialogTitle>
-          <div className="h-2 bg-primary w-full" />
+          <DialogTitle className="sr-only">Campaign setup</DialogTitle>
+
           <div className="p-8 lg:p-12 space-y-8 overflow-y-auto max-h-[90vh] custom-scrollbar">
             <DialogHeader>
               <div className="flex items-center gap-4 mb-2">
@@ -394,7 +395,7 @@ export function FundraisingManager() {
               </div>
 
               <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase ml-1">Mission Narrative</Label>
+                <Label className="text-[10px] font-black uppercase ml-1">Description</Label>
                 <Textarea
                   placeholder="Explain why the squad needs these funds..."
                   value={form.description ?? ''}
@@ -403,7 +404,7 @@ export function FundraisingManager() {
                 />
               </div>
 
-              <div className="space-y-4">
+              {!isStoreDistribution && <div className="space-y-4">
                 <div className="flex items-center gap-2">
                   <LinkIcon className="h-4 w-4 text-primary" />
                   <Label className="text-[10px] font-black uppercase tracking-widest">External Links & Details</Label>
@@ -426,12 +427,12 @@ export function FundraisingManager() {
                     className="h-12 border-2 rounded-xl text-[10px] font-bold"
                   />
                 </div>
-              </div>
+              </div>}
             </div>
 
             <DialogFooter>
               <Button
-                className="w-full h-16 rounded-[2rem] text-lg font-black bg-black text-white hover:bg-primary transition-all shadow-xl border-none"
+                className="w-full h-16 rounded-4xl text-lg font-black bg-black text-white hover:bg-primary transition-all shadow-xl border-none"
                 onClick={handleSubmit}
                 disabled={isProcessing || !form.title || !form.goalAmount}
               >

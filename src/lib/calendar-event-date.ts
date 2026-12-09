@@ -6,6 +6,10 @@ import { format, isValid, startOfDay } from 'date-fns';
  * calculations where it would make the entire Calendar fail to render.
  */
 export function calendarEventDate(value: unknown): Date | null {
+  if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
+    const instant = value.toDate();
+    return instant instanceof Date && isValid(instant) ? instant : null;
+  }
   if (value instanceof Date) return isValid(value) ? value : null;
   if (typeof value !== 'string') return null;
   if (/^\d{4}-\d{2}-\d{2}T/.test(value)) {
@@ -59,4 +63,25 @@ export function calendarEventIsUpcoming(
   const scheduledMinutes = clockMinutes(event.startTime);
   if (scheduledMinutes === null) return true;
   return scheduledMinutes > reference.getHours() * 60 + reference.getMinutes();
+}
+
+export function calendarEventIsComplete(event: {
+  date: unknown; endDate?: unknown; startTime?: unknown; endTime?: unknown;
+  durationMinutes?: number; isCompleted?: boolean;
+}, now: Date): boolean {
+  if (event.isCompleted) return true;
+  const start = calendarEventDate(event.date);
+  const end = calendarEventDate(event.endDate || event.date);
+  if (!start || !end) return false;
+  const sameDay = start.toDateString() === end.toDateString();
+  const startMinute = clockMinutes(event.startTime);
+  const endMinute = clockMinutes(event.endTime);
+  const finish = new Date(end);
+  let minute = endMinute ?? 1440;
+  if (sameDay && startMinute !== null) {
+    if (endMinute !== null && endMinute <= startMinute) minute += 1440;
+    if (endMinute === null) minute = startMinute + (event.durationMinutes || 60);
+  }
+  finish.setHours(0, minute, 0, 0);
+  return now >= finish;
 }

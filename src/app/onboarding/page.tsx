@@ -1,5 +1,6 @@
 "use client";
 
+import { StarterNewsletterSignup, enrollStarterNewsletter } from '@/components/starter-newsletter-signup';
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { doc, getDoc, writeBatch } from 'firebase/firestore';
@@ -11,6 +12,8 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import BrandLogo from '@/components/BrandLogo';
 import { toast } from '@/hooks/use-toast';
+import { APP_DISTRIBUTION, isStoreDistribution, safeReturnPath } from '@/lib/app-distribution';
+import { onboardingDestinationForRole } from '@/lib/store-signup-policy';
 
 const ROLES = [
   { value: 'adult_player', label: 'Player', destination: '/teams/join' },
@@ -20,27 +23,44 @@ const ROLES = [
   { value: 'league_creator', label: 'League organizer', destination: '/competition' },
 ] as const;
 
+function takeReturnPath(fallback: string) {
+  const path = sessionStorage.getItem('squad_return_path');
+  sessionStorage.removeItem('squad_return_path');
+  return safeReturnPath(path || fallback, APP_DISTRIBUTION);
+}
+
 export default function OnboardingPage() {
   const { user, isUserLoading } = useUser();
   const db = useFirestore();
   const router = useRouter();
+  const [newsletter, setNewsletter] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState<(typeof ROLES)[number]['value']>('adult_player');
   const [saving, setSaving] = useState(false);
 
+  const [missingUid, setMissingUid] = useState("");
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+
   useEffect(() => {
+    let active = true;
+    setMissingUid("");
+    setLookupFailed(false);
     if (!isUserLoading && !user) router.replace('/login');
     if (user?.displayName) setName(current => current || user.displayName || '');
     if (user && db) {
       getDoc(doc(db, 'users', user.uid)).then(snapshot => {
-        if (snapshot.exists()) router.replace('/dashboard');
-      }).catch(() => undefined);
+        if (!active) return;
+        if (snapshot.exists()) router.replace(takeReturnPath('/dashboard'));
+        else setMissingUid(user.uid);
+      }).catch(() => { if (active) setLookupFailed(true); });
     }
-  }, [db, isUserLoading, router, user]);
+    return () => { active = false; };
+  }, [db, isUserLoading, router, user, attempt]);
 
   const completeProfile = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!user || !db) return;
+    if (!user || !db || user.uid !== missingUid) return;
     const fullName = name.trim().replace(/\s+/g, ' ');
     if (!fullName || fullName.length > 120) {
       toast({ title: 'Valid name required', description: 'Enter a name between 1 and 120 characters.', variant: 'destructive' });
@@ -55,7 +75,7 @@ export default function OnboardingPage() {
         fullName,
         email: String(user.email || '').trim().toLowerCase(),
         role,
-        notificationsEnabled: false,
+        notificationInvitationPending: true, notificationsEnabled: false,
         upcomingEventNotificationsEnabled: false,
         createdAt: new Date().toISOString(),
         avatarUrl: user.photoURL || `https://picsum.photos/seed/${user.uid}/150/150`,
@@ -74,15 +94,17 @@ export default function OnboardingPage() {
         });
       }
       await batch.commit();
-      const destination = ROLES.find(option => option.value === role)?.destination || '/dashboard';
-      router.replace(destination);
+      if (newsletter && user.email) await enrollStarterNewsletter(user.email, fullName);
+      const destination = onboardingDestinationForRole(role, APP_DISTRIBUTION);
+      router.replace(takeReturnPath(destination));
     } catch {
       toast({ title: 'Profile setup failed', description: 'Your profile could not be created. Please try again.', variant: 'destructive' });
       setSaving(false);
     }
   };
 
-  if (isUserLoading || !user) {
+  if (lookupFailed) return <main className="p-8 text-center space-y-4"><p>We couldn’t load your profile. Check your connection and try again.</p><Button onClick={() => retry(n => n + 1)}>Try again</Button></main>;
+  if (isUserLoading || !user || user.uid !== missingUid) {
     return <main className="min-h-screen grid place-items-center"><Loader2 className="h-8 w-8 animate-spin" aria-label="Loading account" /></main>;
   }
 
@@ -92,7 +114,11 @@ export default function OnboardingPage() {
         <BrandLogo variant="light-background" className="h-12 w-40" priority />
         <div>
           <h1 className="text-3xl font-black uppercase">Complete your profile</h1>
-          <p className="text-sm text-muted-foreground mt-2">Choose the role that determines your starting workspace and permissions.</p>
+          <p className="text-sm text-muted-foreground mt-2">
+            {isStoreDistribution
+              ? 'Create a free profile. Roles organize your starting view; team and organization permissions still require existing access or an invitation.'
+              : 'Choose your starting workspace. Team and organization access depend on your membership.'}
+          </p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="onboarding-name">Full name</Label>
@@ -109,6 +135,7 @@ export default function OnboardingPage() {
             ))}
           </RadioGroup>
         </fieldset>
+        {user.email && <StarterNewsletterSignup checked={newsletter} onChange={setNewsletter} />}
         <Button type="submit" className="w-full" disabled={saving}>
           {saving && <Loader2 className="h-4 w-4 animate-spin" />}
           Continue

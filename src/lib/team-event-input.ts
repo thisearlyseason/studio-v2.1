@@ -1,3 +1,4 @@
+import {arrivalOptions} from './arrival-time';
 import { normalizeTeamEventInterval } from './team-event-interval';
 
 function cleanCalendarDate(value: unknown): string | null {
@@ -17,10 +18,18 @@ function clockMinutes(value: unknown): number | null {
 
 /** Server-side validation shared by create, update, and series mutations. */
 export function validateTeamEventInput(value: Record<string, unknown>): void {
+  if (value.arrivalMinutes !== undefined && value.arrivalMinutes !== 0 && (!arrivalOptions.some(n=>n===value.arrivalMinutes) || !['game','practice'].includes(String(value.eventType)))) throw new Error('Choose a valid arrival time for a game or practice.');
+  if (value.jerseyInstructions !== undefined &&
+      (typeof value.jerseyInstructions !== 'string' || value.jerseyInstructions.length > 200)) {
+    throw new Error('Jersey instructions must be text of 200 characters or fewer.');
+  }
   const title = typeof value.title === 'string' ? value.title.trim() : '';
   if (!title || title.length > 200) throw new Error('A valid event title is required.');
   const date = cleanCalendarDate(value.date);
-  if (!date || !normalizeTeamEventInterval(value)) throw new Error('A valid event date and time are required.');
+  const startTime = value.startTime ?? value.time;
+  const timePending = startTime === undefined || startTime === '';
+  if (timePending && value.endTime) throw new Error('Set a start time before setting an end time.');
+  if (!date || (!timePending && !normalizeTeamEventInterval(value))) throw new Error('A valid event date and time are required.');
   if (value.endDate === undefined) return;
   const endDate = cleanCalendarDate(value.endDate);
   if (!endDate || endDate < date) throw new Error('A valid event end date is required.');
@@ -29,7 +38,5 @@ export function validateTeamEventInput(value: Record<string, unknown>): void {
   if (endDate === date && start !== null && end !== null && end <= start) {
     throw new Error('An event end time must follow its start time on the same day.');
   }
-  if (endDate > date && endDate !== new Date(new Date(`${date}T00:00:00.000Z`).getTime() + 86_400_000).toISOString().slice(0, 10)) {
-    throw new Error('An event may not span more than one day.');
-  }
+
 }
