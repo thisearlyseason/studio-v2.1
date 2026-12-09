@@ -26,3 +26,28 @@ test('an equipment grant is team-specific, cannot be self-assigned, and stops au
  await assertFails(write('teams/a/equipment/item'));
  }finally{await env.cleanup();}
 });
+
+test('each duty authorizes only its own database operations, and no duty can edit grants or game records directly',async()=>{
+ const env=await initializeTestEnvironment({projectId:'demo-duty-matrix',firestore:{rules:readFileSync('firestore.rules','utf8')}});
+ try{
+ const admin=fn=>env.withSecurityRulesDisabled(ctx=>fn(ctx.firestore()));
+ const team='matrix',path='teams/'+team+'/',grant='teamRoleAssignments/'+team+'/seasons/original/grants/parent';
+ await admin(async db=>{
+ await setDoc(doc(db,'users/parent'),{role:'parent'});
+ await setDoc(doc(db,path.slice(0,-1)),{ownerUserId:'owner',isPro:true});
+ await setDoc(doc(db,path+'members/parent'),{userId:'parent',position:'Parent',role:'Member'});
+ await setDoc(doc(db,path+'fundraising/campaign'),{title:'Original',finances:{}});
+ });
+ const db=env.authenticatedContext('parent',{email_verified:true}).firestore();
+ for(const role of ['none','scorekeeper','payments','equipment','volunteers','fundraising','revoked']){
+ await admin(async db=>{if(role==='none'||role==='revoked')await deleteDoc(doc(db,grant));else await setDoc(doc(db,grant),{memberId:'parent',roles:{[role]:true}})});
+ for(const [duty,target] of [['equipment','equipment/item'],['volunteers','volunteers/shift'],['fundraising','fundraising/campaign']]){
+ const op=setDoc(doc(db,path+target),{title:role},{merge:true});
+ if(duty===role)await assertSucceeds(op);else await assertFails(op);
+ }
+ await assertFails(setDoc(doc(db,grant),{roles:{payments:true}},{merge:true}));
+ await assertFails(setDoc(doc(db,'teamGameTracking/matrix/sheets/game'),{score:1}));
+ await assertFails(setDoc(doc(db,path+'householdPayments/item'),{status:'paid'}));
+ }
+ }finally{await env.cleanup();}
+});

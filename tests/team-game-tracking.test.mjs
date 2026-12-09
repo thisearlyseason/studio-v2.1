@@ -123,7 +123,7 @@ test('keeper roles, frozen definitions, corrections and profile/export agreement
     '@/lib/team-membership-security': { isActiveTeamMembership: () => true },
     '@/lib/staff-position': { hasStaffRole: (d) => d.position === 'Coach' },
     '@/lib/team-roles': load('src/lib/team-roles.ts',{}),
-    '@/lib/server-team-roles': { delegatedRole: async () => false },
+    '@/lib/server-team-roles': load('src/lib/server-team-roles.ts',{'@/lib/firebase-admin':{adminDb:db},'@/lib/team-roles':load('src/lib/team-roles.ts',{})}),
     '@/lib/server-season-access': {
       SeasonClosed: class extends Error {},
       checkSeasonWrite: async () => {},
@@ -132,7 +132,8 @@ test('keeper roles, frozen definitions, corrections and profile/export agreement
         isStaff: uid === 'coach',
         seasonId:'original',
         collection: name => db.collection('teams').doc('home').collection(name),
-        member: {},
+        status:'current',stableTeamRef:db.collection('teams').doc('home'),
+        member:{data:data.get(team+'/members/'+uid),ref:db.collection('teams').doc('home').collection('members').doc(uid)},
         teamData: { sport: 'basketball' },
       }),
     },
@@ -157,6 +158,14 @@ test('keeper roles, frozen definitions, corrections and profile/export agreement
     assert.equal(res.status, status, JSON.stringify(r));
     return r;
   }
+  put(team+'/events/duty-check',{eventType:'game',date:'2026-12-01',opponent:'Test'});
+  const grantPath='teamRoleAssignments/home/seasons/original/grants/scorer';
+  for(const role of ['equipment','payments','fundraising','volunteers','scorekeeper','revoked']){
+    put(grantPath,{memberId:'scorer',roles:{[role]:true}});
+    await call('scorer','score',{gameId:'duty-check',value:1},role==='scorekeeper'?200:403);
+  }
+  data.delete(grantPath);
+  data.delete('teamGameTracking/home/sheets/duty-check');
   put(team+'/events/score-only',{eventType:'game',sport:'Hockey',date:'2026-11-01',opponent:'Visitors'});
   await call('coach','finish',{gameId:'score-only',finalScore:1,finalOpponentScore:0,expectedStarted:false,expectedSequence:0});
   assert.equal(data.get('teamGameTracking/home')?.defaultSport,undefined);

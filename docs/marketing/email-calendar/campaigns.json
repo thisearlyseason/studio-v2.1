@@ -1,0 +1,2162 @@
+[
+  {
+    "id": "newsletter-2026-12-01",
+    "date": "2026-12-01",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Which entrance are we meeting at?",
+      "previewText": "Give visiting families a destination they can recognize when navigation ends at the wrong entrance.",
+      "title": "Which entrance are we meeting at?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Walk the route from the street to the bench. Write down the turn that a first-time visitor could miss. Include the venue address, entrance name, gathering point and arrival time in that order. Give the start time separately so nobody has to guess whether 9 a.m. means warm-up or kickoff."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "“Saturday at Civic Fields, 14 West Road. Use the library-side gate and meet at the blue bench by Field 3 at 8:30. Kickoff is at 9.” Ask a family new to the venue to describe where they would go. If they name a different gate, revise the message before sending it."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-write-an-away-game-arrival-message"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Before your next away game, send the meeting point to families and collect the travel waiver digitally with Squad Pro."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2026-12-08",
+    "date": "2026-12-08",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Give the clipboard a night off",
+      "previewText": "Think about the last form you collected",
+      "title": "Give the clipboard a night off",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Think about the last form you collected. Did it come back in a backpack, as a photo, or folded into a pocket at practice? Squad Pro gives your team a digital waiver families can sign. Start with the next form on your calendar and give families one place to complete it."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2026-12-15",
+    "date": "2026-12-15",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A simpler way to collect the next team fee",
+      "previewText": "When you announce a team fee, the next question is usually “Where do I send it?” With Squad Pro, your team can collect dues through Stripe Connect",
+      "title": "A simpler way to collect the next team fee",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "When you announce a team fee, the next question is usually “Where do I send it?” With Squad Pro, your team can collect dues through Stripe Connect. Put the amount, purpose and due date in the same message as the payment instructions. Families know what they’re paying for, and the treasurer has a clearer starting point."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-01-05",
+    "date": "2027-01-05",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Half a gym, one good passing drill",
+      "previewText": "Keep the main learning goal when a shared court changes the space available.",
+      "title": "Half a gym, one good passing drill",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Sketch the boundary and leave a buffer along the dividing line. Identify the part of your original drill that needs a full court. Keep the decision players were practising and shrink the number of participants in each repetition. Put waiting players behind the starting point, clear of the action."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "For a basketball session on passing out of pressure, replace a full-court break with three attackers and two defenders inside the half court. Award a point for finding the open receiver. After three possessions, rotate defenders and ask which passing angle opened first."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-split-a-practice-when-only-half-the-gym-is-available"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Running several practice groups? Squad Pro lets one team collect facility dues through Stripe Connect, so families have a clear way to pay for their share of court time."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-01-12",
+    "date": "2027-01-12",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Eight teams, seven games, one bracket",
+      "previewText": "An eight-team knockout starts with four games",
+      "title": "Eight teams, seven games, one bracket",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "An eight-team knockout starts with four games. After that opening round, a volunteer has four winners to place while everyone asks where to play next. Squad Pro includes auto-brackets for running the competition. Look at the tournament tools before you assign someone to redraw round two."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-01-19",
+    "date": "2027-01-19",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Which form is still missing?",
+      "previewText": "Picture a family arriving just before warm-up",
+      "title": "Which form is still missing?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Picture a family arriving just before warm-up. A digital signature record gives the team manager somewhere to check before reaching for a spare form. If signed paperwork regularly follows you to the field, take a look at the digital waivers included with Squad Pro."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-02-02",
+    "date": "2027-02-02",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "What the next scorekeeper needs to know",
+      "previewText": "Give the incoming scorer enough context to resume the right game on the right sheet.",
+      "title": "What the next scorekeeper needs to know",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Arrange the next blank sheet, current working sheet and completed results in separate places. During a scheduled stoppage, identify the game number and read back the displayed score together. Ask the outgoing scorer to identify anything awaiting the official’s confirmation."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "A sheet marked Court 2 could belong to either semifinal. Add the division, opponents and scheduled start before play. At handover, the new volunteer repeats those identifiers and points to where the signed sheet goes. Keep any disputed entry attached for the tournament desk."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-hand-over-a-tournament-score-table-between-shifts"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Once the scorer confirms a result, Squad Pro’s auto-brackets can carry the winner into the next round."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-02-09",
+    "date": "2027-02-09",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Give the treasurer a clearer dues message",
+      "previewText": "Try this wording for your next collection",
+      "title": "Give the treasurer a clearer dues message",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Try this wording for your next collection. “Our team dues cover the venue booking. Please pay by Friday so we can confirm the date.” Squad Pro adds dues collection through Stripe Connect, so the person writing that message can also give families a direct way to pay. Processing fees are separate."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-02-16",
+    "date": "2027-02-16",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A next step after printing your bracket",
+      "previewText": "The free generator is handy when you want a bracket to tape to the wall",
+      "title": "A next step after printing your bracket",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "The free generator is handy when you want a bracket to tape to the wall. When your staff also need to run the event and advance teams from recorded results, Squad Pro adds tournament management and auto-brackets. Use your next event’s format to decide whether the upgrade fits."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-03-02",
+    "date": "2027-03-02",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Who has a ride home after the game?",
+      "previewText": "Match each ride to a driver, a meeting point and a confirmed return plan.",
+      "title": "Who has a ride home after the game?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Ask families privately which journeys they can cover under the club’s transport policy. Track outbound and return seats separately. Give each driver only the details for their agreed passengers. Have the organizer confirm changes directly with the affected families before departure."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "A parent offers three seats to the rink and leaves after the first game. Enter three outbound seats and zero for the return. If one athlete still needs a ride home, keep that leg visibly open until the family and return driver both acknowledge the arrangement."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-build-a-youth-team-carpool-pickup-list"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Keep ride arrangements private and collect your team’s trip waiver digitally with Squad Pro."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-03-09",
+    "date": "2027-03-09",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "One team getting bigger?",
+      "previewText": "If one roster has grown, count the teams you actually manage before choosing a subscription",
+      "title": "One team getting bigger?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "If one roster has grown, count the teams you actually manage before choosing a subscription. Squad Pro covers one Pro team and includes digital waivers and team dues. A second age group with its own coaches and paperwork is a different decision. The plan comparison lays out both options."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-03-16",
+    "date": "2027-03-16",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "When a family joins after registration night",
+      "previewText": "A new player can miss the meeting where everyone else signed the season waiver",
+      "title": "When a family joins after registration night",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A new player can miss the meeting where everyone else signed the season waiver. With Squad Pro, you can point that family to a digital waiver for signature. Add that step to your welcome message alongside the first practice time, meeting spot and coach’s name."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-04-06",
+    "date": "2027-04-06",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Close the loop on jersey returns",
+      "previewText": "Close the season with a list that distinguishes missing uniforms from items still being washed.",
+      "title": "Close the loop on jersey returns",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Start with the issue list and record the uniform number, size and piece for each return. Check the number on the garment while the family is present. Separate items needing repair so the next manager can see how many sets are actually ready to issue."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If number 12 returns a shirt and keeps the shorts for a final tournament, mark each piece separately. Agree on a return date for the shorts and send a private reminder naming that piece. Count the physical ready-to-issue pile against the ledger before storage."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-reconcile-team-jersey-returns"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "When the next uniform order opens, Squad Pro gives your team an online way to collect dues through Stripe Connect."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-04-13",
+    "date": "2027-04-13",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Make tournament handovers easier",
+      "previewText": "One volunteer finishes the quarterfinals",
+      "title": "Make tournament handovers easier",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "One volunteer finishes the quarterfinals. Another takes over for the semis. Give both the same instruction about who confirms the score before the winner advances. Squad Pro’s auto-brackets give the volunteers a shared competition to work from during that change of shift."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-04-20",
+    "date": "2027-04-20",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Put the team fee in context",
+      "previewText": "Families can make sense of a fee when they know what it buys",
+      "title": "Put the team fee in context",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Families can make sense of a fee when they know what it buys. Spell out the court rental, officials or event entry it covers. If you also want to collect that payment online, Squad Pro supports dues through Stripe Connect. Compare the subscription and processing costs against your next collection."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-05-04",
+    "date": "2027-05-04",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Leave your substitute coach one good page",
+      "previewText": "Give a covering coach one session they can run with the space, people and equipment available.",
+      "title": "Leave your substitute coach one good page",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Write the session goal in one sentence and list the activities in order with approximate finish times. Name the adult responsible for attendance and the facility contact. Include the club’s approved route for essential private information. Leave a shorter final activity in case setup runs long."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "For a passing session, ask the substitute to look for players checking over their shoulder before receiving. Leave one question for the handback: “During which activity did players start looking before the pass?” Their observation helps you choose the next practice."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-brief-a-substitute-coach-for-one-practice"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Give your substitute coach the practice brief and leave the signature checks with your manager. Squad Pro puts signed team waivers in one place."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-05-11",
+    "date": "2027-05-11",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Your club’s second team needs its own space",
+      "previewText": "Two teams can share a crest and still need different waivers, dues and staff",
+      "title": "Your club’s second team needs its own space",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Two teams can share a crest and still need different waivers, dues and staff. If another age group is joining your club, look at Elite Teams. It includes eight Pro team workspaces, giving each squad its own home while the club organizes staff roles."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-05-18",
+    "date": "2027-05-18",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Before the first whistle, check signatures",
+      "previewText": "At check-in, give one staff member the job of verifying the paperwork and another the job of directing families to warm-up",
+      "title": "Before the first whistle, check signatures",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "At check-in, give one staff member the job of verifying the paperwork and another the job of directing families to warm-up. Squad Pro’s digital waivers and signatures support the first job. See the single-team plan if paper forms are slowing that line."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-06-01",
+    "date": "2027-06-01",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Two courts, one building, clearer signs",
+      "previewText": "Make the court name on the draw match what a visitor sees at the door.",
+      "title": "Two courts, one building, clearer signs",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Choose one naming scheme before printing schedules. Follow the visitor’s route from parking to entrance to court and place a direction at every fork. Where permanent venue labels differ from the draw, show both names together at the entrance and the scorer’s table."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If the venue calls a space East Gym and the draw calls it Court 4, print “Court 4 · East Gym” on both signs. Hand the draw to someone outside the organizing group and ask them to find the 10 a.m. match without verbal directions."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-label-tournament-courts-at-a-shared-venue"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Once visiting teams can find their courts, help them follow the draw. Squad Pro includes auto-brackets for tournament organizers."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-06-08",
+    "date": "2027-06-08",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "What does your scorekeeper do after the final score?",
+      "previewText": "Write down the handoff from the scorekeeper to the bracket desk",
+      "title": "What does your scorekeeper do after the final score?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Write down the handoff from the scorekeeper to the bracket desk. If someone has to copy each winner onto a new sheet, an auto-bracket could remove a step. Squad Pro includes that tool for organizers running an elimination event."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-06-15",
+    "date": "2027-06-15",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Plan dues around one clear deadline",
+      "previewText": "Start with the day your venue deposit is due and work backward to a family payment date",
+      "title": "Plan dues around one clear deadline",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Start with the day your venue deposit is due and work backward to a family payment date. Squad Pro lets teams collect dues through Stripe Connect. Pair the payment instructions with your deadline so families have both details when they open the message."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-07-06",
+    "date": "2027-07-06",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Make picture-day pickup easier",
+      "previewText": "Keep photo attendance, package orders and family permissions on separate lists.",
+      "title": "Make picture-day pickup easier",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Confirm with the photographer which fields they need and who handles payment. Give families the booking deadline, meeting point and a way to correct an order privately. Keep an athlete’s attendance separate from permission to publish their picture."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "A family may want a printed portrait while declining public posting. Record the order with the photographer and check the club’s permission record before sharing a team image. On picture day, assign one adult to check arrivals while the photographer handles package questions."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-collect-team-picture-day-orders"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Planning your next team collection? Squad Pro supports dues through Stripe Connect so families can pay online."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-07-13",
+    "date": "2027-07-13",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A plan for the person running several divisions",
+      "previewText": "A league director often needs to see the competition across several teams",
+      "title": "A plan for the person running several divisions",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A league director often needs to see the competition across several teams. Elite League includes 18 Pro teams and league reporting. If your next season involves multiple divisions, compare that workspace with the single-team Squad Pro option before choosing a plan."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-07-20",
+    "date": "2027-07-20",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Less paperwork at the welcome table",
+      "previewText": "Set aside a moment before the first session to tell families what they’re signing and whom to ask about the form",
+      "title": "Less paperwork at the welcome table",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Set aside a moment before the first session to tell families what they’re signing and whom to ask about the form. With Squad Pro, families can complete digital waivers, giving staff a signature record they can refer back to. The plan comparison shows what’s included for one team."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-08-03",
+    "date": "2027-08-03",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Three stations that keep practice moving",
+      "previewText": "Give each group a predictable route and each station a clear finish signal.",
+      "title": "Three stations that keep practice moving",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Draw the stations in the order groups will visit. Count the equipment each needs at the same time. Show athletes the rotation before the first repetition and leave transition time between rounds. If one station has a queue, split its task into pairs."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "With 15 athletes and three stations, start five at each. For a catching station with two balls, use two pairs and a rotating observer who watches hand position. Change observers after each short round so the fifth athlete gets regular turns."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-plan-a-three-station-practice-rotation"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "If shared gym time comes with a team fee, Squad Pro helps you collect dues online through Stripe Connect."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-08-10",
+    "date": "2027-08-10",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "When a semifinal ends on the other court",
+      "previewText": "A coach waiting for the next opponent needs a confirmed result",
+      "title": "When a semifinal ends on the other court",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A coach waiting for the next opponent needs a confirmed result. With Squad Pro, an organizer can record the result and use the auto-bracket to advance the winner. Agree ahead of time who confirms disputed scores so both courts work from the same decision."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-08-17",
+    "date": "2027-08-17",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Give your next treasurer a better handoff",
+      "previewText": "A new treasurer needs three details about dues: what the fee covers, when it is due and how families pay",
+      "title": "Give your next treasurer a better handoff",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A new treasurer needs three details about dues: what the fee covers, when it is due and how families pay. With Squad Pro, the payment step can run through Stripe Connect. Walk the next volunteer through one collection together before you hand over the role."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-09-07",
+    "date": "2027-09-07",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Who has the spare equipment bag?",
+      "previewText": "Keep track of the bag, its contents and the person receiving it back.",
+      "title": "Who has the spare equipment bag?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Inventory the contents with the borrower before the bag leaves. Record quantities and visible wear, the event where the kit will be used and the agreed return location. Put a copy of the packing list inside the bag so another volunteer can repack it."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "A bag with ten pinnies goes out on Friday and eight come back on Monday. Count against the signed-out quantity before merging it with team stock. Ask the event lead to check the last station and record the two outstanding items against that loan."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-manage-a-team-equipment-loan-for-one-weekend"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "If your club requires a signed form before equipment goes home, Squad Pro can collect that signature digitally."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-09-14",
+    "date": "2027-09-14",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Which paid plan fits a school program?",
+      "previewText": "If an athletic director oversees teams across several sports, count the teams and the staff who need a workspace",
+      "title": "Which paid plan fits a school program?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "If an athletic director oversees teams across several sports, count the teams and the staff who need a workspace. The school plan includes 15 Pro teams and an athletic director hub. Compare the school option with the other plans using the teams you expect to field next season."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-09-21",
+    "date": "2027-09-21",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Bring one less folder on the road",
+      "previewText": "Before a trip, a team manager often gets the question “Did you get our signed form?” Digital waivers in Squad Pro give the manager a record to check",
+      "title": "Bring one less folder on the road",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Before a trip, a team manager often gets the question “Did you get our signed form?” Digital waivers in Squad Pro give the manager a record to check. If you’re planning an away event, try mapping the waiver step from the family’s inbox to your departure checklist."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-10-05",
+    "date": "2027-10-05",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Give lost gear a home base",
+      "previewText": "Use a simple intake log so volunteers can return belongings across shift changes.",
+      "title": "Give lost gear a home base",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Choose a visible collection point and a secure place for valuables. Log when and where an item was found and give it a reference number. Publicize the location of the desk and ask claimants to describe a distinguishing detail privately."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "Two similar black warm-up jackets arrive after the final. Keep their reference numbers separate and note the court where each was found. Ask the claimant about the size or inner label. At closing, hand the log and remaining items to the named venue contact."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-organize-a-tournament-lost-and-found-desk"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Give volunteers one less desk job on tournament day. Squad Pro includes auto-brackets so organizers can advance winners from recorded results."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-10-12",
+    "date": "2027-10-12",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A tournament desk with fewer handwritten updates",
+      "previewText": "When two games end together, it’s easy to copy a winner into the wrong box",
+      "title": "A tournament desk with fewer handwritten updates",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "When two games end together, it’s easy to copy a winner into the wrong box. Squad Pro includes auto-brackets that use recorded results. Have your desk volunteer confirm the court and game number before recording each score, then check the next matchup."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-10-19",
+    "date": "2027-10-19",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Collect the fee where you explain it",
+      "previewText": "For the next team collection, write a short note with the purpose, amount and date first",
+      "title": "Collect the fee where you explain it",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "For the next team collection, write a short note with the purpose, amount and date first. If you’d like to add an online payment option, Squad Pro includes dues through Stripe Connect. Review the plan and separate processing fees before setting the amount you ask families to pay."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-11-02",
+    "date": "2027-11-02",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "A first message for a midseason family",
+      "previewText": "Help a new family reach its first session with the same information returning families already know.",
+      "title": "A first message for a midseason family",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Start with the next session, what to bring and who will greet the athlete. Explain where future schedule changes appear and how to report an absence. Save the season archive for later. Invite a private reply about anything the family needs to participate."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "“Meet Jo at the side entrance at 5:40 on Tuesday. Bring indoor shoes and a water bottle. Our team calendar has the next three practices.” Ask Jo to check in after the session and show the family how to find the following event themselves."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-write-the-first-message-to-a-midseason-team-family"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Welcome a midseason family with a clear signing step. Squad Pro lets families complete team waivers digitally."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-11-09",
+    "date": "2027-11-09",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A season review for your team manager",
+      "previewText": "Which job followed you home most often this season: collecting signatures, collecting dues or updating a tournament bracket? Squad Pro covers all three for one team",
+      "title": "A season review for your team manager",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Which job followed you home most often this season: collecting signatures, collecting dues or updating a tournament bracket? Squad Pro covers all three for one team. Pick the task you’d most like to simplify and compare that feature with your current Starter setup."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-11-16",
+    "date": "2027-11-16",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Give your club’s staff a home for each squad",
+      "previewText": "If three coaches are running three rosters, one shared conversation can get busy quickly",
+      "title": "Give your club’s staff a home for each squad",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "If three coaches are running three rosters, one shared conversation can get busy quickly. Elite Teams includes eight Pro teams and club staff roles. Each team can use Pro tools such as digital waivers while organizers manage the club across squads."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2027-12-07",
+    "date": "2027-12-07",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "A job for the player watching from the bench",
+      "previewText": "Help an athlete follow a specific game decision and discuss it during a substitution.",
+      "title": "A job for the player watching from the bench",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Choose one cue the athlete can see from the bench. Show an example on the first possession and agree on how to record it. Keep the task short enough that the athlete can still follow substitutions and listen to instructions."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "During a volleyball set, ask a player to watch where the opponent’s deep serves land for five rallies. At the next break, have them point to the most common landing area. Ask what starting position they would try if they were receiving the next serve."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-give-a-bench-player-an-observation-task"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Planning a team event around the next game? Squad Pro adds digital waivers so the team manager can track signatures ahead of game day."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-12-14",
+    "date": "2027-12-14",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Make a waiver part of the first-week routine",
+      "previewText": "Try putting the waiver step between the welcome message and the first practice reminder",
+      "title": "Make a waiver part of the first-week routine",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Try putting the waiver step between the welcome message and the first practice reminder. With Squad Pro, families can sign digitally. Tell them which form to expect, when you need it and who can answer questions before they sign."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2027-12-21",
+    "date": "2027-12-21",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Would auto-brackets help at your next invitational?",
+      "previewText": "Sketch the last hour of your invitational",
+      "title": "Would auto-brackets help at your next invitational?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Sketch the last hour of your invitational. How many games finish, who records each score, and who needs to know the final pairing? If several people are passing the result from desk to desk, take a look at Squad Pro’s auto-brackets."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-01-04",
+    "date": "2028-01-04",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "When two siblings finish at the same time",
+      "previewText": "Map the handoff when two children finish at different venues.",
+      "title": "When two siblings finish at the same time",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Write each child’s arrival and expected release as separate events. Add travel and parking time between venues. Assign an approved adult to each handoff and confirm where that adult will wait. Decide who contacts the other adult if a game runs into extra time."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If the rink game ends at 11 and warm-up across town starts at 11:10, one driver cannot reliably cover both. Arrange the second arrival in advance. Share the confirmed plan privately with the adults involved and update the team contact if pickup details change."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-plan-sibling-pickups-on-overlapping-game-days"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Before two teams head out on different trips, get each family the right form. Squad Pro gives your team a digital waiver workflow."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-01-11",
+    "date": "2028-01-11",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "One payment example for team night",
+      "previewText": "Spring team dues cover our shared practice space",
+      "title": "One payment example for team night",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "“Spring team dues cover our shared practice space. Please use the team payment link by March 10.” A specific message gives families something they can act on. Squad Pro adds online dues through Stripe Connect when your team is ready to collect that way."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-01-18",
+    "date": "2028-01-18",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A paid plan for a single roster",
+      "previewText": "One competitive team can have plenty to organize",
+      "title": "A paid plan for a single roster",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "One competitive team can have plenty to organize. Squad Pro brings digital waivers, dues collection and auto-brackets to one team workspace. If one of those jobs is coming up this month, the comparison page shows the single-team option alongside Starter."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-02-01",
+    "date": "2028-02-01",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Keep the check-in line moving",
+      "previewText": "Separate quick arrivals from questions that need a longer conversation.",
+      "title": "Keep the check-in line moving",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Before opening, sort the team list by division and team name. Put the required items on a sign people can read while waiting. Give the check-in volunteer a second contact for exceptions so a missing item can be addressed without holding the entire queue."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "A coach arrives with a team listed under its club name and a missing confirmation. Mark the team present, direct the coach to the exception desk and let the authorized organizer decide eligibility. Record the outcome once so the court marshal receives the same answer."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-run-a-tournament-check-in-queue"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Move one task out of the tournament check-in line. With Squad Pro, families can sign team waivers before they arrive."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-02-08",
+    "date": "2028-02-08",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A clearer path from pool play to playoffs",
+      "previewText": "Before a tournament, publish how results determine seeding and who makes the final call on ties",
+      "title": "A clearer path from pool play to playoffs",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Before a tournament, publish how results determine seeding and who makes the final call on ties. Then decide how you’ll manage the knockout rounds. Squad Pro includes advanced tournament management and auto-brackets, giving the desk a way to run that part of the event."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-02-15",
+    "date": "2028-02-15",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Where did that signed waiver go?",
+      "previewText": "If you’ve ever searched a message thread for a photo of a form, consider moving the next waiver to a digital signature workflow",
+      "title": "Where did that signed waiver go?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "If you’ve ever searched a message thread for a photo of a form, consider moving the next waiver to a digital signature workflow. Squad Pro includes digital waivers for your team. Start by identifying the form families ask about most often."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-03-07",
+    "date": "2028-03-07",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "What to ask when a drill falls apart",
+      "previewText": "Identify what stopped repetitions before deciding whether to replace the activity.",
+      "title": "What to ask when a drill falls apart",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Immediately after practice, sketch the setup as players actually used it. Record where the first queue or misunderstanding appeared. Check the instruction, available space and equipment in turn. Choose one change for the next session so you can tell what made the difference."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If two passing lines both fed the same receiver, players may have waited because the route was unclear. Give each lane a separate target and run the same drill for two minutes. Compare touches per player and ask one athlete to explain the route."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-debrief-a-drill-that-broke-down"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "If the next practice block needs a venue deposit, Squad Pro supports team dues through Stripe Connect."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-03-14",
+    "date": "2028-03-14",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Deciding between a club and a league plan?",
+      "previewText": "Make a list of the teams your staff manage and the reports your organizers need",
+      "title": "Deciding between a club and a league plan?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Make a list of the teams your staff manage and the reports your organizers need. Elite Teams includes eight Pro teams and club staff roles. Elite League includes 18 Pro teams plus league tools and reporting. Compare the two using your actual season roster."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-03-21",
+    "date": "2028-03-21",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Make the payment step clear for new families",
+      "previewText": "A new family may understand the amount due and still be unsure how to pay",
+      "title": "Make the payment step clear for new families",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A new family may understand the amount due and still be unsure how to pay. Add the payment method and a contact for questions to the welcome note. With Squad Pro, teams can collect dues through Stripe Connect and point families to that online option."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-04-04",
+    "date": "2028-04-04",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Make it easy to swap a volunteer shift",
+      "previewText": "Transfer ownership of a shift without leaving two people expecting the other to attend.",
+      "title": "Make it easy to swap a volunteer shift",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Give every shift a date, time, role and check-in location. Ask the original volunteer to propose a replacement through the agreed channel. Have the organizer confirm any role requirements and update the master schedule once the replacement accepts."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "A Saturday door volunteer trades with a Sunday equipment helper. These are different jobs, so each person needs the instructions for the new role. Send each their new check-in details and ask the shift leads to read the updated names before opening."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-make-a-volunteer-shift-easy-to-swap"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "When volunteers swap score-table shifts, give the incoming scorer a bracket they can follow. Squad Pro includes auto-brackets for elimination events."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-04-11",
+    "date": "2028-04-11",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A bracket for the people working the event",
+      "previewText": "A paper bracket is a useful copy for the wall",
+      "title": "A bracket for the people working the event",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A paper bracket is a useful copy for the wall. At the tournament desk, someone still has to move winners into their next games. If your team is taking on that responsibility, Squad Pro includes auto-brackets for running the competition itself."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-04-18",
+    "date": "2028-04-18",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Before your next registration evening",
+      "previewText": "Walk through the sign-in table as if you were a new parent",
+      "title": "Before your next registration evening",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Walk through the sign-in table as if you were a new parent. Where would you find the waiver? Who could answer a question about it? Squad Pro lets your team collect digital signatures. Put the person responsible and the signing instructions together in your registration note."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-05-02",
+    "date": "2028-05-02",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "What belongs in a rain-delay update?",
+      "previewText": "Tell teams what has been decided and when the organizer will speak again.",
+      "title": "What belongs in a rain-delay update?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Identify the affected fields and games using their schedule labels. State the current decision from the designated official, where teams should look for further instructions and the time of the next update. Keep a visible timestamp so a forwarded screenshot can be recognized as older."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "“Updated 10:15. Games on Fields A and B are paused. Follow venue staff directions. The desk will post again at 10:45.” At 10:45 send an update even if the decision is still pending. When play resumes, list revised arrival and start times separately."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-publish-a-rain-delay-update-for-a-tournament"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "After a delay, teams still need to know who plays next. Squad Pro’s auto-brackets help organizers keep the draw current as results come in."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-05-09",
+    "date": "2028-05-09",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Give every age group its own waiver workflow",
+      "previewText": "Your U12 and U16 teams may have different forms and different staff collecting them",
+      "title": "Give every age group its own waiver workflow",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Your U12 and U16 teams may have different forms and different staff collecting them. Elite Teams includes separate Pro workspaces for up to eight teams. If your club has outgrown a single roster, compare its team capacity and staff roles with Squad Pro."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-05-16",
+    "date": "2028-05-16",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A better question before upgrading",
+      "previewText": "Ask your team manager which job they would hand off tomorrow",
+      "title": "A better question before upgrading",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Ask your team manager which job they would hand off tomorrow. If the answer is collecting team fees, look at Squad Pro’s Stripe Connect dues. If it’s chasing signatures, look at digital waivers. Choose the feature that solves a job already on the calendar."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-06-06",
+    "date": "2028-06-06",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Hand the manager’s job to the next volunteer",
+      "previewText": "Give the incoming manager the information needed for the next deadline first.",
+      "title": "Hand the manager’s job to the next volunteer",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Start with a calendar of commitments already made. For each item list the due date, owner, contact and location of the working file. Use the club’s process for transferring access. Arrange a short overlap in which the new manager completes one real task."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If tournament entry closes next Friday, walk through the entry status together and identify who can approve the fee. Have the incoming manager send the next routine reminder from their own account. Close the handover by confirming which outstanding replies they now own."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-hand-off-the-team-manager-role"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Give the next team manager a digital waiver record they can check before an event. Squad Pro includes waivers and signatures for one team."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-06-13",
+    "date": "2028-06-13",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Plan the score desk before the draw",
+      "previewText": "When you brief a volunteer, show them where the official result comes from and how it reaches the next round",
+      "title": "Plan the score desk before the draw",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "When you brief a volunteer, show them where the official result comes from and how it reaches the next round. Squad Pro’s auto-brackets can handle the advancement step after a score is recorded. That leaves a clear human job at the desk: confirming the right score for the right game."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-06-20",
+    "date": "2028-06-20",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Keep dues instructions together",
+      "previewText": "A payment message works best when the purpose, deadline and payment route travel together",
+      "title": "Keep dues instructions together",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "A payment message works best when the purpose, deadline and payment route travel together. Squad Pro gives your team the option of collecting dues through Stripe Connect. If your current process spans a cash envelope and several message threads, compare the online option for next season."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-07-04",
+    "date": "2028-07-04",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "One clip for your next team meeting",
+      "previewText": "Turn a short piece of team footage into a decision players can rehearse.",
+      "title": "One clip for your next team meeting",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Select authorized footage showing a clear choice before the outcome. Pause just before the choice and give everyone time to identify available options. Replay once at normal speed. Take a single observation into the next practice and use the club’s sharing rules for the clip."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "For a soccer build-out, freeze the frame as the defender receives the ball. Ask players to point out two passing lanes and identify the cue that might close one. Recreate the starting positions with cones and let small groups test both passes."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-use-one-video-clip-in-a-team-meeting"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Take the next film session into practice. Squad Pro includes assigned-film tracking so staff can follow up on clips they share."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-07-11",
+    "date": "2028-07-11",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A quieter check-in for returning families",
+      "previewText": "Returning families often arrive assuming last season’s paperwork covers this one",
+      "title": "A quieter check-in for returning families",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Returning families often arrive assuming last season’s paperwork covers this one. Tell them which current form you need and where to sign it. Squad Pro includes digital waivers so your manager can refer to the signed record when checking the team in."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-07-18",
+    "date": "2028-07-18",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "From one squad to a whole program",
+      "previewText": "Your first team might only need schedules and chat",
+      "title": "From one squad to a whole program",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Your first team might only need schedules and chat. As more squads join, the question becomes who manages each roster and its paperwork. Elite Teams adds a club workspace, staff roles and eight Pro teams. Use the comparison page to see whether that matches the program you’re building."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-08-01",
+    "date": "2028-08-01",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Keep borrowed jersey numbers straight",
+      "previewText": "Give the scorer the correct jersey number when a player wears a spare.",
+      "title": "Keep borrowed jersey numbers straight",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Compare the roster with the numbers athletes are wearing before submitting the sheet. Check the competition’s procedure for any change. Record the temporary number beside the player’s name and identify which adult will notify the scorer or official."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If a player normally wears 8 and borrows 18, mark the change for that game and read it back with the scorer. After the game, return the spare to its owner. Keep the regular season roster intact unless the change is permanent."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-track-borrowed-player-numbers-on-game-day"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "If a guest player needs a team waiver, Squad Pro gives the family a way to sign digitally before game day."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-08-08",
+    "date": "2028-08-08",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "What changes when you host the tournament?",
+      "previewText": "As a visiting coach, you need the time and place",
+      "title": "What changes when you host the tournament?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "As a visiting coach, you need the time and place. As host, you also own the results and next-round pairings. Squad Pro’s tournament tools include auto-brackets. If you’ve volunteered to host for the first time, review that feature while you’re assigning desk roles."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-08-15",
+    "date": "2028-08-15",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "A digital option for the next signature request",
+      "previewText": "Think of the family that can’t attend the preseason meeting",
+      "title": "A digital option for the next signature request",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Think of the family that can’t attend the preseason meeting. A digital waiver gives them a way to complete the signature step away from the meeting table. Squad Pro includes that option for one team, along with dues collection and auto-brackets."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-09-05",
+    "date": "2028-09-05",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Help the officials find the right entrance",
+      "previewText": "Help each official find the right desk, assignment and contact before play begins.",
+      "title": "Help the officials find the right entrance",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Group assignments by arrival time and venue. Include the game identifier, reporting location and person who confirms attendance. Keep personal contact details in the coordinator’s copy. Give the desk a clear escalation route if an official has not arrived."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "Two divisions may both have a 9 a.m. opener. Include “U15, Court 1, Game 07” on the assignment so a volunteer can distinguish it from the U13 opener. Record actual check-in beside the assignment and have the coordinator resolve any swap before teams begin."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-prepare-an-officials-arrival-sheet"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "Once officials report their scores, Squad Pro’s auto-brackets help the tournament desk place winners into the next round."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-09-12",
+    "date": "2028-09-12",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Is the team collecting more payments this year?",
+      "previewText": "Extra gym bookings or a new competition can mean another round of team dues",
+      "title": "Is the team collecting more payments this year?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Extra gym bookings or a new competition can mean another round of team dues. Write down what you’ll collect, how often and who will manage it. Squad Pro supports dues through Stripe Connect. Include the separate processing fees when you compare it with your current setup."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-09-19",
+    "date": "2028-09-19",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Give the athletic director a program-wide view",
+      "previewText": "If each school team has its own staff, start your plan comparison with the number of teams and who oversees them",
+      "title": "Give the athletic director a program-wide view",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "If each school team has its own staff, start your plan comparison with the number of teams and who oversees them. The school plan includes an athletic director hub and 15 Pro teams. Review the school option if multiple squads share a single program office."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-10-03",
+    "date": "2028-10-03",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "An odd number of players at practice?",
+      "previewText": "Keep the extra athlete involved with a three-player rotation that preserves the drill’s purpose.",
+      "title": "An odd number of players at practice?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Decide whether the third role should feed, observe or recover the ball. Choose a specific switch point and demonstrate the full cycle. Check that the third player still gets the same target skill over a complete round."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "For a first-touch exercise, one player feeds, one receives through a gate and one collects behind it. After four feeds, the receiver collects, the collector feeds and the feeder receives. Run complete cycles before changing the task so every athlete gets a receiving turn."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-adapt-a-partner-drill-for-an-odd-number-of-players"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "When you book extra space for the next practice, Squad Pro gives your team a way to collect its share of the cost through Stripe Connect."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-10-10",
+    "date": "2028-10-10",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "One less question between rounds",
+      "previewText": "After a quarterfinal, both coaches want to know who advances and where that winner appears",
+      "title": "One less question between rounds",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "After a quarterfinal, both coaches want to know who advances and where that winner appears. Squad Pro includes auto-brackets that update the tournament from recorded results. Assign one person to confirm the official score and check the next pairing before announcing it."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-10-17",
+    "date": "2028-10-17",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Make the first dues request easy to act on",
+      "previewText": "Team dues are due Friday” still leaves a family looking for a payment method",
+      "title": "Make the first dues request easy to act on",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "“Team dues are due Friday” still leaves a family looking for a payment method. With Squad Pro, you can collect dues through Stripe Connect. Include the purpose of the fee and the online payment instructions together, then give families a person to contact privately with questions."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "newsletter-2028-11-07",
+    "date": "2028-11-07",
+    "audience": "newsletter",
+    "draft": {
+      "subject": "Send a pickup note families can use",
+      "previewText": "Tell buyers where to collect orders and volunteers how to handle exceptions.",
+      "title": "Send a pickup note families can use",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Use the collection date, a realistic time window and a recognizable entrance. Tell buyers what identifier to bring and whom to contact if someone else is collecting. Give the pickup volunteer a private order list with a place to record partial collections."
+        },
+        {
+          "type": "paragraph",
+          "id": "p1",
+          "text": "If an order contains three boxes and only two arrive, mark two released and one owed beside the order identifier. Give the buyer the coordinator’s contact and a follow-up time. A single tick beside the whole order would make the remaining box difficult to trace."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Read the field guide",
+          "url": "https://www.thesquad.pro/sports-hub/articles/how-to-write-a-team-fundraiser-pickup-notice"
+        },
+        {
+          "id": "pro-feature",
+          "type": "paragraph",
+          "text": "For your next team dues collection, Squad Pro supports payments through Stripe Connect. Families can use the payment instructions you share alongside the deadline."
+        },
+        {
+          "id": "pro-cta",
+          "type": "button",
+          "label": "Explore Squad Pro",
+          "url": "https://www.thesquad.pro/plans"
+        },
+        {
+          "type": "paragraph",
+          "id": "join",
+          "text": "Did a teammate forward this? [Get the next monthly issue in your inbox.](https://www.thesquad.pro/embed/newsletter)"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-11-14",
+    "date": "2028-11-14",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "What did paper forms cost your volunteers in time?",
+      "previewText": "Ask the person who handled paperwork how many evenings they spent collecting and finding signed forms",
+      "title": "What did paper forms cost your volunteers in time?",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Ask the person who handled paperwork how many evenings they spent collecting and finding signed forms. Use their answer when you compare Starter with Squad Pro. Digital waivers give families a signing workflow and give staff a record they can look up."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  },
+  {
+    "id": "starter-offer-2028-11-21",
+    "date": "2028-11-21",
+    "audience": "starter-offer",
+    "draft": {
+      "subject": "Choose next season’s plan around one real event",
+      "previewText": "Think about your first big date next season",
+      "title": "Choose next season’s plan around one real event",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "id": "p0",
+          "text": "Think about your first big date next season. Will you collect signatures, ask for team dues or run an elimination bracket? Squad Pro includes tools for each of those jobs on one team. Open the plan comparison with that date in mind and choose what fits your season."
+        },
+        {
+          "type": "button",
+          "id": "cta",
+          "label": "Compare team plans",
+          "url": "https://www.thesquad.pro/plans"
+        }
+      ]
+    }
+  }
+]
